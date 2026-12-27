@@ -600,9 +600,92 @@ export function createUI(handlers) {
     const stageBg = stage.querySelector('.mari-stage-bg');
     const stageSprites = stage.querySelector('.mari-stage-sprites');
 
+    // ─── 工具栏可拖动：按住按钮拖到任意位置，松手记住位置（localStorage）；横竖屏切换会自动夹回屏幕内 ───
+    const POS_KEY = 'marinara_toolbar_pos';
+    let dragState = null;
+    let suppressClick = false;
+    function clampPos(x, y) {
+        const w = bar.offsetWidth || 96;
+        const h = bar.offsetHeight || 34;
+        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+        const pad = 4;
+        return {
+            x: Math.min(Math.max(pad, x), Math.max(pad, vw - w - pad)),
+            y: Math.min(Math.max(pad, y), Math.max(pad, vh - h - pad)),
+        };
+    }
+    function applyToolbarPos(x, y, save = false) {
+        const p = clampPos(x, y);
+        bar.style.left = p.x + 'px';
+        bar.style.top = p.y + 'px';
+        bar.style.right = 'auto';
+        bar.style.bottom = 'auto';
+        if (save) { try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch (_) { /* ignore */ } }
+    }
+    try {
+        const saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) applyToolbarPos(saved.x, saved.y, false);
+    } catch (_) { /* ignore */ }
+    window.addEventListener('resize', () => {
+        if (bar.style.left && bar.style.top) applyToolbarPos(parseFloat(bar.style.left), parseFloat(bar.style.top), false);
+    });
+    bar.addEventListener('pointerdown', e => {
+        if (e.target.closest('.mari-mode-menu')) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        dragState = {
+            id: e.pointerId,
+            sx: e.clientX,
+            sy: e.clientY,
+            ox: bar.offsetLeft,
+            oy: bar.offsetTop,
+            moved: false,
+        };
+        try { bar.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    });
+    bar.addEventListener('pointermove', e => {
+        if (!dragState || e.pointerId !== dragState.id) return;
+        const dx = e.clientX - dragState.sx;
+        const dy = e.clientY - dragState.sy;
+        if (!dragState.moved && Math.hypot(dx, dy) < 6) return;
+        dragState.moved = true;
+        bar.classList.add('dragging');
+        modeBtn.textContent = 'Marinara：拖动中…';
+        applyToolbarPos(dragState.ox + dx, dragState.oy + dy, false);
+        if (e.cancelable) e.preventDefault();
+    });
+    function endToolbarDrag(e) {
+        if (!dragState || (e && e.pointerId !== dragState.id)) return;
+        const moved = dragState.moved;
+        try { bar.releasePointerCapture(dragState.id); } catch (_) { /* ignore */ }
+        dragState = null;
+        bar.classList.remove('dragging');
+        try { render(lastState, lastEvents); } catch (_) { /* ignore */ }
+        if (moved) {
+            applyToolbarPos(parseFloat(bar.style.left), parseFloat(bar.style.top), true);
+            suppressClick = true;
+            setTimeout(() => { suppressClick = false; }, 60);
+        }
+    }
+    bar.addEventListener('pointerup', endToolbarDrag);
+    bar.addEventListener('pointercancel', endToolbarDrag);
+
+    function positionModeMenu() {
+        const rect = bar.getBoundingClientRect();
+        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+        if (rect.top < vh * 0.45) { menu.style.top = '38px'; menu.style.bottom = 'auto'; }
+        else { menu.style.top = 'auto'; menu.style.bottom = '36px'; }
+        if (rect.left > vw - 230) { menu.style.left = 'auto'; menu.style.right = '0'; }
+        else { menu.style.left = '0'; menu.style.right = 'auto'; }
+    }
+
     modeBtn.addEventListener('click', e => {
         e.stopPropagation();
-        menu.hidden = !menu.hidden;
+        if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
+        const opening = menu.hidden;
+        if (opening) positionModeMenu();
+        menu.hidden = !opening;
     });
     document.addEventListener('click', e => {
         if (!menu.hidden && !menu.contains(e.target) && e.target !== modeBtn) menu.hidden = true;

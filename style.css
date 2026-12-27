@@ -3,7 +3,10 @@
     left: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     z-index: 2147483000;
+    touch-action: none;
 }
+#mari-toolbar #mari-mode-btn { cursor: grab; user-select: none; -webkit-user-select: none; }
+#mari-toolbar.dragging #mari-mode-btn { cursor: grabbing; }
 /* 手机/平板：统一放到左上方（顶部图标栏下方），彻底避开底部输入栏、手机手势条和键盘 */
 @media (max-width: 1000px) {
     #mari-toolbar { left: 10px; top: calc(68px + env(safe-area-inset-top, 0px)); bottom: auto; }
