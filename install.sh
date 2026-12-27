@@ -13,30 +13,30 @@ if [ ! -d "$ST" ]; then
   exit 1
 fi
 
+copy_ext() {
+  local dst="$1"
+  rm -rf "$dst/src" "$dst/vendor"
+  mkdir -p "$dst"
+  cp -f "$SRC/index.js" "$dst/index.js"
+  cp -f "$SRC/manifest.json" "$dst/manifest.json"
+  cp -f "$SRC/style.css" "$dst/style.css"
+  cp -r "$SRC/src" "$dst/src"
+  cp -r "$SRC/vendor" "$dst/vendor"
+}
+
+# 1) 全局第三方扩展目录
 EXT="$ST/public/scripts/extensions/third-party/juesebanye_youxi"
+copy_ext "$EXT"
+echo "前端扩展 -> $EXT"
 
-rm -rf "$EXT/src" "$EXT/vendor"
-mkdir -p "$EXT"
-
-# 仓库根目录就是扩展本身：manifest.json / index.js / style.css / src / vendor
-cp -f "$SRC/index.js" "$EXT/index.js"
-cp -f "$SRC/manifest.json" "$EXT/manifest.json"
-cp -f "$SRC/style.css" "$EXT/style.css"
-cp -r "$SRC/src" "$EXT/src"
-cp -r "$SRC/vendor" "$EXT/vendor"
-
-# 如果酒馆用了按账号的扩展目录（data/<账号>/extensions），顺手也同步一份
-for d in "$ST"/data/*/extensions/marinara-engine; do
-  if [ -d "$d" ]; then
-    rm -rf "$d/src" "$d/vendor"
-    cp -f "$SRC/index.js" "$d/index.js"
-    cp -f "$SRC/manifest.json" "$d/manifest.json"
-    cp -f "$SRC/style.css" "$d/style.css"
-    cp -r "$SRC/src" "$d/src"
-    cp -r "$SRC/vendor" "$d/vendor"
-    echo "已同步账号扩展目录 -> $d"
-  fi
+# 2) 每个账号的扩展目录（data/<账号>/extensions）：有些酒馆版本/手机客户端只从这里加载
+for base in "$ST"/data/*/extensions; do
+  [ -d "$base" ] || continue
+  copy_ext "$base/juesebanye_youxi"
+  [ -d "$base/marinara-engine" ] && copy_ext "$base/marinara-engine"
+  echo "账号扩展 -> $base"
 done
 
-echo "安装完成：$EXT"
-echo "刷新酒馆页面即可使用（无需修改任何酒馆文件、无需重启）。"
+echo ""
+echo "安装完成！刷新酒馆页面，进入任意一个聊天，左下角会出现「Marinara: 关」。"
+echo "（纯前端版，不需要改 config.yaml，也不需要重启酒馆）"
