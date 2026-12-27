@@ -1,8 +1,15 @@
 #mari-toolbar {
     position: fixed;
     left: 12px;
-    bottom: 12px;
-    z-index: 9990;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 2147483000;
+}
+/* 手机端：避开酒馆底部输入栏 / 主题底栏，浮在它们上面 */
+@media (max-width: 760px) {
+    #mari-toolbar { left: 10px; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 760px) {
+    #mari-mode-btn { padding: 8px 14px; font-size: 13px; }
 }
 #mari-mode-btn {
     background: var(--black70a);

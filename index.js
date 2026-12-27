@@ -1,8 +1,69 @@
-import { getContext } from '/scripts/st-context.js';
-import { extension_settings } from '/scripts/extensions.js';
-import { saveSettingsDebounced, updateMessageBlock, doNewChat, generateQuietPrompt, addOneMessage, sendMessageAsUser, stopGeneration } from '/script.js';
-import { eventSource, event_types } from '/scripts/events.js';
-import { getTokenCountAsync } from '/scripts/tokenizers.js';
+// 兼容不同版本的酒馆：所有酒馆接口用动态导入，缺了也不至于整个扩展直接加载失败（并弹出可见提示）。
+function mariFatalBox(msg) {
+    try {
+        const show = () => {
+            let box = document.getElementById('mari-fatal');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'mari-fatal';
+                box.style.cssText = 'position:fixed;left:10px;right:10px;top:64px;z-index:2147483600;padding:10px 12px;border-radius:10px;background:#5b1220;color:#fff;border:1px solid #ff7a90;font-size:13px;line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.4)';
+                document.body.appendChild(box);
+            }
+            const line = document.createElement('div');
+            line.textContent = 'Marinara 插件出错：' + msg;
+            box.appendChild(line);
+        };
+        if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+    } catch (_) { /* ignore */ }
+    console.error('[marinara-engine]', msg);
+}
+
+let getContext = null;
+let extension_settings = {};
+let saveSettingsDebounced = null;
+let updateMessageBlock = null;
+let doNewChat = null;
+let generateQuietPrompt = null;
+let addOneMessage = null;
+let sendMessageAsUser = null;
+let stopGeneration = null;
+let eventSource = null;
+let event_types = null;
+let getTokenCountAsync = null;
+try {
+    try {
+        const m = await import('/scripts/st-context.js');
+        getContext = m.getContext || null;
+    } catch (_) { /* 旧版酒馆没有这个文件 */ }
+    if (!getContext && window.SillyTavern && typeof window.SillyTavern.getContext === 'function') getContext = window.SillyTavern.getContext.bind(window.SillyTavern);
+    if (!getContext) throw new Error('找不到酒馆上下文接口（st-context.js），酒馆版本可能太旧');
+    try {
+        const m = await import('/scripts/extensions.js');
+        extension_settings = m.extension_settings || extension_settings;
+    } catch (_) { /* ignore */ }
+    try {
+        const m = await import('/script.js');
+        saveSettingsDebounced = m.saveSettingsDebounced || null;
+        updateMessageBlock = m.updateMessageBlock || null;
+        doNewChat = m.doNewChat || null;
+        generateQuietPrompt = m.generateQuietPrompt || null;
+        addOneMessage = m.addOneMessage || null;
+        sendMessageAsUser = m.sendMessageAsUser || null;
+        stopGeneration = m.stopGeneration || null;
+    } catch (err) { mariFatalBox('加载酒馆主脚本失败：' + (err && err.message ? err.message : err)); }
+    try {
+        const m = await import('/scripts/events.js');
+        eventSource = m.eventSource || null;
+        event_types = m.event_types || null;
+    } catch (_) { /* ignore */ }
+    try {
+        const m = await import('/scripts/tokenizers.js');
+        getTokenCountAsync = m.getTokenCountAsync || null;
+    } catch (_) { /* ignore */ }
+} catch (err) {
+    mariFatalBox(err && err.message ? err.message : String(err));
+    throw err;
+}
 import { api } from './src/api.js';
 import { DEFAULT_SETTINGS, MODULE, createUI, renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks } from './src/ui.js';
 import { createWizard } from './src/wizard.js';
@@ -12,6 +73,31 @@ import { showNextBar, hideNextBar } from './src/nextbar.js';
 import { createGameUI } from './src/gameui.js';
 
 const ctx = getContext();
+if (!extension_settings || typeof extension_settings !== 'object') extension_settings = {};
+if (!ctx.extensionSettings) ctx.extensionSettings = extension_settings;
+if (!Array.isArray(ctx.chat)) ctx.chat = [];
+if (!eventSource) eventSource = ctx.eventSource;
+if (!event_types) event_types = ctx.eventTypes;
+if (eventSource) ctx.eventSource = eventSource;
+if (event_types) ctx.eventTypes = event_types;
+if (typeof doNewChat !== 'function') doNewChat = typeof ctx.doNewChat === 'function' ? ctx.doNewChat : async () => {};
+if (typeof saveSettingsDebounced !== 'function') {
+    saveSettingsDebounced = typeof ctx.saveSettingsDebounced === 'function' ? ctx.saveSettingsDebounced : () => {};
+}
+if (typeof updateMessageBlock !== 'function') updateMessageBlock = typeof ctx.updateMessageBlock === 'function' ? ctx.updateMessageBlock : () => {};
+if (typeof addOneMessage !== 'function') addOneMessage = typeof ctx.addOneMessage === 'function' ? ctx.addOneMessage : () => {};
+if (typeof sendMessageAsUser !== 'function') sendMessageAsUser = typeof ctx.sendMessageAsUser === 'function' ? ctx.sendMessageAsUser : async () => {};
+if (typeof stopGeneration !== 'function') stopGeneration = typeof ctx.stopGeneration === 'function' ? ctx.stopGeneration : () => {};
+if (typeof generateQuietPrompt !== 'function') {
+    generateQuietPrompt = typeof ctx.generateQuietPrompt === 'function' ? ctx.generateQuietPrompt : async () => {
+        throw new Error('当前酒馆版本不支持静默生成（generateQuietPrompt）');
+    };
+}
+if (typeof getTokenCountAsync !== 'function') getTokenCountAsync = typeof ctx.getTokenCountAsync === 'function' ? ctx.getTokenCountAsync : null;
+if (!eventSource || !event_types) {
+    mariFatalBox('找不到酒馆事件总线（events.js），无法初始化');
+    throw new Error('eventSource missing');
+}
 const settings = extension_settings[MODULE] = Object.assign({}, DEFAULT_SETTINGS, extension_settings[MODULE] || {});
 
 let state = null;
