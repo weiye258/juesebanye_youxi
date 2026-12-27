@@ -1,0 +1,1860 @@
+import { getContext } from '/scripts/st-context.js';
+import { extension_settings } from '/scripts/extensions.js';
+import { saveSettingsDebounced, updateMessageBlock, doNewChat, generateQuietPrompt, addOneMessage, sendMessageAsUser, stopGeneration } from '/script.js';
+import { eventSource, event_types } from '/scripts/events.js';
+import { getTokenCountAsync } from '/scripts/tokenizers.js';
+import { api } from './src/api.js';
+import { DEFAULT_SETTINGS, MODULE, createUI, renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks } from './src/ui.js';
+import { createWizard } from './src/wizard.js';
+import { registerCommands } from './src/commands.js';
+import { showStartScreen, hideStartScreen, isStartScreenOpen } from './src/start.js';
+import { showNextBar, hideNextBar } from './src/nextbar.js';
+import { createGameUI } from './src/gameui.js';
+
+const ctx = getContext();
+const settings = extension_settings[MODULE] = Object.assign({}, DEFAULT_SETTINGS, extension_settings[MODULE] || {});
+
+let state = null;
+let recentEvents = [];
+let busy = false;
+let availableRulesets = [];
+let ui = null;
+let gameUI = null;
+let cachedPresets = {};
+function presetTpl(key, vars = {}) {
+    const raw = cachedPresets && typeof cachedPresets[key] === 'string' ? cachedPresets[key] : '';
+    if (!raw) return '';
+    return raw.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) && vars[k] != null) ? String(vars[k]) : m);
+}
+async function refreshPresetCache() {
+    try {
+        const data = await api.promptPresets();
+        if (data && data.presets) cachedPresets = data.presets;
+    } catch (_) { /* 读不到就用内置兜底 */ }
+}
+let gameScreenDismissed = false; // 玩家点了「退出」→ 本聊天内不再自动弹全屏游戏界面（可点右下角「🎮 游戏界面」重开）
+
+// 全屏游戏界面联动：仅在 game 模式 + 开了 gameScreen 设置 + 不是开局「开始游戏」画面时显示
+function syncGameScreen(opts = {}) {
+    if (!gameUI) return;
+    const chatId = currentChatId();
+    const ok = settings.enabled && state && state.mode === 'game' && settings.gameScreen !== false && chatId && state.chatId === chatId && !gameScreenDismissed;
+    if (!ok) { try { gameUI.setOpen(false); } catch (_) { /* ignore */ } return; }
+    if (openingBusy || isStartScreenOpen() || startScreenEligible()) { try { gameUI.setOpen(false); } catch (_) { /* ignore */ } return; }
+    gameUI.setOpen(true);
+    gameUI.syncFromChat(opts || {});
+}
+
+function setupGameToggle() {
+    if (document.getElementById('mari-game-toggle')) return;
+    const b = document.createElement('button');
+    b.id = 'mari-game-toggle';
+    b.type = 'button';
+    b.textContent = '🎮 游戏界面';
+    b.title = '打开 / 回到原版风格全屏游戏界面（主持模式）';
+    b.addEventListener('click', () => {
+        if (!state || state.mode !== 'game') { showToast('主持模式（Marinara: 主持）才有全屏游戏界面'); return; }
+        gameScreenDismissed = false;
+        syncGameScreen({ static: true });
+    });
+    document.body.appendChild(b);
+}
+
+function currentChatId() {
+    try {
+        const c = getContext();
+        if (c.groupId) {
+            const g = (c.groups || []).find(x => String(x.id) === String(c.groupId));
+            if (g && g.chat_id) return g.chat_id;
+            return `group-${c.groupId}`;
+        }
+        return c.getCurrentChatId() || c.chatId || '';
+    } catch (_) { return ''; }
+}
+
+// Read the live chat shape: group chat (multi character cards) vs. single character chat.
+function collectRoster() {
+    try {
+        const c = getContext();
+        if (!c.groupId) {
+            // 单角色聊天：把当前角色也塞进 members（isGroup 仍为 false），
+            // 这样角色追踪、表情立绘（avatar 文件夹）和 [emote happy] 都有名字可用。
+            let ch = null;
+            try {
+                if (Array.isArray(c.characters) && c.characterId != null) ch = c.characters[c.characterId] || null;
+            } catch (_) { /* ignore */ }
+            const name = String(c.name2 || (ch && ch.name) || '').trim();
+            const avatar = ch && ch.avatar ? String(ch.avatar) : '';
+            return { isGroup: false, groupName: '', groupId: '', characterName: name, members: name ? [{ name, avatar }] : [] };
+        }
+        const group = (c.groups || []).find(g => String(g.id) === String(c.groupId));
+        if (!group) return { isGroup: true, groupName: '', groupId: String(c.groupId), members: [] };
+        const chars = c.characters || [];
+        const members = (group.members || []).map(avatar => {
+            const ch = chars.find(x => x && x.avatar === avatar);
+            return { name: (ch && ch.name) || String(avatar).replace(/\.png$/i, ''), avatar };
+        }).filter(m => m.name);
+        return { isGroup: true, groupName: String(group.name || ''), groupId: String(c.groupId), members };
+    } catch (_) {
+        return { isGroup: false, groupName: '', members: [] };
+    }
+}
+
+function saveSettings() {
+    saveSettingsDebounced();
+}
+
+function showToast(msg) {
+    ui ? ui.showToast(msg) : console.warn('[marinara-engine]', msg);
+}
+
+// 我们在后台调用的静默生成（世界生成 / 开场 / 润色）：期间不让 GENERATION_ENDED / MESSAGE_RECEIVED 把旧消息当新回复解析。
+let quietDepth = 0;
+let quietCaptured = null; // quietGenerate 期间捕获到的「最终发给大模型的消息」（在提示注入之后拍，见 CHAT_COMPLETION_PROMPT_READY 处理器）
+
+// 把「最终发给模型的消息」存进 quietCaptured（只在插件自己的静默生成期间记录；Chat Completion 接口给 messages 数组，Text Completion 给整段 prompt）
+function captureFinalRequest(role, text) {
+    if (quietDepth <= 0) return;
+    if (role === 'chat') {
+        if (!Array.isArray(text)) return;
+        quietCaptured = text.map(m => ({
+            role: String((m && m.role) || ''),
+            content: typeof (m && m.content) === 'string' ? m.content : JSON.stringify(m && m.content != null ? m.content : ''),
+        }));
+    } else if (role === 'prompt') {
+        if (typeof text !== 'string') return;
+        quietCaptured = [{ role: 'text', content: text }];
+    }
+}
+
+// 给「日志」页里的一次模型调用起个中文名
+function llmLogKind(quietName) {
+    const n = String(quietName || '');
+    if (n.includes('开场')) return '开场场景';
+    if (n.includes('玩家回合')) return '玩家回合';
+    if (n.includes('下一步')) return '让主持人继续';
+    if (n.includes('重绘地图')) return '重绘地图';
+    if (n.includes('战斗')) return '战斗遭遇';
+    if (n.includes('世界蓝图')) return '世界生成';
+    if (n.includes('润色')) return '世界观润色';
+    if (n.includes('导演')) return '导演指令';
+    return '语言模型调用';
+}
+
+// 估算一条消息 / 一段文本的 tokens（用酒馆自带分词器；不同模型分词有差异，界面上会标「估算」）
+async function estimateTokens(text) {
+    const s = String(text == null ? '' : text);
+    if (!s) return 0;
+    try {
+        const n = await getTokenCountAsync(s);
+        return Number.isFinite(n) ? Math.round(n) : null;
+    } catch (_) { return null; }
+}
+
+// 估算「缓存命中」的输入 tokens：和同一聊天的上一次请求相比，开头完全相同的消息 / 文字前缀算命中（平台的上下文缓存按前缀命中）
+// 说明：这是按我们发给模型的内容估的，平台实际缓存命中量以账单为准
+const lastLlmRequest = new Map(); // chatId -> messages[]
+async function estimateCachedTokens(cur, prev) {
+    if (!Array.isArray(cur) || !Array.isArray(prev) || !prev.length) return null;
+    let sum = 0;
+    const n = Math.min(cur.length, prev.length);
+    for (let i = 0; i < n; i++) {
+        const a = cur[i] || {}, b = prev[i] || {};
+        if (String(a.role || '') !== String(b.role || '')) break;
+        const sa = String(a.content == null ? '' : a.content);
+        const sb = String(b.content == null ? '' : b.content);
+        if (sa === sb) {
+            const t = await estimateTokens(sa);
+            if (t == null) return null;
+            sum += t + 4; // 和 promptTokens 一样加上每条消息的格式开销
+            continue;
+        }
+        // 这条开始不一样了：只算开头相同的半截文字（比如同一个系统提示前缀 / 同一段历史）
+        let k = 0;
+        const m = Math.min(sa.length, sb.length);
+        while (k < m && sa.charCodeAt(k) === sb.charCodeAt(k)) k++;
+        if (k > 0) {
+            const t = await estimateTokens(sa.slice(0, k));
+            if (t == null) return null;
+            sum += t;
+        }
+        break;
+    }
+    return sum;
+}
+
+// 每次静默生成结束后把「发给模型的消息 + 模型返回 + tokens」记进服务端日志（data/llm-logs/<chatId>.json）
+async function recordLlmLog(opts, text, captured, durationMs, failure) {
+    if (settings.llmLogEnabled === false) return;
+    const chatId = currentChatId();
+    if (!chatId) return;
+    const hasCaptured = Array.isArray(captured) && captured.length > 0;
+    let messages = hasCaptured ? captured : null;
+    if (!messages) {
+        // 没捕获到（比如酒馆不是 Chat Completion 接口）→ 至少记下插件传给酒馆的提示词
+        messages = [{ role: 'quietPrompt', content: String(opts.quietPrompt || '') || '（这次没有捕获到发往模型的内容）' }];
+    }
+    let promptTokens = null;
+    try {
+        let sum = 0;
+        for (const m of messages) {
+            const c = await estimateTokens(m.content);
+            if (c == null) { sum = null; break; }
+            sum += c + 4; // 每条消息的格式开销近似
+        }
+        promptTokens = sum;
+    } catch (_) { promptTokens = null; }
+    // 缓存命中估算：和同一聊天上一次请求比开头（页面刷新后从服务端日志里拿上一次的请求）
+    let cachedTokens = null;
+    try {
+        if (hasCaptured) {
+            let prev = lastLlmRequest.get(chatId) || null;
+            if (!prev && api.llmLogList) {
+                try {
+                    const res = await api.llmLogList(chatId);
+                    const ents = (res && res.entries) || [];
+                    const last = ents[ents.length - 1];
+                    if (last && last.request && Array.isArray(last.request.messages)) prev = last.request.messages;
+                } catch (_) { /* ignore */ }
+            }
+            if (prev) cachedTokens = await estimateCachedTokens(messages, prev);
+        }
+        lastLlmRequest.set(chatId, messages);
+    } catch (_) { cachedTokens = null; }
+    const completionTokens = await estimateTokens(text);
+    const totalTokens = (promptTokens != null && completionTokens != null) ? promptTokens + completionTokens : null;
+    const entry = {
+        kind: llmLogKind(opts.quietName),
+        name: String(opts.quietName || '静默生成'),
+        ts: new Date().toISOString(),
+        durationMs: Number(durationMs) || 0,
+        ok: !failure,
+        error: failure ? String((failure && failure.message) || failure).slice(0, 500) : '',
+        captured: hasCaptured,
+        responseLength: Number(opts.responseLength) || null,
+        promptChars: messages.reduce((n, m) => n + String(m.content || '').length, 0),
+        promptTokens,
+        cachedTokens,
+        completionTokens,
+        totalTokens,
+        request: { messages },
+        responseText: String(text == null ? '' : text),
+    };
+    try { await api.llmLogAppend(chatId, entry); try { if (ui && typeof ui.refreshLlmLog === 'function' && ui.activeTab === 'log') ui.refreshLlmLog(); } catch (_) { /* ignore */ } } catch (err) { console.warn('[marinara-engine] llm log append', err); }
+}
+
+function nowMs() {
+    try { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); } catch (_) { return Date.now(); }
+}
+
+async function quietGenerate(opts) {
+    quietDepth += 1;
+    quietCaptured = null;
+    const t0 = nowMs();
+    let out = '';
+    let failure = null;
+    try {
+        out = await generateQuietPrompt(opts);
+        return out;
+    } catch (err) {
+        failure = err;
+        throw err;
+    } finally {
+        quietDepth = Math.max(0, quietDepth - 1);
+        const ms = Math.round(nowMs() - t0);
+        const captured = quietCaptured;
+        quietCaptured = null;
+        try { recordLlmLog(opts || {}, String(out == null ? '' : out), captured, ms, failure); } catch (err) { console.warn('[marinara-engine] llm log record', err); }
+    }
+}
+
+async function refresh() {
+    const chatId = currentChatId();
+    if (!chatId) { state = null; ui.render(null, []); hideStartScreen(); return; }
+    try {
+        const res = await api.syncRoster(chatId, collectRoster());
+        state = res.state;
+        ui.render(state, recentEvents);
+        if (res.inherited) {
+            const label = res.inherited.mode === 'game' ? '主持模式' : res.inherited.mode === 'roleplay' ? '扮演模式' : '对话模式';
+            showToast(`新聊天已继承上次设置：世界「${res.inherited.world || '未命名'}」· ${label}`);
+        }
+        maybeShowStartScreen();
+        refreshNextBar();
+        const tg = document.getElementById('mari-game-toggle');
+        if (tg) tg.style.display = (state && state.mode === 'game') ? '' : 'none';
+        // 全屏游戏界面：首次打开（或刚切到该聊天）静态显示最后一段 + 选项，不重播打字机
+        try { syncGameScreen({ static: !gameUI || !gameUI.isOpen() || gameUI.chatIndex < 0 }); } catch (err) { console.warn('[marinara-engine] game screen', err); }
+    } catch (err) {
+        state = null;
+        ui.render(null, []);
+        showToast(err.message);
+    }
+}
+
+// ─── 开局流程（对齐 Marinara 原版 Start Game）：世界就绪后先出「开始游戏」全屏画面，
+// 玩家点一下就开始自动生成开场叙事，不需要先打字；生成完自动解析标签并出场景图/人物头像。──
+let openingBusy = false;
+const dismissedStart = new Set();
+
+function startScreenEligible() {
+    if (openingBusy || !state || state.mode !== 'game') return false;
+    const chatId = currentChatId();
+    if (!chatId || dismissedStart.has(chatId)) return false;
+    const w = state.world || {};
+    if (!w.name && !(w.locations || []).length) return false;
+    if ((Number(state.active && state.active.turnNumber) || 0) > 0) return false;
+    const msgs = (ctx.chat || []).filter(m => m && !m.is_system);
+    // 只有空聊天或仅角色问候语时才显示开始画面；一旦有玩家/主持人的消息就不再显示
+    return msgs.length <= 1;
+}
+
+function maybeShowStartScreen() {
+    if (!startScreenEligible()) { hideStartScreen(); return; }
+    const chatId = currentChatId();
+    showStartScreen(state, {
+        onStart: async () => {
+            openingBusy = true;
+            try {
+                showToast('正在生成开场场景…');
+                await generateOpeningMessage(chatId);
+            } finally {
+                openingBusy = false;
+                dismissedStart.add(chatId);
+                // 开始画面关掉后再进全屏游戏界面：开场那条旁白从头逐段播放
+                setTimeout(() => { try { gameScreenDismissed = false; syncGameScreen({ playLatest: true }); } catch (_) { /* ignore */ } }, 80);
+            }
+        },
+        onSkip: async () => {
+            dismissedStart.add(chatId);
+            try {
+                const r = await api.clearOpening(chatId);
+                if (r && r.state) { state = r.state; ui.render(state, recentEvents); }
+            } catch (_) { /* ignore */ }
+        },
+        onOpenPresets: () => openPromptPresetsModal(),
+    });
+}
+
+async function generateOpeningMessage(chatId) {
+    // 生成前先给当前状态拍一份快照（key = 即将写入的旁白消息序号），供「记录」里删除 / 重新生成时回退数值
+    try {
+        const c0 = getContext();
+        const snapKey = Array.isArray(c0.chat) ? c0.chat.length : -1;
+        if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
+    } catch (err) { console.warn('[marinara-engine] turn snapshot', err); }
+    // 用酒馆的静默生成写开场（不依赖聊天里有没有消息），拿到文本后作为主持人消息写入群聊记录。
+    const text = String(await quietGenerate({
+        quietPrompt: presetTpl('openingQuietPrompt', {}) || '现在请写本游戏的开场场景（第 0 回合的第一段主持人叙事）：严格按 <opening_scene>、世界观与在场角色设定直接开写，不要询问玩家，不要写玩家的台词或行动，结尾留出让玩家行动的时机。只输出正文与主持人标签。',
+        quietName: 'Marinara 开场场景',
+        responseLength: 4096,
+        skipWIAN: true,
+        removeReasoning: true,
+    }) || '').trim();
+    if (!text) throw new Error('模型没有返回开场内容（请检查模型连接 / 最大回复长度）');
+    if (currentChatId() !== chatId) throw new Error('聊天已切换，开场未写入');
+    const c = getContext();
+    const roster = collectRoster().members || [];
+    // 开场是主持人 / 旁白的叙事，不是某个角色说的话：署名「旁白」而不是群聊第一个成员
+    const msg = {
+        name: '旁白',
+        is_user: false,
+        is_system: false,
+        send_date: new Date().toLocaleString(),
+        mes: text,
+        swipes: [text],
+        swipe_id: 0,
+        swipe_info: [],
+        extra: { marinara_opening: true, mariTurn: { kind: 'opening' } },
+    };
+    c.chat.push(msg);
+    addOneMessage(msg);
+    try { await c.saveChat(); } catch (_) { /* ignore */ }
+    const idx = c.chat.length - 1;
+    showToast('开场场景已生成，正在解析场景与数值…');
+    await processReply(idx);
+    return { idx };
+}
+
+// ─── 「▶ 下一步」剧情流（对齐 Marinara 原版：点击选项/继续 → 故事一直往下走）──
+// 两条路：① 主持人每回合结尾给 [choices: "A"|"B"|"C"] → 渲染成可点按钮，点一下 = 把这句当成玩家行动发出去；
+// ② 「让主持人继续（不用输入）」→ 静默生成一段主持人叙事（署名旁白）写进群聊并解析，玩家不输入剧情也继续走。
+const DEFAULT_NEXT_TURN_PROMPT = '【下一步】玩家这一回合没有输入行动。请主持人按当前场景、在场角色的动机和进行中的任务，把剧情自然往下推进一步：让角色自己行动、让局势发生变化或抛出新的波澜，写出这一段叙事；照常输出追踪标签（包括需要时的掷骰），结尾用 [choices: ...] 给出玩家的下一步选项。不要替玩家写台词或决定，也不要复述上一段。';
+
+const DEFAULT_PLAYER_TURN_PROMPT = '【玩家行动】玩家本回合的行动：「{{action}}」。请主持人（GM）接着写这一回合：先写玩家行动带来的场景变化与后果，再写在场角色的反应、动作和神态（该参演的角色自然参演）；照常输出追踪标签（有风险 / 不确定就主动掷骰），结尾用 [choices: ...] 给出玩家的下一步选项。不要替玩家决定额外的行动或台词，不要复述上一段。';
+
+function nextTurnPrompt() {
+    const custom = String(settings.nextTurnPrompt || '').trim();
+    return custom || DEFAULT_NEXT_TURN_PROMPT;
+}
+
+function playerTurnPrompt(action) {
+    const custom = String(settings.playerTurnPrompt || '').trim();
+    const tpl = custom || DEFAULT_PLAYER_TURN_PROMPT;
+    return tpl.replace(/\{\{action\}\}/g, String(action || ''));
+}
+
+const DEFAULT_MAP_REGEN_PROMPT = '【重绘地图】请根据当前世界设定与剧情进度，为当前区域重新规划地点节点地图：先用一句简短旁白带过（不要替玩家行动），然后输出若干 [map_update: new_location="地点名" connected_to="已连接的地点名" node_emoji="🏠"] 标签，把当前区域该有的地点（家、各个房间、周边街道、常去的场所等）补全并连成一张合理的地图（已存在的地点直接连接，不要重复创建）；结尾照常用 [choices: ...] 给出玩家的下一步选项。';
+const DEFAULT_COMBAT_PROMPT = '【战斗 / 冲突遭遇】不要等待玩家行动：立刻在当前场景引入一场符合本游戏题材、尺度与热度的紧张遭遇（可以是对峙、逼问、冲突，或情欲上的强势突进，按世界观与尺度来写）。先写叙事铺垫在场角色的反应，再用 [state: combat] 标记进入战斗 / 对抗状态，并在开头或结尾用 [choices: ...] 让玩家选择如何应对；照常输出追踪标签与需要时的掷骰，不要替玩家决定行动。';
+
+function mapRegenPrompt() {
+    return String(settings.mapRegenPrompt || '').trim() || DEFAULT_MAP_REGEN_PROMPT;
+}
+function combatPrompt() {
+    return String(settings.combatPrompt || '').trim() || DEFAULT_COMBAT_PROMPT;
+}
+
+// 主持模式统一走这一条：① 玩家没输入（「让主持人继续」）→ 推动剧情；② 玩家点了选项 / 打了字（playerAction）→ 写这一回合的后果；③ 导演指令（directive：重绘地图 / 战斗遭遇）。
+// 都是：静默生成一段主持人叙事（4096 tokens，不受酒馆全局「回复长度」300 的限制）→ 写成群聊里署名「旁白」的一条消息 → 解析标签/骰子/选项。
+async function generateContinueMessage(chatId, opts = {}) {
+    const action = opts.playerAction ? String(opts.playerAction).trim() : '';
+    const directive = opts.directive ? String(opts.directive).trim() : '';
+    const prompt = directive || (action ? playerTurnPrompt(action) : nextTurnPrompt());
+    // 生成前先给当前状态拍一份快照（key = 即将写入的旁白消息序号），供「记录」里删除 / 重新生成时回退数值
+    try {
+        const c0 = getContext();
+        const snapKey = Array.isArray(c0.chat) ? c0.chat.length : -1;
+        if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
+    } catch (err) { console.warn('[marinara-engine] turn snapshot', err); }
+    const text = String(await quietGenerate({
+        quietPrompt: prompt,
+        quietName: directive ? (opts.directiveName || 'Marinara 导演') : (action ? 'Marinara 玩家回合' : 'Marinara 下一步'),
+        responseLength: Math.max(512, Number(settings.gameReplyTokens) || 4096),
+        skipWIAN: true,
+        removeReasoning: true,
+    }) || '').trim();
+    if (!text) throw new Error('模型没有返回内容（请检查模型连接 / 最大回复长度）');
+    if (currentChatId() !== chatId) throw new Error('聊天已切换，本回合未写入');
+    const c = getContext();
+    const msg = {
+        name: '旁白',
+        is_user: false,
+        is_system: false,
+        send_date: new Date().toLocaleString(),
+        mes: text,
+        swipes: [text],
+        swipe_id: 0,
+        swipe_info: [],
+        extra: {
+            marinara_continue: true,
+            // 这一轮是怎么来的（「记录」里点「重新生成这一轮」时按原样重跑）
+            mariTurn: directive
+                ? { kind: 'directive', directive: opts.directiveKind === 'combat' ? 'combat' : 'map' }
+                : action
+                    ? { kind: 'player', action, choice: !!opts.choice }
+                    : { kind: 'continue' },
+        },
+    };
+    c.chat.push(msg);
+    addOneMessage(msg);
+    try { await c.saveChat(); } catch (_) { /* ignore */ }
+    const idx = c.chat.length - 1;
+    await processReply(idx);
+    // 导演指令（重绘地图等）可能只回了标签：解析后正文为空时给条占位说明，避免群里留空消息
+    const after = ctx.chat && ctx.chat[idx];
+    if (after && !String(after.mes || '').trim()) {
+        after.mes = opts.fallbackText || '（主持人调整了当前场景）';
+        after.swipes = [after.mes];
+        try { updateMessageBlock(idx, after); } catch (_) { /* ignore */ }
+        try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+    }
+    return { idx };
+}
+
+let nextBusy = false;
+let stGenerating = false;
+let interruptedByPlayer = false;
+
+// 全屏游戏界面「■ 打断」：中止当前这一轮生成（退出生成后可以重新输入你的行动）
+function interruptGeneration() {
+    if (!stGenerating && !nextBusy && !openingBusy) return;
+    interruptedByPlayer = true;
+    try {
+        const stopped = stopGeneration();
+        showToast(stopped ? '已打断本轮生成，可以重新输入你的行动了' : '已请求打断本轮生成…');
+    } catch (err) {
+        showToast('打断失败：' + (err && err.message ? err.message : err));
+    }
+    if (gameUI) { try { gameUI.refresh(); } catch (_) { /* ignore */ } }
+}
+
+// 导演指令：全屏界面「🗺 再生成一张地图」「战斗」→ 让主持人用标签改地图 / 触发战斗遭遇
+async function runDirective(kind) {
+    const chatId = currentChatId();
+    if (!chatId || !state || state.mode !== 'game' || nextBusy || stGenerating || openingBusy) return;
+    if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
+    nextBusy = true;
+    interruptedByPlayer = false;
+    if (gameUI) gameUI.setGenerating(true);
+    refreshNextBar();
+    try {
+        if (kind === 'map') {
+            showToast('正在让主持人重绘当前区域的地图…');
+            await generateContinueMessage(chatId, {
+                directive: mapRegenPrompt(),
+                directiveKind: 'map',
+                directiveName: 'Marinara 重绘地图',
+                fallbackText: '（主持人重绘了当前区域的地图）',
+            });
+        } else {
+            showToast('正在让主持人引入一场战斗 / 冲突遭遇…');
+            await generateContinueMessage(chatId, {
+                directive: combatPrompt(),
+                directiveKind: 'combat',
+                directiveName: 'Marinara 战斗遭遇',
+                fallbackText: '（一场紧张的对峙逼近了）',
+            });
+        }
+    } catch (err) {
+        if (interruptedByPlayer) showToast('已打断主持人');
+        else showToast('生成失败：' + (err && err.message ? err.message : err));
+        if (gameUI) gameUI.refresh();
+    } finally {
+        nextBusy = false;
+        interruptedByPlayer = false;
+        if (gameUI) gameUI.setGenerating(false);
+        refreshNextBar();
+    }
+}
+
+async function continueNextTurn() {
+    const chatId = currentChatId();
+    if (!chatId || !state || state.mode !== 'game' || nextBusy) return;
+    if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
+    if (stGenerating || openingBusy) return;
+    nextBusy = true;
+    interruptedByPlayer = false;
+    if (gameUI) gameUI.setGenerating(true);
+    refreshNextBar();
+    try {
+        showToast('正在推进剧情下一步…');
+        await generateContinueMessage(chatId);
+    } catch (err) {
+        if (interruptedByPlayer) { showToast('已打断主持人，可以重新输入你的行动了'); if (gameUI) gameUI.refresh(); }
+        else showToast('下一步生成失败：' + (err && err.message ? err.message : err));
+    } finally {
+        nextBusy = false;
+        interruptedByPlayer = false;
+        if (gameUI) gameUI.setGenerating(false);
+        refreshNextBar();
+    }
+}
+
+// 主持模式一次的「玩家回合」：把玩家这句作为玩家消息写进群聊记录，再让主持人（旁白）写一条完整回应。
+// opts.choice=true 时玩家消息按原版 Marinara 的格式写成 `[choice: 选项文字]`（酒馆群聊 jsonl 照样完整保存历史）。
+// 不走路馆自带的群聊回复，原因：① 群聊会给每个成员各生成一条（一回合变成两三段、骰子/选项重复）；
+// ② 酒馆全局「回复长度」默认 300 tokens，推理模型可能把额度全花在思考上 → 存成空消息。
+async function playerTurn(text, chatId0, opts = {}) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    const chatId = chatId0 || currentChatId();
+    if (!chatId || !state || state.mode !== 'game') return;
+    if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
+    if (nextBusy || stGenerating || openingBusy) return;
+    nextBusy = true;
+    interruptedByPlayer = false;
+    hideNextBar();
+    refreshNextBar();
+    if (gameUI) gameUI.setGenerating(true);
+    try {
+        showToast('正在推进剧情…');
+        await sendMessageAsUser(opts.choice ? `[choice: ${t}]` : t);
+        if (currentChatId() !== chatId) throw new Error('聊天已切换，本回合未写入');
+        await generateContinueMessage(chatId, { playerAction: t, choice: !!opts.choice });
+    } catch (err) {
+        if (interruptedByPlayer) { showToast('已打断主持人，可以重新输入你的行动了'); if (gameUI) gameUI.refresh(); }
+        else showToast('这一步生成失败：' + (err && err.message ? err.message : err));
+    } finally {
+        nextBusy = false;
+        interruptedByPlayer = false;
+        if (gameUI) gameUI.setGenerating(false);
+        refreshNextBar();
+    }
+}
+
+// 点选项 = 玩家选了这行动（走 playerTurn，由主持人统一叙事）
+function chooseNextTurn(text) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    if (stGenerating || nextBusy) return;
+    if (!state || state.mode !== 'game' || settings.gameAutoNarrate === false) {
+        // 回退：像玩家自己打字一样发出去，走酒馆自带发送流程
+        const box = document.getElementById('send_textarea');
+        const sendBtn = document.getElementById('send_but');
+        if (!box || !sendBtn) { showToast('没找到酒馆输入框，请手动输入这个选项：' + t); return; }
+        hideNextBar();
+        box.value = t;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        sendBtn.click();
+        return;
+    }
+    // 对齐原版 Marinara：点选项 = 玩家消息写成 `[choice: 选项文字]`（酒馆群聊照样把整局历史存进 jsonl）
+    playerTurn(t, undefined, { choice: true });
+}
+
+// 主持模式下拦截「输入框回车 / 点发送按钮」：不用酒馆自带群聊群发，改由主持人统一写一条旁白。
+// （设置里「主持模式由主持人统一叙事」可关闭，关闭后走酒馆原生发送，只是回复长度由 CHAT_COMPLETION_SETTINGS_READY 兜底提升）
+function gameTurnInterceptActive() {
+    if (!settings.enabled || settings.gameAutoNarrate === false) return false;
+    if (!state || state.mode !== 'game') return false;
+    if (nextBusy || stGenerating || openingBusy) return false;
+    return currentChatId() === state.chatId;
+}
+function takeTextareaForGameTurn() {
+    const box = document.getElementById('send_textarea');
+    if (!box) return '';
+    const t = String(box.value || '').trim();
+    if (!t) return '';
+    if (t.startsWith('/')) return ''; // 斜杠命令交还酒馆
+    box.value = '';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    return t;
+}
+document.addEventListener('click', e => {
+    try {
+        if (!gameTurnInterceptActive()) return;
+        const el = e.target && e.target.closest ? e.target.closest('#send_but') : null;
+        if (!el || el.disabled) return;
+        const t = takeTextareaForGameTurn();
+        if (!t) return; // 空输入（比如「继续」按钮）不拦
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        playerTurn(t);
+    } catch (_) { /* ignore */ }
+}, true);
+document.addEventListener('keydown', e => {
+    try {
+        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+        const el = e.target;
+        if (!el || el.id !== 'send_textarea') return;
+        if (!gameTurnInterceptActive()) return;
+        const t = takeTextareaForGameTurn();
+        if (!t) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        playerTurn(t);
+    } catch (_) { /* ignore */ }
+}, true);
+
+// ─── 「记录」弹窗里的「重新生成这一轮 / 删除这一轮及之后」 ───
+// info = { type: 'regen' | 'delete', aiIndex, startIndex }
+// 流程：① 服务端把状态回退到这一轮之前的快照（好感 / 欲望 / 时间 / 地图 / 任务 / 控件…全部回去）
+//       ② 把这一轮及之后的酒馆消息从聊天里删掉（聊天记录总是连续的，不留半截）
+//       ③ 如果是「重新生成」：按这一轮原来的输入（玩家行动 / 让主持人继续 / 开场 / 重绘地图 / 战斗）重跑一次
+async function handleHistoryAction(info) {
+    const chatId = currentChatId();
+    if (!chatId || !state || state.mode !== 'game') { showToast('只有主持模式才有记录管理'); return; }
+    if (nextBusy || stGenerating || openingBusy || busy) { showToast('主持人还在写，等这一轮写完再操作'); return; }
+    const chat = ctx.chat || [];
+    const type = info && info.type === 'regen' ? 'regen' : 'delete';
+    const aiIndex = Number(info && info.aiIndex);
+    const startIndex = Number(info && info.startIndex);
+    if (!Number.isFinite(startIndex) || startIndex < 0 || startIndex >= chat.length) return;
+    const aiMsg = aiIndex >= 0 && aiIndex < chat.length ? chat[aiIndex] : null;
+    const meta = aiMsg && aiMsg.extra && aiMsg.extra.mariTurn ? aiMsg.extra.mariTurn : null;
+    let userText = '';
+    if (aiMsg && aiMsg.is_user) userText = String(aiMsg.mes || '').trim();
+    else if (aiIndex > startIndex && chat[startIndex] && chat[startIndex].is_user) userText = String(chat[startIndex].mes || '').trim();
+
+    // ① 回退状态（没有该序号的快照 → 不改数值，下面会提示）
+    let rolledBack = false;
+    try {
+        const rb = await api.turnRollback(chatId, aiIndex >= 0 ? aiIndex : startIndex);
+        if (rb && rb.rolledBack && rb.state) { state = rb.state; rolledBack = true; }
+    } catch (err) { console.warn('[marinara-engine] turn rollback', err); }
+
+    // ② 删除聊天记录：从最后一条往前删，保证消息序号不偏移
+    for (let i = chat.length - 1; i >= startIndex; i--) {
+        try {
+            if (typeof ctx.deleteMessage === 'function') await ctx.deleteMessage(i);
+            else chat.splice(i, 1);
+        } catch (err) { console.warn('[marinara-engine] deleteMessage', err); break; }
+    }
+    if (ctx.chat && ctx.chat.length > startIndex) {
+        // 兜底（DOM 里找不到那条消息时 deleteMessage 会直接返回）：直接截断数组并让酒馆重载聊天
+        try {
+            ctx.chat.splice(startIndex);
+            await ctx.saveChat();
+            if (typeof ctx.reloadCurrentChat === 'function') await ctx.reloadCurrentChat();
+        } catch (err) { console.warn('[marinara-engine] truncate chat', err); }
+    } else {
+        try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+    }
+    try { refreshNextBar(); } catch (_) { /* ignore */ }
+    try { ui.render(state, recentEvents); } catch (_) { /* ignore */ }
+    try { if (gameUI) gameUI.syncFromChat({ static: true }); } catch (_) { /* ignore */ }
+
+    if (type === 'delete') {
+        showToast(rolledBack ? '已删除这一轮及之后的记录，数值已回退到这一轮之前' : '已删除这一轮及之后的记录（这条旧记录没有数值快照，数值没有回退）');
+        return;
+    }
+    if (currentChatId() !== chatId) return;
+
+    // ③ 重新生成：按这一轮原来的输入类型重跑
+    if (meta && meta.kind === 'opening') {
+        openingBusy = true;
+        try {
+            showToast('正在重新生成开场…');
+            await generateOpeningMessage(chatId);
+        } catch (err) {
+            showToast('重新生成开场失败：' + (err && err.message ? err.message : err));
+        } finally { openingBusy = false; }
+        return;
+    }
+    if (meta && meta.kind === 'directive') {
+        await runDirective(meta.directive === 'combat' ? 'combat' : 'map');
+        return;
+    }
+    if (meta && meta.kind === 'player') {
+        await playerTurn(String(meta.action || ''), chatId, { choice: !!meta.choice });
+        return;
+    }
+    if ((!meta || meta.kind === 'continue') && userText) {
+        // 旧记录没有 mariTurn：前面有玩家消息就当成玩家回合重来
+        const m = /^\[choice\s*[:：]\s*([\s\S]*?)\]\s*$/i.exec(userText);
+        await playerTurn(m ? m[1].trim() : userText, chatId, { choice: !!m });
+        return;
+    }
+    await continueNextTurn();
+}
+
+// 最新一条 AI 消息（如果最后一条是玩家消息说明还没回复 → 不显示下一步栏）
+function latestAiMessageIndex() {
+    const chat = ctx.chat || [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_system) continue;
+        if (m.is_user) return -1;
+        return i;
+    }
+    return -1;
+}
+
+function refreshNextBar() {
+    try {
+        const chatId = currentChatId();
+        if (!chatId || !state || state.mode === 'conversation' || !settings.enabled || settings.showNextBar === false) { hideNextBar(); return; }
+        if (isStartScreenOpen() || openingBusy) { hideNextBar(); return; }
+        const idx = latestAiMessageIndex();
+        if (idx < 0) { hideNextBar(); return; }
+        const msg = ctx.chat[idx];
+        const choices = (msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
+        showNextBar({
+            choices,
+            mode: state.mode,
+            busy: nextBusy,
+            generating: stGenerating,
+            onChoose: chooseNextTurn,
+            onContinue: continueNextTurn,
+        });
+    } catch (err) { console.warn('[marinara-engine] next bar', err); }
+}
+
+// ─── 场景资源自动生成（对齐 Marinara 的 generate-assets）：每回合后自动出场景背景图 / 战斗场景图 / NPC 头像 ───
+// 免费文生图接口每 45 秒只能出 1 张（402 FREE_LIMIT），所以做成排队：服务端一次最多出 1 张，
+// 返回 pending + retryAfterMs，前端到点再请求下一张，直到本回合该出的图都出来（最多追 8 次）。
+const assetsBusy = new Set();
+const assetsQueued = new Map();
+const assetsRetry = new Map(); // chatId -> { timer, count, bg }
+
+function assetKindLabel(g) {
+    return g.kind === 'npc' ? `头像·${g.name}` : g.kind === 'combat' ? '战斗场景图' : '场景背景图';
+}
+
+function maybeAutoAssets(chatId, res, retryCount = 0) {
+    if (!settings.autoAssets || !chatId) return;
+    if (!state || state.mode !== 'game') return;
+    // 新回合的请求会取消上一轮还在排队的定时重试，避免旧场景把新场景图覆盖回去
+    if (retryCount === 0 && assetsRetry.has(chatId)) {
+        clearTimeout(assetsRetry.get(chatId).timer);
+        assetsRetry.delete(chatId);
+    }
+    const bg = res && res.scene && res.scene.bg ? String(res.scene.bg) : '';
+    if (assetsBusy.has(chatId)) {
+        assetsQueued.set(chatId, bg);
+        return;
+    }
+    assetsBusy.add(chatId);
+    (async () => {
+        let again = null;
+        try {
+            const r = await api.generateAssets(chatId, { bg, maxNpc: retryCount > 0 ? 1 : 2 });
+            if (r && r.state) state = r.state;
+            const gens = (r && r.generated) || [];
+            if (gens.length) {
+                showToast('🎨 已自动生成：' + gens.map(assetKindLabel).join('、'));
+                if (gens.some(g => g.kind === 'scene' || g.kind === 'combat') && !settings.showStage) {
+                    settings.showStage = true;
+                    saveSettings();
+                }
+            }
+            if (r && r.errors && r.errors.length) console.warn('[marinara-engine] 部分场景资源生成失败', r.errors);
+            if (currentChatId() === chatId) ui.render(state, recentEvents);
+            // 免费额度冷却：排队继续生成剩下的图
+            if (r && r.pending && Number(r.retryAfterMs) > 0 && retryCount < 8 && settings.autoAssets) {
+                const wait = Math.max(3000, Number(r.retryAfterMs) || 46000);
+                if (retryCount === 0) showToast('🎨 场景图 / 人物头像排队生成中（免费接口约 45 秒 1 张）…');
+                const entry = { timer: null, count: retryCount + 1, bg };
+                entry.timer = setTimeout(() => {
+                    if (assetsRetry.get(chatId) !== entry) return; // 已被新回合的请求取消
+                    assetsRetry.delete(chatId);
+                    if (currentChatId() !== chatId || !state || state.mode !== 'game') return;
+                    maybeAutoAssets(chatId, { scene: { bg } }, retryCount + 1);
+                }, wait);
+                assetsRetry.set(chatId, entry);
+            }
+        } catch (err) {
+            console.warn('[marinara-engine] 场景资源生成失败', err);
+        } finally {
+            assetsBusy.delete(chatId);
+            if (assetsQueued.has(chatId)) {
+                const nextBg = assetsQueued.get(chatId);
+                assetsQueued.delete(chatId);
+                maybeAutoAssets(chatId, { scene: { bg: nextBg } }, 0);
+            }
+        }
+    })();
+}
+
+async function setMode(mode) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天或群聊再切模式'); return; }
+    try {
+        const res = await api.mode(chatId, mode);
+        recentEvents = [];
+        await refresh();
+        const label = mode === 'game' ? '主持模式' : mode === 'roleplay' ? '扮演模式' : '对话模式（关闭）';
+        const roster = collectRoster();
+        let hint = '';
+        if (mode === 'roleplay' && !roster.isGroup) {
+            hint = '当前是单角色聊天，扮演模式只做提示增强；多角色同台请打开群聊';
+        } else if (mode === 'roleplay' && roster.isGroup) {
+            hint = `群聊「${roster.groupName || '未命名'}」· ${roster.members.length} 位角色：${roster.members.map(m => m.name).join('、')}`;
+        } else if (mode === 'game' && roster.isGroup) {
+            hint = `群聊「${roster.groupName || '未命名'}」· ${roster.members.length} 位角色`;
+        }
+        showToast(hint ? `模式 → ${label}｜${hint}` : `模式 → ${label}`);
+        return res;
+    } catch (err) {
+        console.error('[marinara-engine] setMode failed', err);
+        showToast(`切换模式失败：${err.message}`);
+    }
+}
+
+// 插件自己的确认弹窗（中文、深色，和提示词预设弹窗同款）；返回 Promise<boolean>
+function mariConfirm(title, lines, okText = '确定') {
+    return new Promise((resolve) => {
+        const old = document.getElementById('mari-confirm-modal');
+        if (old) old.remove();
+        const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const modal = document.createElement('div');
+        modal.id = 'mari-confirm-modal';
+        modal.innerHTML = `<div class="mari-confirm-card" role="dialog" aria-modal="true">
+            <div class="mari-confirm-title">${esc(title)}</div>
+            <div class="mari-confirm-body">${(lines || []).map(l => `<div>${esc(l)}</div>`).join('')}</div>
+            <div class="mari-confirm-btns">
+                <button type="button" data-confirm-cancel>取消</button>
+                <button type="button" data-confirm-ok class="danger">${esc(okText)}</button>
+            </div>
+        </div>`;
+        document.body.appendChild(modal);
+        let done = false;
+        const finish = (val) => { if (done) return; done = true; document.removeEventListener('keydown', onKey, true); modal.remove(); resolve(val); };
+        const onKey = (e) => { if (e.key === 'Escape') finish(false); };
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.closest('[data-confirm-cancel]')) finish(false);
+            else if (e.target.closest('[data-confirm-ok]')) finish(true);
+        });
+        document.addEventListener('keydown', onKey, true);
+        const cancel = modal.querySelector('[data-confirm-cancel]');
+        if (cancel) cancel.focus();
+    });
+}
+
+async function checkpoint(label = '手动检查点') {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.checkpoint(chatId, label);
+    await refresh();
+    const n = res && res.checkpoint && typeof res.checkpoint.chatIndex === 'number' ? res.checkpoint.chatIndex : null;
+    showToast(n != null ? `检查点已保存（含聊天记录位置：第 ${n} 条之前）` : '检查点已保存');
+}
+
+// 读档：先弹确认 → 服务端回退引擎状态 → 这里把酒馆聊天记录也裁回检查点当时的位置
+// （检查点创建时顺手记了当时聊天的消息条数 chatIndex；老检查点没有这个值，只回退数值）
+async function restore(id) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    if (!state) return;
+    const cp = (state.checkpoints || []).find(c => c.id === id);
+    if (!cp) { showToast('找不到这个检查点（可能已被挤掉了）'); return; }
+    const chatNow = Array.isArray(ctx.chat) ? ctx.chat.length : 0;
+    const hasPos = typeof cp.chatIndex === 'number';
+    const label = cp.label || '检查点';
+    const timeText = (cp.turnNumber ? `第 ${cp.turnNumber} 回合` : '') + (cp.createdAt ? ` · ${new Date(cp.createdAt).toLocaleString('zh-CN', { hour12: false })}` : '');
+    let lines;
+    if (hasPos) {
+        const cut = Math.max(0, chatNow - cp.chatIndex);
+        lines = [
+            `检查点时间：${timeText || '未知'}`,
+            `聊天记录：当时 ${cp.chatIndex} 条 → 现在 ${chatNow} 条`,
+            '· 世界、剧情、回合、角色好感 / 欲望、HUD、时钟、背包、任务等，全部回到那个时候；',
+            cut > 0 ? `· 酒馆聊天记录一起回退：后面的 ${cut} 条消息会被删除。` : '· 酒馆聊天记录已经在这个位置，没有要删的消息。',
+            '· 恢复后无法撤销（检查点本身还在，可以再恢复到它）。',
+        ];
+    } else {
+        lines = [
+            `检查点时间：${timeText || '未知'}`,
+            '· 世界、剧情、回合、角色好感 / 欲望、HUD、时钟、背包、任务等，会回到那个时候；',
+            '· ⚠ 这个检查点创建时没记录聊天位置（旧检查点，或当时没开着酒馆聊天），所以酒馆里的聊天记录不会删除——后面打过的对话还留着，可能和数值对不上。',
+            '· 恢复后无法撤销（检查点本身还在，可以再恢复到它）。',
+        ];
+    }
+    const yes = await mariConfirm(`确定要读到检查点「${label}」吗？`, lines, '确定恢复');
+    if (!yes) return;
+    const res = await api.restore(chatId, id);
+    state = res.state;
+    const info = res.checkpoint || {};
+    let deleted = 0;
+    if (typeof info.chatIndex === 'number') {
+        const chat = ctx.chat || [];
+        const target = Math.max(0, Math.min(chat.length, info.chatIndex));
+        deleted = Math.max(0, chat.length - target);
+        if (deleted > 0) {
+            // 从最后一条往前删，保证消息序号不偏移（和「记录」里删除一轮同一套做法）
+            for (let i = chat.length - 1; i >= target; i--) {
+                try {
+                    if (typeof ctx.deleteMessage === 'function') await ctx.deleteMessage(i);
+                    else chat.splice(i, 1);
+                } catch (err) { console.warn('[marinara-engine] deleteMessage', err); break; }
+            }
+            if (ctx.chat && ctx.chat.length > target) {
+                // 兜底：DOM 里删不干净时直接截断数组并让酒馆重载聊天
+                try { ctx.chat.splice(target); await ctx.saveChat(); if (typeof ctx.reloadCurrentChat === 'function') await ctx.reloadCurrentChat(); } catch (err) { console.warn('[marinara-engine] truncate chat', err); }
+            } else {
+                try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+            }
+        }
+    }
+    recentEvents = [];
+    try { refreshNextBar(); } catch (_) { /* ignore */ }
+    ui.render(state, recentEvents);
+    try { if (gameUI) gameUI.syncFromChat({ static: true }); } catch (_) { /* ignore */ }
+    const name = info.label || label;
+    if (typeof info.chatIndex === 'number') {
+        showToast(deleted > 0 ? `已读到检查点「${name}」：数值回退，并删除了 ${deleted} 条聊天记录` : `已读到检查点「${name}」：数值已回退（聊天记录本来就在那个位置）`);
+    } else {
+        showToast(`已读到检查点「${name}」：数值已回退（该检查点没记录聊天位置，聊天记录未变）`);
+    }
+}
+
+async function endSession() {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const summary = window.prompt('本场摘要（留空由主持人在提示中补写）：', '') || '';
+    await api.endSession(chatId, summary);
+    await refresh();
+    showToast('场次已结束');
+}
+
+async function startSession() {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    await api.startSession(chatId);
+    await refresh();
+}
+
+async function pushStory(style = 'natural') {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.pushStory(chatId, style);
+    await refresh();
+    showToast(res.pushStory ? `已设置「推动剧情」：${style === 'random' ? '随机事件' : '自然推进'}` : '已取消「推动剧情」');
+}
+
+async function setPlot(secretPlot) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    await api.setPlot(chatId, secretPlot);
+    await refresh();
+}
+
+async function initWorld(json) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    let parsed;
+    try { parsed = JSON.parse(json); } catch (err) { throw new Error('世界数据解析失败（JSON）：' + err.message); }
+    await api.initWorld(chatId, parsed);
+    await refresh();
+    showToast('世界已初始化');
+}
+
+async function editWorld(section, patch) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.editWorld(chatId, section, patch);
+    state = res.state;
+    ui.render(state, recentEvents);
+}
+
+async function setSheet(name, sheet) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.setSheet(chatId, name, sheet);
+    state = (await api.state(chatId)).state;
+    ui.render(state, recentEvents);
+}
+
+async function setStage(stage) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.setStage(chatId, stage);
+    state = (await api.state(chatId)).state;
+    ui.render(state, recentEvents);
+}
+
+async function roll(expr) {
+    const chatId = currentChatId();
+    if (!chatId) return null;
+    const res = await api.roll(chatId, { dice: expr });
+    const card = { type: 'dice', title: '掷骰', text: res.result.card, data: res.result };
+    recentEvents.push(card);
+    ui.render(state, recentEvents);
+    return res.result;
+}
+
+async function selectRuleset(id) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    await api.selectRuleset(chatId, id);
+    await refresh();
+    showToast(`规则集 → ${(availableRulesets.find(r => r.id === id) || {}).name || id}`);
+}
+
+async function reset() {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.reset(chatId);
+    state = res.state;
+    recentEvents = [];
+    ui.render(state, recentEvents);
+    showToast('当前聊天状态已清空');
+}
+
+// ─── AI 润色世界观（轻量版，专攻「色色」氛围设定，不写复杂世界观） ──────────
+const HEAT_GUIDE = {
+    plain: '清汤：只写氛围与人物关系，不涉及任何性意味或性暗示。',
+    warm: '暧昧：大量留白与暗示——目光、距离、气息、擦肩、话里有话；不写直白性描写。',
+    adult: '成人向：世界风气、欲望与亲密关系是故事的驱动力之一；可以有明确的情欲张力和性暗示，但仍停留在设定层面，不写具体性行为过程与器官。',
+    intense: '浓烈：世界观本身高度情欲化——社会规则、魔法/契约、场所与日常习俗都围绕欲望与亲密展开；可写出大胆的设定（如共感、契约印记、特定节气仪式、澡堂/同宿文化、贴身侍从制度等），但仍是设定层面，不写具体性行为过程与器官。',
+};
+
+function buildWorldPolishPrompt(input = {}) {
+    const chars = (getContext().characters || []);
+    const picked = (input.avatars || [])
+        .map(a => chars.find(ch => ch && ch.avatar === a))
+        .filter(Boolean)
+        .slice(0, 6);
+    const cast = picked.map(ch => {
+        const desc = String(ch.description || '').replace(/\s+/g, ' ').trim().slice(0, 260);
+        const tags = Array.isArray(ch.tags) ? ch.tags.slice(0, 8).join('、') : '';
+        return `- ${ch.name}${tags ? `（${tags}）` : ''}：${desc || '（无描述）'}`;
+    }).join('\n');
+    const language = (input.language === '英文' || input.language === 'English') ? 'English' : '中文';
+    const heat = HEAT_GUIDE[input.heat] || HEAT_GUIDE.adult;
+    const player = input.playerName || '玩家';
+    const draft = String(input.overview || '').trim();
+    const extra = String(input.extra || '').trim();
+
+    const heatText = HEAT_GUIDE[input.heat] || HEAT_GUIDE.adult;
+    const system = presetTpl('worldPolishSystem', {
+        player: input.playerName || '玩家',
+        heat: heatText,
+        language: (input.language === '英文' || input.language === 'English') ? 'English' : '中文',
+        genre: input.genre || '未定',
+        tone: input.tone || '未定',
+        difficulty: input.difficulty || 'Normal',
+    }) || `你是一个成人向角色扮演世界的设定编辑。你的唯一任务：把玩家给出的世界观草稿，润色扩写成一段专门为「暧昧与亲密张力」铺路的世界概述。`;
+
+    const user = [
+        `世界名：${input.worldName || '（未命名）'}`,
+        `题材：${input.genre || '未定'}｜基调：${input.tone || '未定'}｜难度：${input.difficulty || 'Normal'}｜语言：${language}`,
+        `玩家（${player}）在故事里的身份：见下`,
+        `选中的角色：\n${cast || '（未选角色）'}`,
+        `现有草稿（可为空）：\n${draft || '（空，请从零写）'}`,
+        extra ? `玩家的补充要求（必须满足，但不得违反上面的写作要求）：\n${extra}` : '玩家的补充要求：无',
+    ].join('\n\n');
+
+    return `${system}\n\n────────\n\n${user}`;
+}
+
+async function polishWorld(input = {}) {
+    const quietPrompt = buildWorldPolishPrompt(input);
+    let out = '';
+    try {
+        out = await quietGenerate({
+            quietPrompt,
+            quietName: 'Marinara 世界观润色',
+            responseLength: 800,
+            skipWIAN: true,
+            removeReasoning: true,
+        });
+    } catch (err) {
+        throw new Error('调用酒馆模型失败（请先在任意聊天里确认模型连接可用）：' + (err && err.message ? err.message : String(err)));
+    }
+    out = String(out || '').replace(/^\s*```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim();
+    if (!out) throw new Error('模型没有返回内容');
+    return out.slice(0, 4000);
+}
+
+async function updateChar(name, patch) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const res = await api.updateChar(chatId, name, patch);
+    state = res.state;
+    ui.render(state, recentEvents);
+}
+
+// 手动保存 HUD 控件（✎ 编辑 / 删除 / 倒计时归零写回）
+async function saveWidgets(widgets) {
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return null; }
+    const res = await api.saveWidgets(chatId, widgets);
+    state = res.state;
+    ui.render(state, recentEvents);
+    if (Array.isArray(res.expired) && res.expired.length) {
+        showToast('⏰ 倒计时归零：' + res.expired.map(x => x.label).join('、'));
+    }
+    return res;
+}
+
+// ─── 一键生成完整世界（原样搬入 Marinara 原版 worldgen：服务端 buildSetupPrompt + 原版 JSON schema）──
+// 提示词由插件服务端 engine/worldgen.js 生成（移植自 Marinara gm-prompts.ts 的 buildSetupPrompt），
+// 输出就是 Marinara 原版 setup JSON：worldOverview / storyArc / plotTwists / startingMap / startingNpcs /
+// partyArcs / characterCards / artStylePrompt / blueprint{campaignPlan, hudWidgets, introSequence, visualTheme}。
+const HEAT_EXTRA = {
+    plain: '尺度：清汤（SFW）。只写世界氛围与人物关系，不涉及性意味或性暗示。',
+    warm: '尺度：暧昧（SFW / 擦边）。大量留白与暗示——目光、距离、气息、擦肩、话里有话；不写直白性描写。',
+    adult: '尺度：成人向（NSFW）。世界风气、欲望与亲密关系是故事驱动力之一，可以有明确的情欲张力与性暗示设定。',
+    intense: '尺度：浓烈（NSFW）。世界规则、习俗、场所高度情欲化——可写大胆设定（共感、契约印记、特定仪式、同宿文化、贴身侍从制度等），但世界设定本身不写成器官描写。',
+};
+
+function pickedCharacters(avatars = []) {
+    const chars = (getContext().characters || []);
+    return (avatars || [])
+        .map(a => chars.find(ch => ch && ch.avatar === a))
+        .filter(Boolean)
+        .slice(0, 12);
+}
+
+// 酒馆当前人格（玩家角色）简卡：名字 + 描述，尽量取，取不到就给 null。
+function currentPersonaCard() {
+    try {
+        const c = getContext();
+        const pn = String(c.name1 || '').trim();
+        const pu = c.powerUserSettings || {};
+        let desc = '';
+        try {
+            const pid = pu.personas && pn ? pu.personas[pn] : '';
+            const pd = pu.persona_descriptions || {};
+            const rec = pid && pd && pd[pid];
+            if (rec && rec.description) desc = String(rec.description);
+        } catch (_) { /* ignore */ }
+        if (!desc) desc = String(c.persona || '');
+        if (!pn && !desc) return null;
+        return `Name: ${pn || 'Player'}${desc ? `\nDescription: ${desc.replace(/\s+/g, ' ').trim().slice(0, 500)}` : ''}`;
+    } catch (_) { return null; }
+}
+
+async function buildWorldgenPrompt(input = {}) {
+    const picked = pickedCharacters(input.avatars);
+    const language = (input.language === '英文' || input.language === 'English') ? 'English' : 'Chinese';
+    const heatKey = HEAT_GUIDE[input.heat] ? input.heat : 'adult';
+    const rating = (heatKey === 'adult' || heatKey === 'intense') ? 'nsfw' : 'sfw';
+    const partyNames = picked.map(c => c.name);
+    const partyCards = picked.map(ch => {
+        const desc = String(ch.description || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+        return `${ch.name}: ${desc || '（无描述）'}`;
+    });
+    const prefParts = [];
+    if (input.worldName) prefParts.push(`世界名字（可沿用）：${input.worldName}`);
+    if (input.overview && String(input.overview).trim()) {
+        prefParts.push(`玩家已写好的世界草稿 / 固定设定（必须保留并扩写，不能与之矛盾）：\n${String(input.overview).trim()}`);
+    } else {
+        prefParts.push('玩家没有写世界草稿：请围绕所选角色卡与题材从零设计一个适合色色向成人恋爱/情欲扮演的世界。');
+    }
+    prefParts.push(`内容尺度：${heatKey}。${HEAT_EXTRA[heatKey]}`);
+    prefParts.push('色色导向偏好：这个游戏主要玩成人恋爱与情欲张力——世界风气、地点、NPC、势力、任务与 HUD 控件都围绕欲望、关系推拉、独处/贴近的场所、以及"被发现/失控"的风险来设计。不要写复杂政治、经济、战争策略或数值堆砌的 RPG 系统；所有角色都是成年人，不涉及任何现实人物。');
+    prefParts.push('HUD 必须有玩家会一直盯着的核心数值（如：角色间的默契/好感 stat_block、暴露风险 gauge、下次被打断/转头倒计时 timer），位置按原版 hud_left / hud_right 摆放。');
+    if (input.extra && String(input.extra).trim()) prefParts.push(`玩家补充要求：${String(input.extra).trim()}`);
+
+    const payload = {
+        rating,
+        language,
+        playerName: String(input.playerName || '').trim(),
+        personaCard: currentPersonaCard(),
+        partyNames,
+        partyCards,
+        enableCustomWidgets: true,
+        genre: input.genre || '',
+        setting: input.setting || (input.genre || ''),
+        tone: input.tone || '',
+        difficulty: input.difficulty || '',
+        playerGoals: '色色向的成人恋爱/情欲主持游戏，开局即可玩：有地图、时间、风险值、HUD 数值、任务、倒计时，节奏偏日常、暧昧推拉与独处，不要复杂战斗。',
+        preferences: prefParts.join('\n'),
+        gameSpecialInstructions: (input.goals && String(input.goals).trim()) ? String(input.goals).trim() : '',
+        customHudWidgets: Array.isArray(input.customHudWidgets) && input.customHudWidgets.length ? input.customHudWidgets : undefined,
+    };
+    const res = await api.worldgenPrompt(payload);
+    if (!res || !res.prompt) throw new Error('服务端没有返回世界生成提示词');
+    return res.prompt;
+}
+
+function parseWorldgenJson(text) {
+    let s = String(text || '').trim();
+    s = s.replace(/^\s*```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim();
+    const start = s.indexOf('{');
+    const end = s.lastIndexOf('}');
+    if (start < 0 || end <= start) throw new Error('模型没有返回 JSON');
+    let body = s.slice(start, end + 1);
+    try {
+        return JSON.parse(body);
+    } catch (_) {
+        // 常见的尾逗号 / 中文引号小修复
+        body = body.replace(/[“”]/g, '"').replace(/,\s*([}\]])/g, '$1');
+        try { return JSON.parse(body); } catch (err) { throw new Error('世界 JSON 解析失败：' + err.message); }
+    }
+}
+
+// 粗查模型是不是写到一半就停了（括号/引号没闭合）——原版据此区分“截断”和“格式错”。
+function looksTruncatedJson(text) {
+    const s = String(text || '').trim().replace(/^\s*```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim();
+    let depth = 0, inStr = false, esc = false;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (inStr) {
+            if (esc) esc = false;
+            else if (ch === '\\') esc = true;
+            else if (ch === '"') inStr = false;
+            continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === '{' || ch === '[') depth++;
+        else if (ch === '}' || ch === ']') depth--;
+    }
+    return depth > 0 || inStr;
+}
+
+async function generateWorldData(input = {}) {
+    const quietPrompt = await buildWorldgenPrompt(input);
+    const MAX_ATTEMPTS = 2; // 对齐原版：JSON 解析/校验失败且不是截断时，自动重试一次
+    let lastErr = null;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        if (attempt > 1) showToast(`世界 JSON 校验没过，自动重试第 ${attempt} 次…`);
+        let out = '';
+        try {
+            out = await quietGenerate({
+                quietPrompt,
+                quietName: 'Marinara 世界蓝图生成',
+                responseLength: 16384, // 对齐原版 GAME_SETUP_DEFAULT_OUTPUT_TOKENS
+                skipWIAN: true,
+                removeReasoning: true,
+            });
+        } catch (err) {
+            throw new Error('调用酒馆模型失败（请先在任意聊天里确认模型连接可用）：' + (err && err.message ? err.message : String(err)));
+        }
+        const raw = String(out || '').trim();
+        if (!raw) {
+            lastErr = new Error('模型没有返回任何内容（如果是思考模型，可能把输出额度都用在思考上了）：请关闭/降低推理强度，或换个模型再试');
+            continue;
+        }
+        const truncated = looksTruncatedJson(raw);
+        let data = null;
+        try {
+            data = parseWorldgenJson(raw);
+        } catch (err) {
+            if (truncated) {
+                throw new Error(`世界生成被截断：模型输出写到一半就停了（已输出约 ${raw.length} 字）。请在酒馆里提高「最大回复长度」/ 降低推理强度，或换一个输出更长的模型后再试。`);
+            }
+            lastErr = new Error(err.message);
+            continue;
+        }
+        if (!data || typeof data !== 'object') { lastErr = new Error('世界 JSON 不是对象'); continue; }
+        if (!data.startingMap || !Array.isArray(data.startingMap.regions) || !data.startingMap.regions.length) {
+            if (truncated) {
+                throw new Error('世界生成被截断：地图（startingMap.regions）没写完。请在酒馆里提高「最大回复长度」/ 降低推理强度，或换个模型后再试。');
+            }
+            lastErr = new Error('生成结果缺少地图（startingMap.regions），可再点一次生成');
+            continue;
+        }
+        if (!Array.isArray(data.startingNpcs)) data.startingNpcs = [];
+        if (!data.blueprint || typeof data.blueprint !== 'object') data.blueprint = {};
+        if (!data.blueprint.campaignPlan || typeof data.blueprint.campaignPlan !== 'object') data.blueprint.campaignPlan = {};
+        // 用户自己定 HUD 时，跟 Marinara 一样用用户的控件覆盖 AI 设计（AI 只会把控件写进 blueprint.hudWidgets 或顶层 hudWidgets）。
+        if (Array.isArray(input.customHudWidgets) && input.customHudWidgets.length) {
+            data.blueprint.hudWidgets = input.customHudWidgets;
+            if (data.hudWidgets) delete data.hudWidgets;
+        }
+        data.name = String(input.worldName || data.name || data.worldName || data.startingMap.name || '未命名世界').slice(0, 120);
+        return data;
+    }
+    throw lastErr || new Error('世界生成失败');
+}
+
+// 读取 Marinara 原版 setup JSON 的各个部分（blueprint 下为主，兼容扁平写法）。
+function worldgenParts(data) {
+    const d = (data && typeof data === 'object') ? data : {};
+    const bp = (d.blueprint && typeof d.blueprint === 'object' && !Array.isArray(d.blueprint)) ? d.blueprint : {};
+    const plan = (bp.campaignPlan && typeof bp.campaignPlan === 'object') ? bp.campaignPlan
+        : ((d.campaignPlan && typeof d.campaignPlan === 'object') ? d.campaignPlan : {});
+    const regions = (d.startingMap && Array.isArray(d.startingMap.regions)) ? d.startingMap.regions : [];
+    const widgets = Array.isArray(d.hudWidgets) ? d.hudWidgets : (Array.isArray(bp.hudWidgets) ? bp.hudWidgets : []);
+    const quests = Array.isArray(d.quests) ? d.quests : (Array.isArray(plan.questSeeds) ? plan.questSeeds : []);
+    const clocks = Array.isArray(d.pressureClocks) ? d.pressureClocks : (Array.isArray(plan.pressureClocks) ? plan.pressureClocks : []);
+    const npcs = Array.isArray(d.startingNpcs) ? d.startingNpcs : [];
+    const factions = Array.isArray(d.factions) ? d.factions : (Array.isArray(plan.factions) ? plan.factions : []);
+    return { bp, plan, regions, widgets, quests, clocks, npcs, factions };
+}
+
+function summarizeWorldgen(data) {
+    const p = worldgenParts(data);
+    return `地图 ${p.regions.length} 个地点 · 开局人物 ${p.npcs.length} 个 · HUD 控件 ${p.widgets.length} 个 · 任务/线索 ${p.quests.length} 条 · 压力时钟 ${p.clocks.length} 个 · 势力 ${p.factions.length} 个`;
+}
+
+// 给「已有聊天」按 Marinara 原版流程补生成（地图 / HUD 数值 / 任务 / NPC 等），保留已有的世界名与概述、不重置进度。
+async function generateWorldForChat() {
+    const chatId = currentChatId();
+    if (!chatId || !state) throw new Error('请先打开一个 Marinara 会话');
+    const roster = state.roster || {};
+    const input = {
+        worldName: state.world?.name || '',
+        genre: state.world?.genre || '',
+        tone: state.world?.tone || '',
+        difficulty: state.world?.difficulty || '',
+        language: state.world?.language || '中文',
+        heat: state.world?.heat || 'adult',
+        overview: state.world?.overview || '',
+        playerName: state.playerName || '',
+        extra: state.gmPrompt || '',
+        goals: state.gmInstructions || '',
+        avatars: (roster.members || []).map(m => m.avatar).filter(Boolean),
+    };
+    const data = await generateWorldData(input);
+    data.name = input.worldName || data.name;
+    if (input.overview) data.worldOverview = input.overview;
+    await api.initWorld(chatId, data);
+    await refresh();
+    const msg = summarizeWorldgen(data);
+    showToast('已生成：' + msg);
+    return msg;
+}
+// ─── Marinara 创建向导：在酒馆里真正新建聊天 / 群聊 ─────────────────────────
+async function createMarinaraSession(payload) {
+    const c = getContext();
+    const all = c.characters || [];
+    const sel = (payload.characters || [])
+        .map(p => all.find(ch => ch && ch.avatar === p.avatar))
+        .filter(Boolean);
+    if (!sel.length) throw new Error('没有找到所选角色卡，请刷新页面重试');
+
+    // 关闭任何已打开的弹窗（酒馆自带的角色/群组面板会挡住新聊天）
+    try { c.Popup && c.Popup.hide(); } catch (_) { /* ignore */ }
+
+    let chatId = '';
+    if (sel.length === 1) {
+        const idx = all.findIndex(ch => ch.avatar === sel[0].avatar);
+        if (idx < 0) throw new Error('角色卡索引丢失');
+        await c.selectCharacterById(idx);
+        await doNewChat();
+        chatId = currentChatId();
+    } else {
+        const chatName = (c.humanizedDateTime && c.humanizedDateTime()) || String(Date.now());
+        const headers = c.getRequestHeaders ? c.getRequestHeaders() : { 'Content-Type': 'application/json' };
+        const res = await fetch('/api/groups/create', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                name: payload.name || 'Marinara Group',
+                members: sel.map(ch => ch.avatar),
+                avatar_url: '',
+                allow_self_responses: false,
+                activation_strategy: 0,
+                generation_mode: 0,
+                disabled_members: [],
+                fav: false,
+                chat_id: chatName,
+                chats: [chatName],
+                auto_mode_delay: 5,
+            }),
+        });
+        if (!res.ok) throw new Error('创建群聊失败：状态码 ' + res.status);
+        const group = await res.json();
+        // 刷新群组列表，让 openGroupById 能找到新群
+        try {
+            const allGroups = await fetch('/api/groups/all', { method: 'POST', headers: c.getRequestHeaders({ omitContentType: true }) }).then(r => r.json());
+            const live = getContext();
+            if (live.groups && Array.isArray(allGroups)) {
+                live.groups.splice(0, live.groups.length, ...allGroups.map(g => (typeof g.id === 'number' ? Object.assign({}, g, { id: String(g.id) }) : g)));
+            }
+        } catch (_) { /* ignore */ }
+        const gc = await import('/scripts/group-chats.js');
+        const opened = await gc.openGroupById(String(group.id));
+        chatId = currentChatId();
+        if (!opened && !chatId) throw new Error('群聊已创建但打开失败，请到群聊列表里手动打开它');
+    }
+    if (!chatId) throw new Error('聊天创建后没有拿到 chatId');
+
+    await api.mode(chatId, payload.mode);
+    if (payload.mode === 'game' && payload.rulesetId) {
+        try { await api.selectRuleset(chatId, payload.rulesetId); } catch (err) { console.warn('[marinara-engine] selectRuleset failed', err); }
+    }
+    const worldSrc = Object.assign({}, payload.world || {});
+    if (payload.playerName) worldSrc.playerName = payload.playerName;
+    if (payload.mode === 'game') worldSrc.party = sel.map(ch => ch.name);
+    if (payload.mode !== 'conversation') await api.initWorld(chatId, worldSrc);
+    if (payload.mode === 'game') {
+        if (payload.diceEnabled) await api.editWorld(chatId, 'gm', { diceEnabled: true });
+        if (payload.goals) await api.editWorld(chatId, 'gm', { gmPrompt: payload.goals });
+    }
+    await refresh();
+    return { chatId };
+}
+
+const wizard = createWizard({
+    getCharacters: async () => {
+        let c = getContext();
+        if (!(c.characters || []).length) {
+            try { await c.getCharacters(); } catch (_) { /* ignore */ }
+            c = getContext();
+        }
+        const out = [];
+        for (const ch of (c.characters || [])) {
+            if (!ch || !ch.name || !ch.avatar) continue;
+            let thumb = '';
+            try { thumb = c.getThumbnailUrl('avatar', ch.avatar); } catch (_) { /* ignore */ }
+            out.push({ avatar: String(ch.avatar), name: String(ch.name), thumb });
+        }
+        return out;
+    },
+    getRulesets: () => availableRulesets,
+    onCreate: createMarinaraSession,
+    onPolishWorld: polishWorld,
+    onGenerateWorld: generateWorldData,
+    onOpenPresets: () => openPromptPresetsModal(),
+    toast: msg => showToast(msg),
+});
+
+// 建世界 / 开局前也能改提示词预设：独立弹窗（不依赖 Marinara 面板是否已渲染）
+function openPromptPresetsModal() {
+    const old = document.getElementById('mari-presets-modal');
+    if (old) old.remove();
+    const modal = document.createElement('div');
+    modal.id = 'mari-presets-modal';
+    modal.innerHTML = `<div class="mari-presets-card" role="dialog" aria-label="提示词预设">
+        <div class="mari-presets-card-head">
+            <b>🎛 提示词预设（发给模型的大段说明，全部可改、自动保存、默认中文）</b>
+            <div class="mari-presets-card-btns">
+                <button type="button" data-presets-reset-all>全部恢复默认</button>
+                <button type="button" data-presets-close>✕ 关闭</button>
+            </div>
+        </div>
+        <div class="mari-hint">建世界之前就能在这里改：世界生成、主持总规则、尺度准则、台词格式等。改完点每项的「保存这一项」立即生效（不用重启）；带 {{占位符}} 的预设请保留占位符。</div>
+        <div class="mari-presets-card-body" id="mari-prompt-presets"><div class="mari-hint">正在读取预设…</div></div>
+    </div>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    modal.addEventListener('click', async (e) => {
+        if (e.target === modal || e.target.closest('[data-presets-close]')) { close(); return; }
+        if (e.target.closest('[data-presets-reset-all]')) {
+            try { await resetAllPromptPresets(); } catch (err) { showToast('恢复失败：' + err.message); }
+        }
+    });
+    const onKey = (e) => { if (e.key === 'Escape') { document.removeEventListener('keydown', onKey, true); close(); } };
+    document.addEventListener('keydown', onKey, true);
+    loadPromptPresets(modal.querySelector('#mari-prompt-presets')).catch(err => {
+        const box = modal.querySelector('#mari-prompt-presets');
+        if (box) box.innerHTML = `<div class="mari-hint">读取预设失败：${String((err && err.message) || err)}</div>`;
+    });
+    return modal;
+}
+
+async function loadPromptPresets(container) {
+    if (!container) return;
+    const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const render = (data) => {
+        if (data && data.presets) cachedPresets = data.presets;
+        const presets = (data && data.presets) || {};
+        const defaults = (data && data.defaults) || {};
+        const meta = (data && data.meta) || [];
+        const overridden = new Set((data && data.overridden) || []);
+        const groups = [];
+        for (const item of meta) {
+            let g = groups.find(x => x.name === item.group);
+            if (!g) { g = { name: item.group, items: [] }; groups.push(g); }
+            g.items.push(item);
+        }
+        container.innerHTML = groups.map(g => `
+            <div class="mari-preset-group"><div class="mari-preset-group-title">${escHtml(g.name)}</div>
+            ${g.items.map(item => {
+                const changed = overridden.has(item.key);
+                return `<div class="mari-preset-item" data-preset-key="${escHtml(item.key)}">
+                    <div class="mari-preset-title">${escHtml(item.title)}${changed ? ' <span class="mari-preset-badge">已改</span>' : ''}</div>
+                    <div class="mari-preset-desc">${escHtml(item.desc || '')}</div>
+                    <textarea rows="${item.key === 'worldgenSetupTemplate' || item.key === 'gmStableRules' || item.key === 'speakerLines' ? 10 : 4}">${escHtml(presets[item.key] != null ? presets[item.key] : defaults[item.key] || '')}</textarea>
+                    <div class="mari-preset-actions">
+                        <button type="button" data-preset-save="${escHtml(item.key)}">保存这一项</button>
+                        <button type="button" data-preset-reset="${escHtml(item.key)}" ${changed ? '' : 'disabled'}>恢复这一项的默认</button>
+                    </div>
+                </div>`;
+            }).join('')}</div>`).join('');
+        container.querySelectorAll('[data-preset-save]').forEach(btn => btn.addEventListener('click', async () => {
+            const key = btn.dataset.presetSave;
+            const ta = container.querySelector(`.mari-preset-item[data-preset-key="${CSS.escape(key)}"] textarea`);
+            try {
+                const res = await api.savePromptPreset(key, ta ? ta.value : '');
+                render(res);
+                showToast('预设已保存并立即生效');
+            } catch (err) { showToast('保存失败：' + err.message); }
+        }));
+        container.querySelectorAll('[data-preset-reset]').forEach(btn => btn.addEventListener('click', async () => {
+            const key = btn.dataset.presetReset;
+            try {
+                const res = await api.resetPromptPreset(key);
+                render(res);
+                showToast('这一项已恢复默认');
+            } catch (err) { showToast('恢复失败：' + err.message); }
+        }));
+    };
+    const data = await api.promptPresets();
+    render(data);
+    return data;
+}
+
+async function resetAllPromptPresets() {
+    const data = await api.resetPromptPreset('');
+    showToast('全部提示词预设已恢复默认');
+    const box = document.querySelector('#mari-prompt-presets');
+    if (box) await loadPromptPresets(box);
+    return data;
+}
+
+const handlers = {
+    settings,
+    rulesets: availableRulesets,
+    saveSettings,
+    setMode,
+    openWizard: () => wizard.open(),
+    onCloseGamePanel: () => { try { if (gameUI) gameUI.setGamePanel(false); } catch (_) { /* ignore */ } },
+    polishWorld,
+    generateWorldForChat,
+    updateChar,
+    saveWidgets,
+    checkpoint,
+    restore,
+    endSession,
+    startSession,
+    pushStory,
+    setPlot,
+    initWorld,
+    editWorld,
+    setSheet,
+    setStage,
+    selectRuleset,
+    roll,
+    reset,
+    loadPromptPresets,
+    resetAllPromptPresets,
+    llmLogs: async () => {
+        const chatId = currentChatId();
+        if (!chatId) return { ok: true, entries: [] };
+        const res = await api.llmLogList(chatId);
+        return res || { ok: true, entries: [] };
+    },
+    clearLlmLogs: async () => {
+        const chatId = currentChatId();
+        if (!chatId) return { ok: false, entries: [] };
+        await api.llmLogClear(chatId);
+        return { ok: true, entries: [] };
+    },
+    getState: async () => (await api.state(currentChatId())).state,
+};
+
+ui = createUI(handlers);
+
+// ─── 原版 Marinara 风格全屏游戏界面（#mari-game）：ui.render 时同步刷新 HUD 数据，历史仍由酒馆群聊记录 ───
+gameUI = createGameUI({
+    getSettings: () => settings,
+    getState: () => state,
+    getChat: () => (ctx.chat || []),
+    renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks,
+    saveWidgets: handlers.saveWidgets,
+    showToast: (m) => showToast(m),
+    isBusy: () => nextBusy,
+    isStartScreenOpen: () => { try { return isStartScreenOpen() || startScreenEligible(); } catch (_) { return false; } },
+    onChoose: (text) => chooseNextTurn(text),
+    onPlayerText: (text) => { playerTurn(text); },
+    onContinue: () => { continueNextTurn(); },
+    onHistoryAction: (info) => { Promise.resolve(handleHistoryAction(info)).catch(err => showToast('记录操作失败：' + (err && err.message ? err.message : err))); },
+    onSnapKeys: async () => {
+        const chatId = currentChatId();
+        if (!chatId) return [];
+        try { const r = await api.turnSnapshots(chatId); return (r && Array.isArray(r.keys)) ? r.keys : []; } catch (_) { return []; }
+    },
+    onInterrupt: () => { interruptGeneration(); },
+    onDirective: (kind) => { runDirective(kind); },
+    onOpenPanel: () => { try { ui.togglePanel(true); } catch (_) { /* ignore */ } },
+    onEditWidget: (id) => { try { ui.openWidgetEditor(id); } catch (err) { console.warn('[marinara-engine] openWidgetEditor', err); } },
+    onCloseGamePanel: () => { try { gameUI.setGamePanel(false); } catch (_) { /* ignore */ } },
+    onEditChars: () => { try { gameUI.setGamePanel(true); ui.openTab('party'); } catch (_) { /* ignore */ } },
+    onExit: () => {
+        gameScreenDismissed = true;
+        gameUI.setOpen(false);
+        showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「🎮 游戏界面」可重新打开');
+    },
+});
+try { gameUI.mount(); } catch (err) { console.warn('[marinara-engine] gameUI mount', err); }
+{
+    const baseRender = ui.render.bind(ui);
+    ui.render = (s, e) => {
+        baseRender(s, e);
+        try { gameUI.update(s, e); } catch (err) { console.warn('[marinara-engine] gameUI update', err); }
+    };
+}
+
+function stripInjected(chat) {
+    if (!Array.isArray(chat)) return chat;
+    return chat.filter(m => !(m && m._mari));
+}
+
+function messageText(msg) {
+    if (!msg) return '';
+    if (typeof msg.content === 'string') return msg.content;
+    if (Array.isArray(msg.content)) return msg.content.map(p => (p && typeof p.text === 'string' ? p.text : '')).join(' ');
+    return '';
+}
+
+// 群聊里酒馆会给最后加一条 [Write the next reply only as 某某.] 的群推提示——它会让模型只写那一个角色、
+// 忽略我们的 GM 指令。主持模式下把它改写成「以主持人身份继续、该角色参演」的指令。
+const GROUP_NUDGE_RE = /^\s*\[Write the next reply only as (.+?)\]\.?\s*$/;
+
+function gmGroupNudge(who, st) {
+    const whoText = String(who || '').trim().replace(/[.。]+\s*$/, '') || '在场角色';
+    const custom = String(settings.groupGmNudge || '').trim();
+    if (custom) {
+        return custom.replace(/\{\{char\}\}/g, whoText).replace(/\{\{world\}\}/g, (st && st.world && st.world.name) || '');
+    }
+    return `[本回合以主持人（GM）身份继续，不要只扮演 ${whoText} 一个人：按上面的 GM 指令与 <scene_state> 先写主持人叙事（场景、在场其他角色的反应、行动后果），让 ${whoText} 用动作、神态、对话自然参演；照常输出追踪标签（该掷骰就主动掷骰），结尾用 [choices: ...] 给出玩家的下一步选项。]`;
+}
+
+async function injectPrompt(chat) {
+    const chatId = currentChatId();
+    if (!chatId || !settings.enabled || !settings.autoInject) return chat;
+    if (!state || state.chatId !== chatId) await refresh();
+    if (!state || state.mode === 'conversation') return chat;
+    if (!Array.isArray(chat)) return chat;
+    const prep = await api.prepare(chatId);
+    const clean = stripInjected(chat);
+    // 主持模式 + 群聊：改写酒馆的群推提示（不然模型只写当前被抽中的那个角色、不按 GM 指令走）
+    if (state.mode === 'game' && clean.length) {
+        for (let i = clean.length - 1; i >= 0; i--) {
+            const m = clean[i];
+            if (!m) continue;
+            const content = messageText(m);
+            if (!content.trim()) continue;
+            const hit = GROUP_NUDGE_RE.exec(content);
+            if (hit) m.content = gmGroupNudge(hit[1], state);
+            break;
+        }
+    }
+    const strict = settings.strictGmTags && state.mode === 'game'
+        ? '\n[STRICT RULE] Never write dice numbers, totals, or sheet deltas as prose. Emit only the intent tag; the engine supplies every number.'
+        : '';
+    const stableMsg = { role: 'system', content: prep.stable + strict, _mari: 'stable' };
+    const turnMsg = { role: 'system', content: prep.turn, _mari: 'turn' };
+    // Stable instructions go to the system tier; turn state goes right before the latest user message.
+    const lastUser = clean.map((m, i) => m.role === 'user' ? i : -1).filter(i => i >= 0).pop();
+    const insertAt = lastUser >= 0 ? lastUser : clean.length;
+    clean.splice(insertAt, 0, turnMsg);
+    clean.unshift(stableMsg);
+    return clean;
+}
+
+const processedReply = new Map();
+
+async function processReply(messageId) {
+    const chatId = currentChatId();
+    if (!chatId || busy || !settings.enabled || !settings.autoProcess) return;
+    const msg = ctx.chat && ctx.chat[messageId];
+    if (!msg || msg.is_user || msg.is_system) return;
+    const text = String(msg.mes || '');
+    if (!text.trim()) return;
+    const dedupeKey = `${chatId}#${messageId}`;
+    if (processedReply.get(dedupeKey) === text) return;
+    processedReply.set(dedupeKey, text);
+    if (processedReply.size > 300) processedReply.delete(processedReply.keys().next().value);
+    busy = true;
+    try {
+        const res = await api.process(chatId, text);
+        state = res.state;
+        if (res.text && res.text !== text) {
+            ctx.chat[messageId].mes = res.text;
+            try { updateMessageBlock(messageId, ctx.chat[messageId]); } catch (_) { /* DOM may be gone */ }
+            ctx.saveChat();
+            processedReply.set(dedupeKey, res.text);
+        }
+        const cards = (res.cards || []).filter(c => c.type !== 'whisper');
+        recentEvents = recentEvents.concat(cards).slice(-40);
+        if (settings.writeCardsToChat && res.cards && res.cards.length) {
+            const cardsText = res.cards.map(c => `[${c.title}] ${c.text}`).join('\n');
+            ctx.sendSystemMessage('generic', cardsText);
+            ctx.saveChat();
+        }
+        // 「下一步」选项挂在消息上逐条保存（对齐原版 CYOA 把选项存进消息 extra）；刷新/切聊天后还能点。
+        const msgObj = ctx.chat && ctx.chat[messageId];
+        if (msgObj) {
+            const hasNew = Array.isArray(res.choices) && res.choices.length;
+            const hadOld = !!(msgObj.extra && msgObj.extra.mariChoices);
+            if (hasNew) {
+                msgObj.extra = Object.assign({}, msgObj.extra || {}, { mariChoices: res.choices.slice(0, 8) });
+                ctx.saveChat();
+            } else if (hadOld) {
+                delete msgObj.extra.mariChoices;
+                ctx.saveChat();
+            }
+        }
+        // Apply scene cues to the stage overlay if configured.
+        if (res.scene && res.scene.bg && settings.showStage) {
+            await api.setStage(chatId, { background: res.scene.bg });
+            state = (await api.state(chatId)).state;
+        }
+        ui.render(state, recentEvents);
+        refreshNextBar();
+        // 每回合后自动生成场景背景图 / 战斗场景图 / NPC 头像（不阻塞本轮回复，后台跑完再刷新画面）
+        maybeAutoAssets(chatId, res);
+        // 全屏游戏界面：新回合解析完 → 从头逐段播放这条旁白（打字机），读完末段才出选项
+        try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (err) { console.warn('[marinara-engine] gameUI play', err); }
+    } catch (err) {
+        showToast(`标签处理失败：${err.message}`);
+    } finally {
+        busy = false;
+    }
+}
+
+function setupSettingsBlock() {
+    if (document.getElementById('marinara-engine-settings')) return;
+    const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+    if (!host) return;
+    const block = document.createElement('div');
+    block.id = 'marinara-engine-settings';
+    block.className = 'extension_settings_block';
+    block.innerHTML = `
+        <div class="extensions_settings_title">Marinara 扮演 / 主持</div>
+        <div class="mari-settings-inline">
+            <label><input type="checkbox" id="mari-cb-enabled"> 启用</label>
+            <label><input type="checkbox" id="mari-cb-inject"> 注入提示词</label>
+            <label><input type="checkbox" id="mari-cb-process"> 解析标签</label>
+            <button id="mari-open-panel">打开 Marinara 面板</button>
+            <div class="mari-hint">模式切换与全部功能在左下角的 Marinara 按钮里。</div>
+        </div>
+    `;
+    host.appendChild(block);
+    block.querySelector('#mari-cb-enabled').checked = !!settings.enabled;
+    block.querySelector('#mari-cb-inject').checked = !!settings.autoInject;
+    block.querySelector('#mari-cb-process').checked = !!settings.autoProcess;
+    for (const [id, key] of [['#mari-cb-enabled', 'enabled'], ['#mari-cb-inject', 'autoInject'], ['#mari-cb-process', 'autoProcess']]) {
+        block.querySelector(id).addEventListener('change', e => {
+            settings[key] = !!e.target.checked;
+            saveSettings();
+        });
+    }
+    block.querySelector('#mari-open-panel').addEventListener('click', () => ui.togglePanel(true));
+}
+
+document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-mari-send]');
+    if (!btn) return;
+    const text = btn.getAttribute('data-mari-send');
+    const box = document.getElementById('send_textarea');
+    if (box) {
+        box.value = text;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+});
+
+ctx.eventSource.on(ctx.eventTypes.APP_READY, async () => {
+    setupSettingsBlock();
+    setupGameToggle();
+    await refreshPresetCache();
+    try { availableRulesets = (await api.rulesets()).rulesets; ui.setRulesets(availableRulesets); } catch (_) { /* plugin offline */ }
+    try { await refreshPresetCache(); } catch (_) { /* ignore */ }
+    await refresh();
+});
+ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, async () => {
+    recentEvents = []; hideStartScreen(); hideNextBar();
+    gameScreenDismissed = false;
+    try { if (gameUI) gameUI.setOpen(false); } catch (_) { /* ignore */ }
+    await refresh();
+});
+ctx.eventSource.on(ctx.eventTypes.CHAT_LOADED, async () => { await refresh(); });
+if (ctx.eventTypes.GENERATION_STARTED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STARTED, () => { stGenerating = true; refreshNextBar(); });
+if (ctx.eventTypes.GENERATION_STOPPED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STOPPED, () => { stGenerating = false; setTimeout(refreshNextBar, 150); });
+ctx.eventSource.on(ctx.eventTypes.EXTENSION_SETTINGS_LOADED, async () => {
+    setupSettingsBlock();
+    setupGameToggle();
+    try { availableRulesets = (await api.rulesets()).rulesets; ui.setRulesets(availableRulesets); } catch (_) { /* plugin offline */ }
+    try { await refreshPresetCache(); } catch (_) { /* ignore */ }
+    await refresh();
+});
+ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, async data => {
+    try {
+        const next = await injectPrompt(data.chat);
+        if (!Array.isArray(next) || !Array.isArray(data.chat)) return;
+        // 酒馆在事件之后仍读取它自己的 chat 数组引用（openai.js 返回的是原数组），
+        // 所以必须原地改写；只写 data.chat = next 的话注入内容不会进发给模型的 messages。
+        if (next !== data.chat) {
+            data.chat.splice(0, data.chat.length, ...next);
+        }
+    } catch (err) { showToast('提示注入失败：' + err.message); }
+    // 「大模型日志」：注入完成后的 data.chat 就是真正发给模型的消息（静默生成期间才记）
+    try { captureFinalRequest('chat', data.chat); } catch (_) { /* ignore */ }
+});
+ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_COMBINE_PROMPTS, async data => {
+    // 仅纯文本补全后端（kobold / novel / textgen 等）走这里。
+    // 聊天补全（mainApi === 'openai'）用的是结构化 messages，会走上面的 CHAT_COMPLETION_PROMPT_READY；
+    // 在这里给 prompt 加前缀无效，还会多调一次 /turn/prepare 打出重复日志。
+    if (getContext().mainApi === 'openai') return;
+    if (typeof data.prompt !== 'string' || !settings.enabled || !settings.autoInject || !state || state.mode === 'conversation') return;
+    try {
+        const prep = await api.prepare(currentChatId());
+        data.prompt = `${prep.stable}\n\n${prep.turn}\n\n${data.prompt}`;
+    } catch (_) { /* ignore */ }
+    try { captureFinalRequest('prompt', data.prompt); } catch (_) { /* ignore */ }
+});
+// 酒馆全局「回复长度（tokens）」默认只有 300——推理型模型会把额度全花在思考里，正文变空（空回复）。
+// 主持模式下把请求的 max_tokens 兜底提升到「主持回合回复长度」（设置项 gameReplyTokens，默认 4096）。
+ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_SETTINGS_READY, data => {
+    try {
+        if (!data || !settings.enabled || !state || state.mode !== 'game') return;
+        const want = Math.max(256, Number(settings.gameReplyTokens) || 4096);
+        if (typeof data.max_tokens === 'number' && data.max_tokens > 0 && data.max_tokens < want) data.max_tokens = want;
+        if (typeof data.max_completion_tokens === 'number' && data.max_completion_tokens > 0 && data.max_completion_tokens < want) data.max_completion_tokens = want;
+    } catch (_) { /* ignore */ }
+});
+ctx.eventSource.on(ctx.eventTypes.MESSAGE_RECEIVED, (messageId, type) => {
+    if (type === 'user' || quietDepth > 0) return;
+    setTimeout(() => processReply(Number(messageId)), 50);
+});
+ctx.eventSource.on(ctx.eventTypes.GENERATION_ENDED, chatLength => {
+    stGenerating = false;
+    if (quietDepth > 0) return;
+    const idx = typeof chatLength === 'number' && chatLength > 0 ? chatLength - 1 : (ctx.chat || []).length - 1;
+    if (idx >= 0) setTimeout(() => processReply(idx), 80);
+    else setTimeout(refreshNextBar, 200);
+});
+
+registerCommands(ctx, handlers);
+
+console.log('[marinara-engine] loaded');

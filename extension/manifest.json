@@ -1,0 +1,11 @@
+{
+    "display_name": "Marinara Engine (RP + GM)",
+    "loading_order": 200,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Marinara-Engine port",
+    "version": "1.0.0",
+    "homePage": ""
+}

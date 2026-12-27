@@ -1,0 +1,404 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const MAX_LOG = 300;
+const MAX_CHECKPOINTS = 20;
+
+function safeChatId(chatId) {
+    const id = String(chatId == null ? '' : chatId).trim();
+    if (!id || id.length > 200) return null;
+    if (/[\u0000-\u001f<>:"/\\|?*]/.test(id)) return null;
+    if (id.includes('..')) return null;
+    return id;
+}
+
+// Chat IDs are arbitrary user text (often CJK, spaces, '@'), so the on-disk
+// filename is a hash of the ID; the original ID stays inside the JSON payload.
+function statePath(chatId) {
+    const safe = safeChatId(chatId);
+    if (!safe) return null;
+    const hash = crypto.createHash('sha256').update(safe, 'utf8').digest('hex').slice(0, 32);
+    return path.join(DATA_DIR, `${hash}.json`);
+}
+
+function defaultState(chatId) {
+    const now = new Date().toISOString();
+    return {
+        v: 1,
+        chatId,
+        mode: 'conversation',
+        createdAt: now,
+        updatedAt: now,
+        world: {
+            name: '',
+            genre: '奇幻',
+            setting: '',
+            tone: '英雄冒险',
+            difficulty: '普通',
+            rating: 'nsfw',
+            heat: 'adult',
+            language: '中文',
+            overview: '',
+            locations: [],
+            npcs: [],
+            factions: [],
+            secrets: {},
+            storyArc: '',
+            plotTwists: [],
+            campaignPlan: '',
+            storyScript: { flags: {}, events: [], quests: [] },
+        },
+        active: {
+            state: 'exploration',
+            sessionNumber: 1,
+            turnNumber: 0,
+            gameTime: { day: 1, hour: 8, minute: 0 },
+            weather: '晴朗',
+            location: '',
+            whereYouAre: '',
+            playerMoved: false,
+            morale: '',
+            perceptionHints: '',
+            encounterHint: '',
+            combat: null,
+            openingPending: false,
+            map: { nodes: [], edges: [], current: '' },
+            dungeonMap: null,
+        },
+        playerName: '玩家',
+        playerIsParty: false,
+        gmMode: 'standalone',
+        gmCharacterName: '',
+        gmPrompt: '',
+        gmInstructions: '',
+        party: [],
+        inventory: {},
+        coins: {},
+        journal: { quests: [], entries: [], playerNotes: [], whispers: [] },
+        hud: { widgets: [], trackers: {}, chars: [], persona: { name: '', status: '', mood: '', outfit: '', note: '' } },
+        // 主持模式默认轻量：不查属性面板，但主持人遇到有风险/不确定的行动时会主动叫骰（d20 对 DC，见 lightDice）。
+        diceEnabled: false,
+        // 轻量主持下的主动掷骰（无属性表，纯 d20 对 DC）——默认开；关了就是纯叙事不掷骰。
+        lightDice: true,
+        // 每回合结尾要求主持人给 [choices] → 前端渲染成「下一步」按钮。默认开。
+        autoChoices: true,
+        // 原版 Marinara 台词行语法：[秀兰] [main] [happy]: "台词"（叙述界面按段显示 + 切立绘表情）。默认开。
+        speakerLines: true,
+        // 台词行格式说明的可编辑覆盖文本；留空 = 用 prompts.js 内置默认（设置页可改、可落盘）。
+        speakerLineRules: '',
+        // SillyTavern chat shape: single character chat or group chat (multi-character cast).
+        roster: { isGroup: false, groupName: '', members: [], updatedAt: null },
+        clocks: [],
+        sessionSummaries: [],
+        story: { flags: {}, events: [], cutscenes: [], fights: [], endings: [] },
+        ruleset: null,
+        director: {
+            pushStory: null,
+            secretPlot: { enabled: false, interval: 8, turnsSinceUpdate: 0, arc: '', protagonistArc: '', characterArc: '', completed: false },
+        },
+        stage: { background: '', backgroundTag: '', sceneKind: '', sceneKey: '', sprites: [], expressions: {} },
+        // 场景资源自动生成（对齐 Marinara 的 generate-assets）：记录失败的 key 避免每回合重试。
+        assets: { failed: {}, done: [] },
+        checkpoints: [],
+        log: [],
+    };
+}
+
+function stateExists(chatId) {
+    const file = statePath(chatId);
+    return !!file && fs.existsSync(file);
+}
+
+function loadState(chatId) {
+    const file = statePath(chatId);
+    if (!file) return null;
+    try {
+        if (!fs.existsSync(file)) return defaultState(chatId);
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const base = defaultState(chatId);
+        const defaultHeat = base.world.heat;
+        const defaultRating = base.world.rating;
+        const merged = Object.assign(base, raw);
+        merged.world = Object.assign(base.world, raw.world || {});
+        merged.active = Object.assign(base.active, raw.active || {});
+        merged.active.map = Object.assign(base.active.map, (raw.active && raw.active.map) || {});
+        merged.active.gameTime = Object.assign(base.active.gameTime, (raw.active && raw.active.gameTime) || {});
+        merged.journal = Object.assign(base.journal, raw.journal || {});
+        if (!Array.isArray(merged.journal.quests)) merged.journal.quests = [];
+        if (!Array.isArray(merged.journal.entries)) merged.journal.entries = [];
+        if (!Array.isArray(merged.journal.playerNotes)) merged.journal.playerNotes = [];
+        if (!Array.isArray(merged.journal.whispers)) merged.journal.whispers = [];
+        merged.roster = Object.assign({}, base.roster, raw.roster || {});
+        if (!Array.isArray(merged.roster.members)) merged.roster.members = [];
+        merged.hud = Object.assign(base.hud, raw.hud || {});
+        merged.hud.trackers = Object.assign({}, (raw.hud && raw.hud.trackers) || {});
+        if (!Array.isArray(merged.hud.chars)) merged.hud.chars = [];
+        merged.hud.persona = Object.assign({}, base.hud.persona, (raw.hud && raw.hud.persona) || {});
+        merged.world = Object.assign({}, merged.world);
+        // 旧存档迁移：以前没有 heat 字段、默认写成 SFW；现在这个插件面向色色玩法，统一迁移到成人向默认值。
+        if (!raw.world || raw.world.heat == null) {
+            merged.world.heat = defaultHeat;
+            merged.world.rating = 'nsfw';
+        }
+        merged.diceEnabled = raw.diceEnabled === true;
+        merged.director = Object.assign(base.director, raw.director || {});
+        merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
+        merged.stage = Object.assign(base.stage, raw.stage || {});
+        merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
+        if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
+        if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
+        merged.checkpoints = Array.isArray(raw.checkpoints) ? raw.checkpoints.slice(-MAX_CHECKPOINTS) : [];
+        merged.log = Array.isArray(raw.log) ? raw.log.slice(-MAX_LOG) : [];
+        return merged;
+    } catch (err) {
+        console.error('[marinara-engine] Failed to load state for', chatId, err.message);
+        return defaultState(chatId);
+    }
+}
+
+function saveState(state) {
+    const file = statePath(state.chatId);
+    if (!file) return false;
+    try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        state.updatedAt = new Date().toISOString();
+        state.log = (state.log || []).slice(-MAX_LOG);
+        state.checkpoints = (state.checkpoints || []).slice(-MAX_CHECKPOINTS);
+        const data = JSON.stringify(state, null, 2);
+        let lastErr = null;
+        for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+                fs.writeFileSync(file, data, 'utf8');
+                return true;
+            } catch (err) {
+                lastErr = err;
+                try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); } catch (_) { /* ignore */ }
+            }
+        }
+        throw lastErr;
+    } catch (err) {
+        console.error('[marinara-engine] Failed to save state for', state.chatId, err.message);
+        return false;
+    }
+}
+
+function addLog(state, type, text, data = null) {
+    state.log.push({ ts: new Date().toISOString(), type, text, data });
+    if (state.log.length > MAX_LOG) state.log.splice(0, state.log.length - MAX_LOG);
+}
+
+function normalizeChatIndex(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+// opts.chatIndex = 创建检查点时酒馆聊天里的消息条数（「聊天记录位置」）；恢复时把聊天记录裁回这个条数。
+// 不传（老检查点 / 服务端自动创建但没带位置）则记为 null，恢复时只能回退数值。
+function createCheckpoint(state, label = '', scope = 'manual', opts = {}) {
+    const snapshot = JSON.parse(JSON.stringify(Object.assign({}, state, { checkpoints: [], log: [] })));
+    const cp = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        label: String(label || '检查点').slice(0, 120),
+        scope,
+        createdAt: new Date().toISOString(),
+        turnNumber: state.active.turnNumber,
+        chatIndex: normalizeChatIndex(opts && opts.chatIndex),
+        data: snapshot,
+    };
+    state.checkpoints.push(cp);
+    if (state.checkpoints.length > MAX_CHECKPOINTS) state.checkpoints.splice(0, state.checkpoints.length - MAX_CHECKPOINTS);
+    addLog(state, 'checkpoint', `已创建检查点：${cp.label}`);
+    return cp;
+}
+
+// 返回被恢复的检查点信息（含 chatIndex，null = 当时没记录聊天位置）；找不到返回 null
+function restoreCheckpoint(state, id) {
+    const idx = state.checkpoints.findIndex(cp => cp.id === id);
+    if (idx < 0) return null;
+    const cp = state.checkpoints[idx];
+    const keptCheckpoints = state.checkpoints.slice();
+    const keptLog = state.log.slice();
+    const restored = Object.assign(defaultState(state.chatId), JSON.parse(JSON.stringify(cp.data)));
+    restored.chatId = state.chatId;
+    restored.checkpoints = keptCheckpoints;
+    restored.log = keptLog;
+    addLog(restored, 'checkpoint', `已恢复检查点：${cp.label}`);
+    Object.keys(restored).forEach(k => { state[k] = restored[k]; });
+    return {
+        id: cp.id,
+        label: cp.label,
+        scope: cp.scope,
+        createdAt: cp.createdAt,
+        turnNumber: cp.turnNumber,
+        chatIndex: normalizeChatIndex(cp.chatIndex),
+    };
+}
+
+// 检查点恢复后：聊天记录会被裁到 chatIndex，序号 >= chatIndex 的「每轮数值快照」一并作废
+function pruneTurnSnapsFrom(chatId, fromKey) {
+    const k = normalizeChatIndex(fromKey);
+    if (!chatId || k === null) return 0;
+    const data = loadTurnSnaps(chatId);
+    let removed = 0;
+    for (const kk of Object.keys(data.snaps)) {
+        if (Number(kk) >= k) { delete data.snaps[kk]; removed++; }
+    }
+    if (removed) saveTurnSnaps(chatId, data);
+    return removed;
+}
+
+function advanceTime(state, minutes = 10) {
+    const t = state.active.gameTime || { day: 1, hour: 8, minute: 0 };
+    let total = (Number(t.hour) || 0) * 60 + (Number(t.minute) || 0) + Math.max(0, Math.min(1440, Number(minutes) || 0));
+    const day = (Number(t.day) || 1) + Math.floor(total / 1440);
+    total = total % 1440;
+    state.active.gameTime = { day, hour: Math.floor(total / 60), minute: total % 60 };
+}
+
+function formatTime(state) {
+    const t = state.active.gameTime || { day: 1, hour: 8, minute: 0 };
+    const part = t.hour < 6 ? '凌晨' : t.hour < 12 ? '上午' : t.hour < 18 ? '下午' : '晚上';
+    return `第 ${t.day} 天 ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}（${part}）`;
+}
+
+function findPartyMember(state, name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return null;
+    return state.party.find(p => String(p.name).trim().toLowerCase() === key) || null;
+}
+
+function findNpc(state, name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return null;
+    return state.world.npcs.find(n => String(n.name).trim().toLowerCase() === key) || null;
+}
+
+// 在场角色追踪（Character Tracker / Relationship Tracker 合并版）：
+// mood 心情 / look 外貌状态 / outfit 衣着 / thinks 内心想法 / stage 关系阶段 / affection 好感 / desire 欲望。
+function ensureChar(state, name) {
+    const clean = String(name || '').trim().slice(0, 80);
+    if (!clean) return null;
+    if (!Array.isArray(state.hud.chars)) state.hud.chars = [];
+    let entry = state.hud.chars.find(c => String(c.name || '').trim().toLowerCase() === clean.toLowerCase());
+    if (!entry) {
+        entry = {
+            name: clean, present: true, mood: '', look: '', outfit: '', thinks: '',
+            stage: '', affection: 0, desire: 0, note: '', updatedAt: new Date().toISOString(),
+        };
+        state.hud.chars.push(entry);
+    }
+    return entry;
+}
+
+function deleteState(chatId) {
+    const file = statePath(chatId);
+    if (!file) return false;
+    try { fs.unlinkSync(file); return true; } catch (e) { return false; }
+}
+
+// ─── 回合快照（供「记录」里删除 / 重新生成某一轮时把状态回退到那一轮之前）───
+// 每回合开始生成前把当前 state 存一份（按聊天单独一个文件 data/snapshots/<hash>.json），
+// key = 这一轮旁白消息在酒馆聊天里的序号（消息序号删掉一轮后仍然对得上序号）。
+const SNAP_DIR = path.join(DATA_DIR, 'snapshots');
+const MAX_TURN_SNAPS = 60;
+
+function snapPath(chatId) {
+    const safe = safeChatId(chatId);
+    if (!safe) return null;
+    const hash = crypto.createHash('sha256').update(safe, 'utf8').digest('hex').slice(0, 32);
+    return path.join(SNAP_DIR, `${hash}.json`);
+}
+
+function loadTurnSnaps(chatId) {
+    const file = snapPath(chatId);
+    if (!file) return { chatId, snaps: {} };
+    try {
+        if (!fs.existsSync(file)) return { chatId, snaps: {} };
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!raw || typeof raw !== 'object' || !raw.snaps || typeof raw.snaps !== 'object') return { chatId, snaps: {} };
+        return { chatId, snaps: raw.snaps };
+    } catch (_) {
+        return { chatId, snaps: {} };
+    }
+}
+
+function saveTurnSnaps(chatId, data) {
+    const file = snapPath(chatId);
+    if (!file) return false;
+    try {
+        fs.mkdirSync(SNAP_DIR, { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(data), 'utf8');
+        return true;
+    } catch (err) {
+        console.error('[marinara-engine] Failed to save turn snapshots for', chatId, err.message);
+        return false;
+    }
+}
+
+/** 生成某一轮之前调用：把当前状态存成该消息序号的快照；序号 >= key 的旧快照一并作废 */
+function saveTurnSnap(chatId, key, state) {
+    const k = Number(key);
+    if (!state || !Number.isFinite(k) || k < 0) return false;
+    const data = loadTurnSnaps(chatId);
+    const snap = JSON.parse(JSON.stringify(Object.assign({}, state, { checkpoints: [], log: [] })));
+    for (const kk of Object.keys(data.snaps)) {
+        if (Number(kk) >= Math.floor(k)) delete data.snaps[kk];
+    }
+    data.snaps[String(Math.floor(k))] = snap;
+    const keys = Object.keys(data.snaps).map(Number).sort((a, b) => a - b);
+    while (keys.length > MAX_TURN_SNAPS) {
+        const drop = keys.shift();
+        delete data.snaps[String(drop)];
+    }
+    return saveTurnSnaps(chatId, data);
+}
+
+/** 删除 / 重新生成某一轮：把 state 回退到该消息序号对应的快照；没有该序号快照则不改状态 */
+function rollbackTurnSnap(state, key) {
+    const k = Number(key);
+    if (!state || !Number.isFinite(k) || k < 0) return { ok: false, reason: '序号无效' };
+    const data = loadTurnSnaps(state.chatId);
+    const snap = data.snaps[String(Math.floor(k))];
+    if (!snap) return { ok: false, reason: '没有这一轮的快照' };
+    const keptCheckpoints = state.checkpoints;
+    const keptLog = state.log;
+    const restored = Object.assign(defaultState(state.chatId), JSON.parse(JSON.stringify(snap)));
+    restored.chatId = state.chatId;
+    restored.checkpoints = keptCheckpoints;
+    restored.log = keptLog;
+    addLog(restored, 'rollback', `删除 / 重生成记录 → 状态回退到第 ${Math.floor(k)} 条消息之前`);
+    Object.keys(restored).forEach(kk => { state[kk] = restored[kk]; });
+    // 被删掉的这一轮及之后的所有快照都作废
+    for (const kk of Object.keys(data.snaps)) {
+        if (Number(kk) >= Math.floor(k)) delete data.snaps[kk];
+    }
+    saveTurnSnaps(state.chatId, data);
+    return { ok: true, key: Math.floor(k) };
+}
+
+module.exports = {
+    DATA_DIR,
+    safeChatId,
+    stateExists,
+    loadState,
+    saveState,
+    defaultState,
+    addLog,
+    createCheckpoint,
+    restoreCheckpoint,
+    pruneTurnSnapsFrom,
+    advanceTime,
+    formatTime,
+    findPartyMember,
+    findNpc,
+    ensureChar,
+    deleteState,
+    saveTurnSnap,
+    rollbackTurnSnap,
+    loadTurnSnaps,
+};
