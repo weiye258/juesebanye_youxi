@@ -124,9 +124,56 @@ export const api = {
     async llmLogClear(chatId) {
         return request('POST', '/llm-log/clear', { chatId });
     },
+    isLocal() { return remoteMissing || forceLocalMode(); },
 };
 
 let csrfToken = null;
+// 纯前端模式：酒馆服务端没装（或没启用）server-plugin 时，自动切到打在扩展里的浏览器本地引擎
+// （同一套引擎代码打包进 vendor/marinara-engine.local.js，数据存浏览器 IndexedDB，所以扩展只靠酒馆「安装扩展」填 Git URL 就能用）
+let remoteMissing = false;
+let localEnginePromise = null;
+
+function forceLocalMode() {
+    try { return localStorage.getItem('marinara_force_local') === '1'; } catch (_) { return false; }
+}
+
+function loadLocalEngine() {
+    if (localEnginePromise) return localEnginePromise;
+    localEnginePromise = new Promise((resolve, reject) => {
+        const boot = async () => {
+            if (window.MarinaraLocalEngine) { await window.MarinaraLocalEngine.init(); resolve(window.MarinaraLocalEngine); return; }
+            const src = new URL('../vendor/marinara-engine.local.js', import.meta.url).href;
+            await new Promise((ok, fail) => {
+                const s = document.createElement('script');
+                s.src = src;
+                s.async = true;
+                s.onload = ok;
+                s.onerror = () => fail(new Error('本地引擎脚本加载失败'));
+                document.head.appendChild(s);
+            });
+            if (!window.MarinaraLocalEngine) throw new Error('本地引擎初始化失败');
+            await window.MarinaraLocalEngine.init();
+            resolve(window.MarinaraLocalEngine);
+        };
+        boot().catch(reject);
+    });
+    return localEnginePromise;
+}
+
+async function localRequest(method, path, body) {
+    let eng;
+    try {
+        eng = await loadLocalEngine();
+    } catch (err) {
+        throw new Error('本地引擎启动失败：' + (err && err.message ? err.message : err));
+    }
+    const r = await eng.call(method, path, body);
+    const data = r && r.data;
+    if (!r || r.status >= 400 || (data && data.ok === false)) {
+        throw new Error((data && data.error) || `请求失败（状态码 ${(r && r.status) || 0}）`);
+    }
+    return data;
+}
 
 async function getCsrfToken(force = false) {
     if (csrfToken && !force) return csrfToken;
@@ -137,6 +184,7 @@ async function getCsrfToken(force = false) {
 }
 
 async function request(method, path, body) {
+    if (remoteMissing || forceLocalMode()) return localRequest(method, path, body);
     const opts = { method, headers: { 'Content-Type': 'application/json' } };
     if (method !== 'GET') opts.headers['X-CSRF-Token'] = await getCsrfToken();
     if (body !== undefined) opts.body = JSON.stringify(body);
@@ -149,6 +197,13 @@ async function request(method, path, body) {
         }
     } catch (err) {
         throw new Error(`连接不上 Marinara 插件服务：${err.message}`);
+    }
+    // 服务端插件不存在（酒馆没装 server-plugin / 没开 server plugins）：返回的不是插件 JSON → 自动用浏览器本地引擎
+    const ct = String(res.headers.get('content-type') || '');
+    if (res.status === 404 || !/json/i.test(ct)) {
+        remoteMissing = true;
+        console.info('[Marinara] 未检测到服务端插件，自动切换为浏览器本地引擎（数据保存在本机浏览器）');
+        return localRequest(method, path, body);
     }
     let data = null;
     try { data = await res.json(); } catch (_) { /* ignore */ }

@@ -1,0 +1,4765 @@
+/* Marinara 扮演 / 主持 —— 浏览器本地引擎（自动打包生成，勿手改；改 server-plugin 后重新运行 node tools/build-local-engine.mjs） */
+(function (global) {
+'use strict';
+/* Marinara 浏览器本地引擎 —— 运行时垫片（由 tools/build-local-engine.mjs 拼进 vendor/marinara-engine.local.js）
+ * 作用：让原服务端插件 engine/*.js 一行不改地在浏览器里跑：
+ *   - fs      → 内存文件系统 + IndexedDB 持久化（图片转成 blob: URL 给舞台/头像用）
+ *   - path / crypto / express / Buffer → 最小浏览器实现
+ */
+/* eslint-disable no-var */
+
+/* ================= path ================= */
+function __pathNorm(p) {
+    var out = [];
+    String(p == null ? '' : p).split('/').forEach(function (seg) {
+        if (!seg || seg === '.') return;
+        if (seg === '..') out.pop();
+        else out.push(seg);
+    });
+    return '/' + out.join('/');
+}
+var __pathShim = {
+    sep: '/',
+    join: function () {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) if (arguments[i] !== '' && arguments[i] != null) parts.push(String(arguments[i]));
+        return __pathNorm(parts.join('/'));
+    },
+    normalize: function (p) { return __pathNorm(p); },
+    dirname: function (p) { var n = __pathNorm(p); var i = n.lastIndexOf('/'); return i <= 0 ? '/' : n.slice(0, i); },
+    basename: function (p) { var n = __pathNorm(p); return n.slice(n.lastIndexOf('/') + 1); },
+    extname: function (p) { var b = __pathShim.basename(p); var i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i); },
+};
+
+/* ================= Buffer ================= */
+var __TextEncoder = new TextEncoder();
+var __TextDecoder = new TextDecoder();
+class __MiniBuffer extends Uint8Array {
+    static from(input, enc) {
+        if (typeof input === 'string') return new __MiniBuffer(__TextEncoder.encode(input));
+        if (input instanceof ArrayBuffer) return new __MiniBuffer(input);
+        if (ArrayBuffer.isView(input)) {
+            var view = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+            var copy = new __MiniBuffer(view.length);
+            copy.set(view);
+            return copy;
+        }
+        if (Array.isArray(input)) return new __MiniBuffer(input);
+        return new __MiniBuffer(0);
+    }
+    static isBuffer(v) { return v instanceof Uint8Array; }
+    static alloc(n) { return new __MiniBuffer(n); }
+    toString(enc, start, end) {
+        var s = start == null ? 0 : start;
+        var e = end == null ? this.length : end;
+        return __TextDecoder.decode(this.subarray(s, e));
+    }
+}
+var __Buffer = __MiniBuffer;
+
+/* ================= crypto（sha1 / sha256 / random） ================= */
+var __SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+];
+function __rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+function __sha256Hex(bytes) {
+    var l = bytes.length;
+    var total = ((l + 9 + 63) >> 6) << 6;
+    var buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[l] = 0x80;
+    var dv = new DataView(buf.buffer);
+    var hi = Math.floor((l * 8) / 0x100000000);
+    var lo = (l * 8) >>> 0;
+    dv.setUint32(total - 8, hi);
+    dv.setUint32(total - 4, lo);
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var w = new Uint32Array(64);
+    for (var off = 0; off < total; off += 64) {
+        var i;
+        for (i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+        for (i = 16; i < 64; i++) {
+            var s0 = __rotr(w[i - 15], 7) ^ __rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+            var s1 = __rotr(w[i - 2], 17) ^ __rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+        }
+        var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+        for (i = 0; i < 64; i++) {
+            var S1 = __rotr(e, 6) ^ __rotr(e, 11) ^ __rotr(e, 25);
+            var ch = (e & f) ^ (~e & g);
+            var t1 = (h + S1 + ch + __SHA256_K[i] + w[i]) >>> 0;
+            var S0 = __rotr(a, 2) ^ __rotr(a, 13) ^ __rotr(a, 22);
+            var maj = (a & b) ^ (a & c) ^ (b & c);
+            var t2 = (S0 + maj) >>> 0;
+            h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        }
+        H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+        H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map(function (x) { return ('00000000' + x.toString(16)).slice(-8); }).join('');
+}
+function __rotl(x, n) { return (x << n) | (x >>> (32 - n)); }
+function __sha1Hex(bytes) {
+    var l = bytes.length;
+    var total = ((l + 9 + 63) >> 6) << 6;
+    var buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[l] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Math.floor((l * 8) / 0x100000000));
+    dv.setUint32(total - 4, (l * 8) >>> 0);
+    var H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    var w = new Uint32Array(80);
+    for (var off = 0; off < total; off += 64) {
+        var i;
+        for (i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+        for (i = 16; i < 80; i++) w[i] = __rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) >>> 0;
+        var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4];
+        for (i = 0; i < 80; i++) {
+            var f, k;
+            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+            var tmp = (__rotl(a, 5) + f + e + k + w[i]) >>> 0;
+            e = d; d = c; c = __rotl(b, 30) >>> 0; b = a; a = tmp;
+        }
+        H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0; H[4] = (H[4] + e) >>> 0;
+    }
+    return H.map(function (x) { return ('00000000' + x.toString(16)).slice(-8); }).join('');
+}
+var __cryptoShim = {
+    createHash: function (alg) {
+        var isSha1 = /sha1/i.test(String(alg));
+        var chunks = [];
+        return {
+            update: function (data) {
+                if (typeof data === 'string') chunks.push(__TextEncoder.encode(data));
+                else if (data instanceof Uint8Array) chunks.push(data);
+                else if (data && data.buffer) chunks.push(new Uint8Array(data.buffer, data.byteOffset || 0, data.byteLength));
+                return this;
+            },
+            digest: function () {
+                var len = 0;
+                chunks.forEach(function (c) { len += c.length; });
+                var all = new Uint8Array(len);
+                var pos = 0;
+                chunks.forEach(function (c) { all.set(c, pos); pos += c.length; });
+                return isSha1 ? __sha1Hex(all) : __sha256Hex(all);
+            },
+        };
+    },
+    randomInt: function (min, max) {
+        var arr = new Uint32Array(1);
+        ((typeof crypto !== 'undefined' && crypto.getRandomValues) ? crypto : { getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 0xffffffff); return a; } }).getRandomValues(arr);
+        return min + (arr[0] % Math.max(1, max - min));
+    },
+    randomUUID: function () {
+        try { if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID(); } catch (_) { /* ignore */ }
+        var b = new Uint8Array(16);
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b); else for (var i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+        b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+        var h = Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+        return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+    },
+};
+
+/* ================= express（只用到 json 中间件占位） ================= */
+var __expressShim = { json: function () { return function (_req, _res, next) { if (next) next(); }; } };
+
+/* ================= fs：内存 + IndexedDB 持久化 + 图片 blob URL ================= */
+var __FS_DB = 'marinara-engine-fs-v1';
+var __fsFiles = new Map();   // path -> string | Uint8Array
+var __fsDirs = new Set(['/']);
+var __fsBlobUrls = new Map(); // serverUrl -> blobUrl
+var __fsPathToUrl = new Map(); // fs path -> serverUrl
+var __ASSET_PREFIX = '/marinara/data/assets/';
+var __ASSET_HTTP = '/api/plugins/marinara-engine/asset/';
+var __fsDb = null;
+var __fsPersistChain = Promise.resolve();
+
+function __isAssetPath(p) { return p.indexOf(__ASSET_PREFIX) === 0; }
+function __revokePath(p) {
+    var u = __fsPathToUrl.get(p);
+    if (u) {
+        var b = __fsBlobUrls.get(u);
+        if (b) { try { URL.revokeObjectURL(b); } catch (_) { /* ignore */ } }
+        __fsBlobUrls.delete(u);
+        __fsPathToUrl.delete(p);
+    }
+}
+function __registerBlob(p, data) {
+    if (!__isAssetPath(p)) return;
+    try {
+        var rest = p.slice(__ASSET_PREFIX.length);
+        var url = __ASSET_HTTP + rest.split('/').map(encodeURIComponent).join('/');
+        var bytes = data;
+        if (typeof bytes === 'string') {
+            var b = new Uint8Array(bytes.length);
+            for (var i = 0; i < bytes.length; i++) b[i] = bytes.charCodeAt(i) & 255;
+            bytes = b;
+        }
+        __revokePath(p);
+        var ext = (rest.split('.').pop() || '').toLowerCase();
+        var mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+        var blob = new Blob([bytes], { type: mime });
+        __fsBlobUrls.set(url, URL.createObjectURL(blob));
+        __fsPathToUrl.set(p, url);
+    } catch (_) { /* 无 Blob/URL 环境忽略 */ }
+}
+function __fsOpenDb() {
+    if (__fsDb) return __fsDb;
+    __fsDb = new Promise(function (resolve) {
+        try {
+            if (typeof indexedDB === 'undefined') { resolve(null); return; }
+            var rq = indexedDB.open(__FS_DB, 1);
+            rq.onupgradeneeded = function () {
+                var d = rq.result;
+                if (!d.objectStoreNames.contains('files')) d.createObjectStore('files');
+            };
+            rq.onsuccess = function () { resolve(rq.result); };
+            rq.onerror = function () { resolve(null); };
+            rq.onblocked = function () { resolve(null); };
+            setTimeout(function () { resolve(rq.result || null); }, 4000);
+        } catch (_) { resolve(null); }
+    });
+    return __fsDb;
+}
+function __fsPersist(op, key, val) {
+    __fsPersistChain = __fsPersistChain.then(async function () {
+        var db = await __fsOpenDb();
+        if (!db) return;
+        await new Promise(function (resolve) {
+            try {
+                var tx = db.transaction('files', 'readwrite');
+                var st = tx.objectStore('files');
+                if (op === 'put') st.put(val, key); else st.delete(key);
+                tx.oncomplete = function () { resolve(); };
+                tx.onerror = function () { resolve(); };
+                tx.onabort = function () { resolve(); };
+            } catch (_) { resolve(); }
+        });
+    }).catch(function () { /* ignore */ });
+}
+async function __fsReady() {
+    var db = await __fsOpenDb();
+    if (!db) return;
+    await new Promise(function (resolve) {
+        try {
+            var tx = db.transaction('files', 'readonly');
+            var st = tx.objectStore('files');
+            var kq = st.getAllKeys();
+            var vq = st.getAll();
+            var keys = null, vals = null;
+            var done = function () {
+                if (!keys || !vals) return;
+                for (var i = 0; i < keys.length; i++) {
+                    var p = __pathNorm(String(keys[i]));
+                    var v = vals[i];
+                    __fsFiles.set(p, v);
+                    var dir = p;
+                    while (true) { dir = __pathShim.dirname(dir); __fsDirs.add(dir); if (dir === '/') break; }
+                    if (v instanceof Uint8Array || v instanceof ArrayBuffer) __registerBlob(p, v);
+                }
+                resolve();
+            };
+            kq.onsuccess = function () { keys = kq.result || []; done(); };
+            vq.onsuccess = function () { vals = vq.result || []; done(); };
+            tx.onerror = function () { resolve(); };
+            tx.onabort = function () { resolve(); };
+        } catch (_) { resolve(); }
+    });
+}
+function __fsNorm(p) { return __pathNorm(p); }
+var __fsShim = {
+    existsSync: function (p) { p = __fsNorm(p); return __fsFiles.has(p) || __fsDirs.has(p); },
+    statSync: function (p) {
+        p = __fsNorm(p);
+        if (__fsFiles.has(p)) {
+            var v = __fsFiles.get(p);
+            var size = typeof v === 'string' ? __TextEncoder.encode(v).length : (v.byteLength || v.length || 0);
+            return { size: size, isFile: function () { return true; }, isDirectory: function () { return false; } };
+        }
+        if (__fsDirs.has(p)) return { size: 0, isFile: function () { return false; }, isDirectory: function () { return true; } };
+        var e = new Error('ENOENT: no such file ' + p); e.code = 'ENOENT'; throw e;
+    },
+    readFileSync: function (p, enc) {
+        p = __fsNorm(p);
+        if (!__fsFiles.has(p)) { var e = new Error('ENOENT: no such file ' + p); e.code = 'ENOENT'; throw e; }
+        var v = __fsFiles.get(p);
+        var isUtf8 = enc && /utf-?8/i.test(String(enc));
+        if (typeof v === 'string') return isUtf8 || !enc ? v : __Buffer.from(v);
+        if (isUtf8) return __TextDecoder.decode(v);
+        return __Buffer.from(v);
+    },
+    writeFileSync: function (p, data, enc) {
+        p = __fsNorm(p);
+        var stored;
+        if (typeof data === 'string') stored = data;
+        else if (data instanceof ArrayBuffer) stored = new Uint8Array(data.slice(0));
+        else if (ArrayBuffer.isView(data)) {
+            var src = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            var cp = new Uint8Array(src.length); cp.set(src); stored = cp;
+        } else stored = String(data == null ? '' : data);
+        __fsFiles.set(p, stored);
+        var dir = p;
+        while (true) { dir = __pathShim.dirname(dir); __fsDirs.add(dir); if (dir === '/') break; }
+        if (__isAssetPath(p)) __registerBlob(p, stored);
+        __fsPersist('put', p, stored);
+    },
+    mkdirSync: function (p) {
+        p = __fsNorm(p);
+        __fsDirs.add(p);
+        var dir = p;
+        while (true) { dir = __pathShim.dirname(dir); __fsDirs.add(dir); if (dir === '/') break; }
+    },
+    unlinkSync: function (p) {
+        p = __fsNorm(p);
+        if (!__fsFiles.has(p)) { var e = new Error('ENOENT: no such file ' + p); e.code = 'ENOENT'; throw e; }
+        __fsFiles.delete(p);
+        __revokePath(p);
+        __fsPersist('del', p, null);
+    },
+    readdirSync: function (p) {
+        p = __fsNorm(p);
+        var prefix = p === '/' ? '/' : p + '/';
+        var names = new Set();
+        __fsFiles.forEach(function (_v, k) {
+            if (k.indexOf(prefix) === 0) {
+                var rest = k.slice(prefix.length);
+                if (rest && rest.indexOf('/') === -1) names.add(rest);
+            }
+        });
+        return Array.from(names);
+    },
+};
+
+/* ================= 响应里的图片地址改写 & 请求里的 blob 还原 ================= */
+function __rewriteResponse(v) {
+    if (v == null) return v;
+    if (typeof v === 'string') {
+        if (v.indexOf(__ASSET_HTTP) === 0) return __fsBlobUrls.get(v) || v;
+        return v;
+    }
+    if (Array.isArray(v)) return v.map(__rewriteResponse);
+    if (typeof v === 'object') {
+        var out = {};
+        for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) out[k] = __rewriteResponse(v[k]);
+        return out;
+    }
+    return v;
+}
+function __sanitizeRequest(v) {
+    if (v == null) return v;
+    if (typeof v === 'string') {
+        if (v.indexOf('blob:') === 0) {
+            var hit = null;
+            __fsBlobUrls.forEach(function (blobUrl, serverUrl) { if (blobUrl === v) hit = serverUrl; });
+            return hit || v;
+        }
+        return v;
+    }
+    if (Array.isArray(v)) return v.map(__sanitizeRequest);
+    if (typeof v === 'object') {
+        var out = {};
+        for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) out[k] = __sanitizeRequest(v[k]);
+        return out;
+    }
+    return v;
+}
+function __scopeOfDir(dir) {
+    try {
+        if (globalThis.navigator && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    } catch (_) { /* ignore */ }
+    return dir;
+}
+__scopeOfDir();
+var __defs = Object.create(null);
+function __def(id, fn) { __defs[id] = fn; }
+
+__def("index.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const stateUtil = require('./engine/state');
+const dice = require('./engine/dice');
+const rulesets = require('./engine/rulesets');
+const tags = require('./engine/tags');
+const prompts = require('./engine/prompts');
+const promptPresets = require('./engine/prompt-presets');
+const world = require('./engine/world');
+const worldgen = require('./engine/worldgen');
+const hud = require('./engine/hud');
+const assets = require('./engine/assets');
+const llmlog = require('./engine/llmlog');
+const { modeLabel, settingsLine } = require('./engine/report');
+
+const RULESET_DIR = require('node:path').join(__dirname, 'data', 'rulesets');
+const fs = require('node:fs');
+
+// 后台控制台日志：把界面上的关键设置与每轮生成链路打印到酒馆控制台
+function logEvent(message) {
+    try {
+        const t = new Date();
+        const hh = String(t.getHours()).padStart(2, '0');
+        const mm = String(t.getMinutes()).padStart(2, '0');
+        const ss = String(t.getSeconds()).padStart(2, '0');
+        console.log(`[Marinara ${hh}:${mm}:${ss}] ${message}`);
+    } catch (_) { /* 忽略日志异常 */ }
+}
+
+// 每轮生成前把“这个聊天当前真正生效的设置”和注入内容开头打到控制台，便于核对
+function brief(text, max = 40) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+function ensureRulesetDir() {
+    try { fs.mkdirSync(RULESET_DIR, { recursive: true }); } catch (_) { /* ignore */ }
+}
+
+function listRulesets() {
+    ensureRulesetDir();
+    const out = [{ id: rulesets.DEFAULT_RULESET.id, version: rulesets.DEFAULT_RULESET.version, name: rulesets.DEFAULT_RULESET.name, builtin: true }];
+    try {
+        for (const file of fs.readdirSync(RULESET_DIR)) {
+            if (!file.endsWith('.json')) continue;
+            try {
+                const def = JSON.parse(fs.readFileSync(require('node:path').join(RULESET_DIR, file), 'utf8'));
+                if (def && def.id) out.push({ id: def.id, version: def.version || 1, name: def.name || def.id, builtin: false });
+            } catch (_) { /* ignore broken file */ }
+        }
+    } catch (_) { /* ignore */ }
+    return out;
+}
+
+function loadRulesetDefinition(id) {
+    if (!id || id === rulesets.DEFAULT_RULESET.id) return rulesets.DEFAULT_RULESET;
+    ensureRulesetDir();
+    const safe = String(id).replace(/[^A-Za-z0-9_.-]/g, '_');
+    const file = require('node:path').join(RULESET_DIR, `${safe}.json`);
+    try {
+        if (fs.existsSync(file)) return rulesets.normalizeRuleset(JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (_) { /* ignore */ }
+    return null;
+}
+
+function getState(req, res) {
+    const chatId = stateUtil.safeChatId(req.body && req.body.chatId || req.query.chatId);
+    if (!chatId) { res.status(400).json({ ok: false, error: '聊天 ID 无效' }); return null; }
+    const state = stateUtil.loadState(chatId);
+    // 内置规则集始终跟随当前版本，避免旧存档里钉住的旧定义（如英文属性/资源名）继续生效。
+    if (state && state.ruleset && state.ruleset.id === rulesets.DEFAULT_RULESET.id) {
+        state.ruleset.name = rulesets.DEFAULT_RULESET.name;
+        state.ruleset.definition = rulesets.DEFAULT_RULESET;
+    }
+    return state;
+}
+
+// 新建聊天（同一群聊里点“新聊天”）会得到全新的 chatId，之前没有 Marinara 状态。
+// 这时从同一群聊最近一份有世界设置的状态里继承模式 / 世界 / 玩家名 / 规则集 / 队伍（进度清零）。
+function findTemplateState(groupName, groupId, excludeChatId) {
+    let best = null;
+    let bestTime = 0;
+    const dir = stateUtil.DATA_DIR;
+    let files = [];
+    try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch (_) { return null; }
+    for (const file of files) {
+        let raw;
+        try { raw = JSON.parse(fs.readFileSync(require('node:path').join(dir, file), 'utf8')); } catch (_) { continue; }
+        const roster = raw && raw.roster || {};
+        if (!raw || raw.chatId === excludeChatId) continue;
+        if (!roster.isGroup) continue;
+        if (groupId && roster.groupId && String(roster.groupId) !== String(groupId)) continue;
+        if (groupName && (roster.groupName || '') !== groupName) continue;
+        if (!raw.world || (!raw.world.name && !raw.world.overview)) continue;
+        if (raw.mode !== 'game' && raw.mode !== 'roleplay') continue;
+        const t = Date.parse(raw.updatedAt || raw.createdAt || 0) || 0;
+        if (t >= bestTime) { best = raw; bestTime = t; }
+    }
+    return best;
+}
+
+function applyTemplateState(state, donor) {
+    state.mode = donor.mode === 'game' || donor.mode === 'roleplay' ? donor.mode : state.mode;
+    state.world = JSON.parse(JSON.stringify(donor.world || state.world));
+    if (state.world.storyScript) state.world.storyScript = { flags: {}, events: [], quests: [] };
+    state.playerName = donor.playerName || state.playerName;
+    state.playerIsParty = !!donor.playerIsParty;
+    state.gmMode = donor.gmMode || state.gmMode;
+    state.gmCharacterName = donor.gmCharacterName || '';
+    state.gmPrompt = donor.gmPrompt || '';
+    state.gmInstructions = donor.gmInstructions || '';
+    if (donor.ruleset && donor.ruleset.id) {
+        state.ruleset = JSON.parse(JSON.stringify(donor.ruleset));
+        if (state.ruleset.id === rulesets.DEFAULT_RULESET.id) {
+            state.ruleset.name = rulesets.DEFAULT_RULESET.name;
+            state.ruleset.definition = rulesets.DEFAULT_RULESET;
+        }
+    }
+    const rosterMembers = ((state.roster && state.roster.members) || []).map(m => m.name);
+    const donorMembers = (donor.party || []).map(p => p.name).filter(Boolean);
+    const names = donorMembers.length ? donorMembers : rosterMembers;
+    state.party = names.map(name => ({ name, characterId: '', sheet: {}, live: {}, notes: '' }));
+    if (state.stage && donor.stage) state.stage.background = donor.stage.background || state.stage.background;
+    const rs = rulesets.getRuleset(state);
+    for (const m of state.party) rulesets.ensureSheet(state, m.name, rs);
+    stateUtil.addLog(state, 'world', `新聊天继承上次设置：世界「${state.world.name || '未命名'}」· ${modeLabel(state.mode)}模式`);
+}
+
+function publicSummary(state) {
+    return {
+        chatId: state.chatId,
+        mode: state.mode,
+        diceEnabled: state.diceEnabled === true,
+        world: {
+            name: state.world.name, genre: state.world.genre, setting: state.world.setting, tone: state.world.tone, difficulty: state.world.difficulty,
+            rating: state.world.rating, heat: state.world.heat, overview: state.world.overview, locations: state.world.locations, npcs: state.world.npcs, factions: state.world.factions,
+            storyArc: state.world.storyArc || '', plotTwists: state.world.plotTwists || [], partyArcs: state.world.partyArcs || [],
+            characterCards: state.world.characterCards || [], artStylePrompt: state.world.artStylePrompt || '', visualTheme: state.world.visualTheme || null,
+            openingSituation: state.world.openingSituation || '', encounterPrinciples: state.world.encounterPrinciples || [], campaignPlan: state.world.campaignPlan || '',
+        },
+        active: state.active,
+        playerName: state.playerName,
+        playerIsParty: state.playerIsParty,
+        gmMode: state.gmMode,
+        gmPrompt: state.gmPrompt || '',
+        gmInstructions: state.gmInstructions || '',
+        party: state.party,
+        roster: state.roster,
+        inventory: state.inventory,
+        coins: state.coins,
+        journal: state.journal,
+        hud: state.hud,
+        clocks: state.clocks,
+        sessionSummaries: state.sessionSummaries,
+        ruleset: state.ruleset ? { id: state.ruleset.id, version: state.ruleset.version, name: state.ruleset.name } : null,
+        director: state.director,
+        stage: state.stage,
+        checkpoints: state.checkpoints.map(c => ({ id: c.id, label: c.label, scope: c.scope, createdAt: c.createdAt, turnNumber: c.turnNumber, chatIndex: (typeof c.chatIndex === 'number' ? c.chatIndex : null) })),
+        updatedAt: state.updatedAt,
+    };
+}
+
+module.exports = {
+    info: {
+        id: 'marinara-engine',
+        name: 'Marinara 扮演 / 主持引擎',
+        description: '扮演舞台 + 主持跑团引擎：确定性骰子、角色卡、规则集、检查点与场次记录。',
+    },
+    async init(router) {
+        ensureRulesetDir();
+        router.use(require('express').json({ limit: '2mb' }));
+
+        router.get('/status', (_req, res) => {
+            res.json({ ok: true, id: 'marinara-engine', version: '1.0.0', rulesets: listRulesets() });
+        });
+
+        router.get('/state', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        router.post('/state/reset', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const keptMode = state.mode;
+            const fresh = stateUtil.defaultState(state.chatId);
+            fresh.mode = keptMode;
+            stateUtil.saveState(fresh);
+            res.json({ ok: true, state: publicSummary(fresh) });
+        });
+
+        router.post('/state/import', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const incoming = req.body && req.body.data;
+            if (!incoming || typeof incoming !== 'object') { res.status(400).json({ ok: false, error: '缺少 data 字段' }); return; }
+            const merged = Object.assign(stateUtil.defaultState(state.chatId), incoming);
+            merged.chatId = state.chatId;
+            stateUtil.saveState(merged);
+            res.json({ ok: true, state: publicSummary(merged) });
+        });
+
+        router.post('/mode', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const mode = String((req.body && req.body.mode) || '').toLowerCase();
+            if (!['conversation', 'roleplay', 'game'].includes(mode)) { res.status(400).json({ ok: false, error: '模式无效' }); return; }
+            if (state.mode !== mode) {
+                state.mode = mode;
+                stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）'}`);
+                stateUtil.saveState(state);
+                logEvent(`模式切换 → ${modeLabel(mode)}（聊天 ${state.chatId}）`);
+            }
+            res.json({ ok: true, mode: state.mode, stable: prompts.buildStablePrompt(state, mode), turn: prompts.buildTurnPrompt(state, mode) });
+        });
+
+        router.post('/world/init', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const input = (req.body && (req.body.world ?? req.body.jsonText)) || {};
+            world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex });
+            const w = state.world;
+            logEvent(`界面设置已保存 → ${settingsLine(state)}`);
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        // 世界生成提示词（原样移植 Marinara buildSetupPrompt + 原版 JSON schema）
+        router.post('/worldgen/prompt', (req, res) => {
+            const b = req.body || {};
+            const customHudWidgets = Array.isArray(b.customHudWidgets) && b.customHudWidgets.length ? b.customHudWidgets : undefined;
+            const ctx = {
+                rating: b.rating === 'nsfw' ? 'nsfw' : 'sfw',
+                language: b.language || 'Chinese',
+                playerName: b.playerName || null,
+                personaCard: b.personaCard || null,
+                partyNames: Array.isArray(b.partyNames) ? b.partyNames.slice(0, 20) : [],
+                partyCards: Array.isArray(b.partyCards) && b.partyCards.length ? b.partyCards.slice(0, 20) : undefined,
+                gmCharacterCard: b.gmCharacterCard || null,
+                // 用户自己定了控件时，跟 Marinara 一样关掉 AI 设计控件，改用 <user_hud_widgets>
+                enableCustomWidgets: customHudWidgets ? false : b.enableCustomWidgets !== false,
+                customHudWidgets,
+                lorebookContext: b.lorebookContext || undefined,
+                rulesetWorldGuidance: b.rulesetWorldGuidance || undefined,
+                gameSystemPrompt: b.gameSystemPrompt || undefined,
+                gameSpecialInstructions: b.gameSpecialInstructions || undefined,
+            };
+            const userOpts = {
+                genre: b.genre, setting: b.setting, tone: b.tone, difficulty: b.difficulty,
+                playerGoals: b.playerGoals, preferences: b.preferences,
+            };
+            try {
+                res.json({
+                    ok: true,
+                    system: worldgen.buildSetupPrompt(ctx),
+                    user: worldgen.buildSetupUserMessage(userOpts),
+                    prompt: worldgen.buildFullSetupPrompt(ctx, userOpts),
+                });
+            } catch (err) {
+                res.status(500).json({ ok: false, error: String(err && err.message || err) });
+            }
+        });
+
+        // Sync the SillyTavern chat shape (group chat cast vs. single character chat) into state.
+        router.post('/roster/sync', (req, res) => {
+            const chatId = stateUtil.safeChatId(req.body && req.body.chatId);
+            if (!chatId) { res.status(400).json({ ok: false, error: '聊天 ID 无效' }); return; }
+            const existed = stateUtil.stateExists(chatId);
+            const state = stateUtil.loadState(chatId);
+            if (!state) { res.status(500).json({ ok: false, error: '读取状态失败' }); return; }
+            const b = req.body || {};
+            const isGroup = !!b.isGroup;
+            const groupName = String(b.groupName || '').slice(0, 120);
+            const groupId = String(b.groupId || '').slice(0, 80);
+            const members = Array.isArray(b.members)
+                ? b.members.slice(0, 40).map(m => ({
+                    name: String((m && m.name) || '').trim().slice(0, 80),
+                    avatar: String((m && m.avatar) || '').slice(0, 200),
+                })).filter(m => m.name)
+                : [];
+            let inherited = null;
+            if (!existed && isGroup) {
+                const donor = findTemplateState(groupName, groupId, chatId);
+                if (donor) {
+                    applyTemplateState(state, donor);
+                    inherited = { world: state.world.name || '', mode: state.mode, fromChatId: donor.chatId };
+                    logEvent(`新聊天继承设置 ← 同群组最近一份设置（来源聊天 ${donor.chatId}）`);
+                    logEvent(`继承后生效设置 → ${settingsLine(state)}`);
+                }
+            }
+            const prev = state.roster || { isGroup: false, groupName: '', members: [] };
+            const prevNames = (prev.members || []).map(m => m.name).join('|');
+            const nextNames = members.map(m => m.name).join('|');
+            // 把酒馆角色 / 群聊成员同步成「在场角色追踪」条目（Character Tracker 的初始名单）。
+            if (Array.isArray(state.hud.chars)) {
+                for (const m of members) {
+                    const entry = stateUtil.ensureChar(state, m.name);
+                    if (entry) entry.present = true;
+                }
+            }
+            const changed = !!prev.isGroup !== isGroup || (prev.groupName || '') !== groupName || prevNames !== nextNames;
+            if (!changed && !inherited) {
+                state.roster = Object.assign({}, state.roster || {}, { groupId: groupId || (state.roster && state.roster.groupId) || '' });
+                res.json({ ok: true, roster: state.roster, state: publicSummary(state) });
+                return;
+            }
+            state.roster = { isGroup, groupName, groupId, members, updatedAt: new Date().toISOString() };
+            // Group chat: each cast member gets a stage sprite slot (cap 12, never overrides existing entries).
+            if (isGroup && members.length) {
+                const sprites = Array.isArray(state.stage.sprites) ? state.stage.sprites : [];
+                const known = new Set(sprites.map(s => String(s.name)));
+                for (const m of members) {
+                    if (sprites.length >= 12) break;
+                    if (known.has(m.name)) continue;
+                    sprites.push({ name: m.name, side: sprites.length % 2 ? 'right' : 'left', expression: '', url: '', size: 60, opacity: 1 });
+                    known.add(m.name);
+                }
+                state.stage.sprites = sprites;
+            }
+            stateUtil.addLog(state, 'roster', isGroup
+                ? `群聊：${groupName || '未命名'}（${members.length} 人：${members.map(m => m.name).join('、')}）`
+                : '单角色聊天');
+            stateUtil.saveState(state);
+            logEvent(isGroup ? `角色同步 → 群聊「${groupName || '未命名'}」共 ${members.length} 人：${members.map(m => m.name).join('、')}` : '角色同步 → 单角色聊天');
+            res.json({ ok: true, inherited, roster: state.roster, state: publicSummary(state) });
+        });
+
+        // 手动编辑在场角色 / 关系追踪（HUD 或角色面板里改：心情、衣着、好感、欲望、关系、在场）
+        router.post('/char/update', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const b = req.body || {};
+            const name = String(b.name || '').trim().slice(0, 80);
+            if (!name) { res.status(400).json({ ok: false, error: '缺少角色名' }); return; }
+            const entry = stateUtil.ensureChar(state, name);
+            const patch = b.patch && typeof b.patch === 'object' ? b.patch : {};
+            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300 };
+            for (const [k, max] of Object.entries(limits)) {
+                if (patch[k] !== undefined) entry[k] = String(patch[k] == null ? '' : patch[k]).slice(0, max);
+            }
+            for (const k of ['affection', 'desire']) {
+                if (patch[k] !== undefined) {
+                    const n = Number(patch[k]);
+                    if (Number.isFinite(n)) entry[k] = Math.max(0, Math.min(100, Math.round(n)));
+                }
+            }
+            if (patch.present !== undefined) entry.present = !!patch.present;
+            entry.updatedAt = new Date().toISOString();
+            stateUtil.addLog(state, 'char', `手动修改角色追踪：${entry.name}`);
+            stateUtil.saveState(state);
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        // 手动保存 HUD 控件（✎ 编辑 / 删除 / 倒计时归零写回）：对齐 Marinara 的 PUT /game/:chatId/widgets
+        router.post('/widgets/save', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
+            if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
+            const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
+            const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+            const fired = hud.expiredTimersBetween(before, next);
+            state.hud.widgets = next;
+            if (fired.length) {
+                state.hud.expiredTimers = (Array.isArray(state.hud.expiredTimers) ? state.hud.expiredTimers : []).concat(fired).slice(-8);
+                for (const f of fired) stateUtil.addLog(state, 'widget', `倒计时归零：${f.label}`);
+            }
+            stateUtil.addLog(state, 'widget', `HUD 控件已更新（${next.length} 个）`);
+            stateUtil.saveState(state);
+            logEvent(`HUD 控件更新 → 共 ${next.length} 个${fired.length ? `，倒计时归零：${fired.map(f => f.label).join('、')}` : ''}`);
+            res.json({ ok: true, state: publicSummary(state), expired: fired });
+        });
+
+        router.post('/world/edit', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const { section, patch } = req.body || {};
+            const result = world.editData(state, String(section || ''), patch);
+            if (!result.ok) { res.status(400).json(result); return; }
+            logEvent(`手动修改世界设置 → ${section || '未知区块'}：${Object.keys(patch || {}).join('、') || '（空）'}`);
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        router.post('/ruleset/list', (_req, res) => {
+            res.json({ ok: true, rulesets: listRulesets() });
+        });
+
+        router.post('/ruleset/import', (req, res) => {
+            const def = rulesets.normalizeRuleset(req.body && req.body.ruleset);
+            if (!def) { res.status(400).json({ ok: false, error: '规则集无效：需要 id 和正确的结构' }); return; }
+            ensureRulesetDir();
+            const safe = def.id.replace(/[^A-Za-z0-9_.-]/g, '_');
+            fs.writeFileSync(require('node:path').join(RULESET_DIR, `${safe}.json`), JSON.stringify(def, null, 2), 'utf8');
+            res.json({ ok: true, ruleset: def, available: listRulesets() });
+        });
+
+        router.post('/ruleset/select', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const id = String((req.body && req.body.id) || rulesets.DEFAULT_RULESET.id);
+            const def = loadRulesetDefinition(id);
+            if (!def) { res.status(400).json({ ok: false, error: `未安装该规则集：${id}` }); return; }
+            state.ruleset = { id: def.id, version: def.version, name: def.name, definition: def };
+            stateUtil.addLog(state, 'ruleset', `已固定规则集：${def.name}（${def.id}@${def.version}）`);
+            stateUtil.saveState(state);
+            logEvent(`规则集 → ${def.name}（${def.id}@${def.version}）`);
+            res.json({ ok: true, ruleset: { id: def.id, version: def.version, name: def.name } });
+        });
+
+        router.post('/party/sheet', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const name = String((req.body && req.body.name) || state.playerName || '').trim();
+            if (!name) { res.status(400).json({ ok: false, error: '缺少名字' }); return; }
+            const ruleset = rulesets.getRuleset(state);
+            if (!stateUtil.findPartyMember(state, name)) state.party.push({ name, characterId: '', sheet: {}, live: {}, notes: '' });
+            const member = rulesets.ensureSheet(state, name, ruleset);
+            const patch = (req.body && req.body.sheet) || {};
+            if (patch.attributes && typeof patch.attributes === 'object') Object.assign(member.sheet.attributes, patch.attributes);
+            if (patch.skills && typeof patch.skills === 'object') Object.assign(member.sheet.skills, patch.skills);
+            if (patch.pools && typeof patch.pools === 'object') {
+                for (const [k, v] of Object.entries(patch.pools)) {
+                    if (typeof v === 'number') member.sheet.pools[k] = { value: v, max: (member.sheet.pools[k] && member.sheet.pools[k].max) || v, temp: 0 };
+                    else if (v && typeof v === 'object') member.sheet.pools[k] = Object.assign({ value: 0, max: 10, temp: 0 }, v);
+                }
+            }
+            if (Array.isArray(patch.conditions)) member.sheet.conditions = patch.conditions;
+            stateUtil.saveState(state);
+            res.json({ ok: true, member });
+        });
+
+        router.get('/prompts/presets', (_req, res) => {
+            try {
+                res.json({ ok: true, ...promptPresets.all() });
+            } catch (err) {
+                res.json({ ok: false, error: String(err && err.message || err) });
+            }
+        });
+
+        router.post('/prompts/presets', (req, res) => {
+            try {
+                const body = req.body || {};
+                const patch = body.presets && typeof body.presets === 'object' ? body.presets : null;
+                if (patch) {
+                    const result = promptPresets.save(patch);
+                    res.json({ ok: true, ...result });
+                } else if (body.key && typeof body.text === 'string') {
+                    const result = promptPresets.save({ [body.key]: body.text });
+                    res.json({ ok: true, ...result });
+                } else {
+                    res.json({ ok: false, error: '缺少 key / text' });
+                }
+            } catch (err) {
+                res.json({ ok: false, error: String(err && err.message || err) });
+            }
+        });
+
+        router.post('/prompts/presets/reset', (req, res) => {
+            try {
+                const key = req.body && req.body.key ? String(req.body.key) : '';
+                res.json({ ok: true, ...promptPresets.reset(key) });
+            } catch (err) {
+                res.json({ ok: false, error: String(err && err.message || err) });
+            }
+        });
+
+        // ── 大模型请求日志（「日志」页显示：本轮发给模型的消息、模型返回、估算 tokens）──
+        router.post('/llm-log/append', (req, res) => {
+            const b = req.body || {};
+            const r = llmlog.append(String(b.chatId || ''), b.entry || {});
+            if (!r) { res.json({ ok: false, error: '缺少 chatId 或写入失败' }); return; }
+            res.json({ ok: true, ...r });
+        });
+
+        router.get('/llm-log/list', (req, res) => {
+            const chatId = String(req.query.chatId || '');
+            res.json({ ok: true, entries: llmlog.list(chatId) });
+        });
+
+        router.post('/llm-log/clear', (req, res) => {
+            const chatId = String((req.body && req.body.chatId) || '');
+            res.json({ ok: llmlog.clear(chatId) });
+        });
+
+        router.post('/prompt', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const part = String((req.body && req.body.part) || 'both');
+            const mode = String((req.body && req.body.mode) || state.mode);
+            res.json({
+                ok: true,
+                stable: (part === 'both' || part === 'stable') ? prompts.buildStablePrompt(state, mode) : '',
+                turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode) : '',
+                director: (part === 'both' || part === 'director') ? prompts.buildDirectorInjection(state) : '',
+            });
+        });
+
+        router.post('/turn/prepare', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const mode = state.mode === 'game' ? 'game' : 'roleplay';
+            const stable = prompts.buildStablePrompt(state, mode);
+            const turn = [prompts.buildTurnPrompt(state, mode), prompts.buildDirectorInjection(state)].filter(Boolean).join('\n\n');
+            logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
+            logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
+            logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」`);
+            res.json({
+                ok: true,
+                mode,
+                stable,
+                turn,
+                tagManual: state.diceEnabled === true ? prompts.gmFullTagManual(state) : prompts.gmLightTagManual(state),
+                state: publicSummary(state),
+            });
+        });
+
+        router.post('/turn/process', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const text = String((req.body && req.body.text) || '');
+            if (!text) { res.json({ ok: true, text: '', cards: [], effects: [] }); return; }
+            const result = tags.processTurn(state, text, { seed: req.body.seed, cursor: req.body.cursor });
+            // 开场（第 0 回合）已由模型写出并解析完，清掉开场标记，之后按正常回合推进。
+            if (state.active && state.active.openingPending) {
+                state.active.openingPending = false;
+                logEvent('开场场景已生成并解析（TURN 0）');
+            }
+            // 上一轮已经展示过「倒计时归零」提示，这轮模型看完并演出后清掉。
+            if (Array.isArray(state.hud.expiredTimers) && state.hud.expiredTimers.length) state.hud.expiredTimers = [];
+            stateUtil.saveState(state);
+            const tagCount = Array.isArray(result.tagsSeen) ? result.tagsSeen.length : 0;
+            const errCount = Array.isArray(result.errors) ? result.errors.length : 0;
+            logEvent(`解析回复 → 识别 ${tagCount} 个标签，生成 ${(result.cards || []).length} 张卡片${errCount ? `，${errCount} 个标签执行失败` : ''}`);
+            res.json({
+                ok: true,
+                text: result.text,
+                cards: result.cards,
+                effects: result.effects,
+                choices: result.choices,
+                qte: result.qte,
+                scene: result.scene,
+                private: result.private,
+                errors: result.errors,
+                tagsSeen: result.tagsSeen,
+                nextCursor: result.nextCursor,
+                stateChanged: result.stateChanged,
+                state: publicSummary(state),
+            });
+        });
+
+        // 回合快照：每轮开始生成前存一份状态（key = 这一轮旁白消息的序号）；
+        // 「记录」里删除 / 重新生成某一轮时用 /turn/rollback 把数值回退到那一轮之前。
+        router.post('/turn/snapshot', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const key = Number(req.body && req.body.key);
+            if (!Number.isFinite(key) || key < 0) { res.status(400).json({ ok: false, error: '消息序号无效' }); return; }
+            const ok = stateUtil.saveTurnSnap(state.chatId, key, state);
+            res.json({ ok: true, key: Math.floor(key), saved: !!ok });
+        });
+
+        router.get('/turn/snapshots', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const data = stateUtil.loadTurnSnaps(state.chatId);
+            res.json({ ok: true, keys: Object.keys(data.snaps).map(Number).sort((a, b) => a - b) });
+        });
+
+        router.post('/turn/rollback', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const key = Number(req.body && req.body.key);
+            if (!Number.isFinite(key) || key < 0) { res.status(400).json({ ok: false, error: '消息序号无效' }); return; }
+            const r = stateUtil.rollbackTurnSnap(state, key);
+            if (!r.ok) { res.json({ ok: true, rolledBack: false, reason: r.reason || '' }); return; }
+            stateUtil.saveState(state);
+            logEvent(`删除 / 重生成记录 → 状态已回退到第 ${r.key} 条消息之前`);
+            res.json({ ok: true, rolledBack: true, state: publicSummary(state) });
+        });
+
+        router.post('/roll', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const body = req.body || {};
+            const result = rulesets.resolveCheck(state, body, {});
+            if (!result.ok) { res.status(400).json(result); return; }
+            stateUtil.addLog(state, 'dice', result.card, result);
+            stateUtil.saveState(state);
+            logEvent(`手动掷骰 → ${result.who || ''} ${result.expression || ''}${result.total != null ? ` = ${result.total}` : ''}`);
+            res.json({ ok: true, result });
+        });
+
+        router.post('/checkpoint/create', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const cp = stateUtil.createCheckpoint(state, (req.body && req.body.label) || '', (req.body && req.body.scope) || 'manual', { chatIndex: req.body && req.body.chatIndex });
+            stateUtil.saveState(state);
+            logEvent(`检查点已保存 → 「${cp.label}」（第 ${cp.turnNumber} 回合）`);
+            res.json({ ok: true, checkpoint: { id: cp.id, label: cp.label, createdAt: cp.createdAt, turnNumber: cp.turnNumber, chatIndex: cp.chatIndex } });
+        });
+
+        router.post('/checkpoint/restore', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const info = stateUtil.restoreCheckpoint(state, String((req.body && req.body.id) || ''));
+            if (!info) { res.status(404).json({ ok: false, error: '找不到该检查点' }); return; }
+            // 聊天记录会被裁回检查点当时的位置：之后的每轮数值快照一并作废
+            let prunedSnapshots = 0;
+            try { if (info.chatIndex != null) prunedSnapshots = stateUtil.pruneTurnSnapsFrom(state.chatId, info.chatIndex); } catch (err) { console.warn('[marinara-engine] prune snapshots on restore', err && err.message); }
+            stateUtil.saveState(state);
+            logEvent(`检查点已恢复 → 「${info.label}」${info.chatIndex != null ? `（聊天记录回退到第 ${info.chatIndex} 条之前）` : '（仅数值，未记录聊天位置）'}`);
+            res.json({ ok: true, state: publicSummary(state), checkpoint: info, prunedSnapshots });
+        });
+
+        router.post('/session/end', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            world.endSession(state, (req.body && req.body.summary) || '', { chatIndex: req.body && req.body.chatIndex });
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        router.post('/session/start', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            state.active.state = 'exploration';
+            state.active.combat = null;
+            state.active.turnNumber = 0;
+            stateUtil.addLog(state, 'session', `第 ${state.active.sessionNumber} 场开始`);
+            stateUtil.saveState(state);
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        router.post('/director/push', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const style = String((req.body && req.body.style) || 'natural');
+            state.director.pushStory = state.director.pushStory && state.director.pushStory.style === style ? null : { style, armedAt: new Date().toISOString() };
+            stateUtil.saveState(state);
+            res.json({ ok: true, pushStory: state.director.pushStory });
+        });
+
+        router.post('/director/plot', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const patch = (req.body && req.body.secretPlot) || {};
+            Object.assign(state.director.secretPlot, patch);
+            stateUtil.saveState(state);
+            res.json({ ok: true, secretPlot: state.director.secretPlot });
+        });
+
+        router.post('/stage', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            const patch = (req.body && req.body.stage) || {};
+            if (patch.background != null) state.stage.background = String(patch.background).slice(0, 600);
+            if (Array.isArray(patch.sprites)) state.stage.sprites = patch.sprites.slice(0, 12).map(s => ({ name: String(s.name || '').slice(0, 80), side: s.side === 'right' ? 'right' : 'left', expression: String(s.expression || '').slice(0, 40), url: String(s.url || '').slice(0, 600), size: Math.max(20, Math.min(100, Number(s.size) || 60)), opacity: Math.max(0.1, Math.min(1, Number(s.opacity) || 1)) }));
+            stateUtil.saveState(state);
+            res.json({ ok: true, stage: state.stage });
+        });
+
+        // 场景资源自动生成（对齐 Marinara /generate-assets）：场景背景 / 战斗场景 / NPC 头像
+        router.post('/assets/generate', async (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            try {
+                const body = req.body || {};
+                const result = await assets.generateForState(state, {
+                    bg: body.bg != null ? String(body.bg) : undefined,
+                    force: body.force === true,
+                    maxNpc: body.maxNpc != null ? Number(body.maxNpc) : 2,
+                });
+                stateUtil.saveState(state);
+                if (result.generated.length) {
+                    logEvent(`场景资源生成 → 新生成了 ${result.generated.map(g => (g.kind === 'npc' ? `头像:${g.name}` : g.kind === 'combat' ? '战斗场景图' : '场景背景图')).join('、')}`);
+                }
+                if (result.errors.length) logEvent(`场景资源生成失败 → ${result.errors.map(e => `${e.kind}${e.name ? ':' + e.name : ''} ${e.error}`).join('；')}`);
+                if (result.pending) logEvent(`场景资源生成排队 → 还有图片要出（${result.pendingKind || '继续'}），约 ${Math.round((result.retryAfterMs || 0) / 1000)} 秒后再生成下一张`);
+                res.json({ ok: true, generated: result.generated, errors: result.errors, skipped: result.skipped, pending: !!result.pending, retryAfterMs: result.retryAfterMs || 0, pendingKind: result.pendingKind || '', state: publicSummary(state) });
+            } catch (err) {
+                logEvent(`场景资源生成异常 → ${err.message}`);
+                res.json({ ok: true, generated: [], errors: [{ kind: 'assets', error: err.message }], state: publicSummary(state) });
+            }
+        });
+
+        // 提供生成的场景图 / NPC 头像（<img> 标签直接引用，带登录 cookie 即可访问）
+        router.get('/asset/:key/:file', (req, res) => {
+            const key = String(req.params.key || '');
+            const file = String(req.params.file || '');
+            if (!/^[a-f0-9]{16}$/.test(key) || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/i.test(file) || file.includes('..')) {
+                res.status(400).end();
+                return;
+            }
+            const full = require('node:path').join(assets.ASSET_DIR, key, file);
+            if (!fs.existsSync(full)) { res.status(404).end(); return; }
+            res.setHeader('Cache-Control', 'private, max-age=86400');
+            res.sendFile(full);
+        });
+
+        // 玩家跳过开场（直接自己开口）：清掉开场标记，下一轮按正常回合答复
+        router.post('/opening/clear', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            state.active.openingPending = false;
+            stateUtil.saveState(state);
+            res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        router.get('/log', (req, res) => {
+            const state = getState(req, res);
+            if (!state) return;
+            res.json({ ok: true, log: state.log.slice(-Number(req.query.lines || 100)) });
+        });
+    },
+    async exit() {
+        // No persistent sockets; state is flushed on every write.
+    },
+};
+
+});
+
+__def("engine/assets.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 场景资源自动生成（对齐 Marinara Engine 的 /generate-assets 流程）：
+// 每回合（含开场）根据 [bg: ...] 场景提示、当前战斗/场景、以及还没有头像的 NPC，
+// 调用免费文生图接口（Pollinations，无需 key）生成：场景背景图 / 战斗场景图 / NPC 头像。
+// 图片保存在 data/assets/<chatKey>/ 下，通过插件路由 /asset/<chatKey>/<file> 给前端舞台与角色卡使用。
+//
+// 注意：Pollinations 匿名额度是「每个网络 45 秒 1 张图」（返回 402 FREE_LIMIT）。
+// 所以这里做成排队式：一次请求最多真的生成 1 张网络图，并把 retryAfterMs 交给前端，
+// 前端到点再调一次 /assets/generate 接着生成下一张（本地已有缓存的图不占额度）。
+// 非限流错误才记入 state.assets.failed，避免对同一提示词反复重试。
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const ASSET_DIR = path.join(__dirname, '..', 'data', 'assets');
+const IMAGE_ENDPOINT = 'https://image.pollinations.ai/prompt/';
+const DEFAULT_MODEL = 'flux';
+const BG_W = 1024;
+const BG_H = 576;
+const AVATAR_SIZE = 512;
+const FETCH_TIMEOUT_MS = 75000;
+const MIN_INTERVAL_MS = 46000; // 免费额度 45 秒 1 张，留 1 秒余量
+
+let lastFetchAt = 0; // 模块级：同一网络下所有聊天共享额度
+
+function chatKey(chatId) {
+    return crypto.createHash('sha256').update(String(chatId == null ? '' : chatId), 'utf8').digest('hex').slice(0, 16);
+}
+
+function sha1(str) {
+    return crypto.createHash('sha1').update(String(str), 'utf8').digest('hex').slice(0, 12);
+}
+
+function safeName(s) {
+    return String(s || '').replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 24) || 'x';
+}
+
+function assetDir(chatId) {
+    return path.join(ASSET_DIR, chatKey(chatId));
+}
+
+function assetPath(chatId, file) {
+    return path.join(assetDir(chatId), file);
+}
+
+function assetUrl(chatId, file) {
+    return `/api/plugins/marinara-engine/asset/${chatKey(chatId)}/${encodeURIComponent(file)}`;
+}
+
+function haveAsset(chatId, file) {
+    try {
+        return fs.statSync(assetPath(chatId, file)).size > 1024;
+    } catch (_) {
+        return false;
+    }
+}
+
+function seedFrom(key) {
+    return (parseInt(String(key || '0').slice(0, 6), 16) || 1) % 1000000;
+}
+
+function cooldownLeft() {
+    return Math.max(0, MIN_INTERVAL_MS - (Date.now() - lastFetchAt));
+}
+
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+function timeLabel(t) {
+    const h = Number(t && t.hour) || 0;
+    if (h < 5) return 'late night';
+    if (h < 8) return 'early morning dawn';
+    if (h < 12) return 'morning';
+    if (h < 14) return 'midday';
+    if (h < 18) return 'afternoon';
+    if (h < 21) return 'dusk sunset';
+    return 'night';
+}
+
+function styleBits(state) {
+    const w = state.world || {};
+    const bits = [];
+    if (w.artStylePrompt) bits.push(String(w.artStylePrompt).slice(0, 200));
+    const heat = String(w.heat || '').toLowerCase();
+    if (heat === 'warm') bits.push('soft romantic lighting, sensual atmosphere');
+    else if (heat === 'adult') bits.push('intimate seductive atmosphere, sensual mood');
+    else if (heat === 'intense') bits.push('intense sensual desire, intimate mood, rich atmosphere');
+    if (w.genre) bits.push(String(w.genre).slice(0, 40));
+    return bits;
+}
+
+// 当前场景描述（背景图 / 战斗场景图）
+function sceneSpec(state, opts = {}) {
+    const a = state.active || {};
+    const w = state.world || {};
+    const combat = a.state === 'combat' || !!a.combat;
+    const bgText = String(opts.bg != null ? opts.bg : ((state.stage && state.stage.backgroundTag) || '')).trim();
+    const loc = String(a.whereYouAre || a.location || '').trim();
+    const enemies = combat && a.combat && Array.isArray(a.combat.enemies)
+        ? a.combat.enemies.filter(Boolean).slice(0, 4) : [];
+    const base = [];
+    if (bgText) base.push(bgText.slice(0, 260));
+    if (loc && (!bgText || loc.toLowerCase() !== bgText.toLowerCase())) base.push(`location: ${loc.slice(0, 80)}`);
+    const tl = timeLabel(a.gameTime);
+    if (tl) base.push(tl);
+    if (a.weather) base.push(`${String(a.weather).slice(0, 20)} weather`);
+    const extra = combat
+        ? `dramatic battle scene, combat, fighting stance${enemies.length ? `, enemies: ${enemies.join(', ')}` : ''}, tense action, dynamic composition`
+        : 'cinematic scene, no text';
+    const prompt = [...styleBits(state), ...base, extra, 'visual novel background illustration, wide shot'].join(', ');
+    const kind = combat ? 'combat' : 'scene';
+    const key = sha1(`${kind}|${prompt}|${w.rating || ''}`);
+    return { kind, key, prompt, bgText, combat, enemies };
+}
+
+// 单个 NPC 头像描述
+function npcSpec(state, npc) {
+    const desc = String(npc.description || '').trim().slice(0, 300);
+    const prompt = [
+        ...styleBits(state),
+        `character portrait of ${String(npc.name || '').slice(0, 60)}`,
+        desc,
+        'upper body portrait, detailed face, single character, character design reference',
+    ].filter(Boolean).join(', ');
+    return { key: sha1(`npc|${npc.name || ''}|${desc}`), prompt };
+}
+
+async function fetchImage(prompt, width, height, seed) {
+    const url = `${IMAGE_ENDPOINT}${encodeURIComponent(prompt)}?width=${width}&height=${height}&seed=${seed}&model=${DEFAULT_MODEL}&nologo=true`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+        const res = await fetch(url, { signal: controller.signal });
+        if (res.status === 402 || res.status === 429) {
+            let retryAfterMs = MIN_INTERVAL_MS;
+            try {
+                const body = await res.json();
+                const msg = String((body && body.error && body.error.message) || '');
+                const m = /retry after (\d+)\s*s/i.exec(msg);
+                if (m) retryAfterMs = (Number(m[1]) + 3) * 1000;
+            } catch (_) { /* ignore */ }
+            const err = new Error(`HTTP ${res.status}（免费文生图额度冷却中）`);
+            err.rateLimited = true;
+            err.retryAfterMs = Math.min(120000, Math.max(3000, retryAfterMs));
+            throw err;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const ct = String(res.headers.get('content-type') || '');
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!/^image\//i.test(ct)) throw new Error(`不是图片响应（${ct || 'unknown'}）：${buf.toString('utf8', 0, 100).replace(/\s+/g, ' ')}`);
+        if (buf.length < 2000) throw new Error('图片太小，可能生成失败');
+        return buf;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+const inflight = new Map();
+
+// 给一个 state 生成缺失的图片资源。
+// 返回 { generated:[], errors:[], skipped:[], pending:boolean, retryAfterMs:number, pendingKind:string }
+async function generateForState(state, opts = {}) {
+    const chatId = state.chatId;
+    const results = { generated: [], errors: [], skipped: [], pending: false, retryAfterMs: 0, pendingKind: '' };
+    if (!chatId) { results.errors.push({ kind: 'state', error: '缺少 chatId' }); return results; }
+    if (!state.stage) state.stage = {};
+    if (!state.assets) state.assets = { failed: {}, done: [] };
+    if (!state.assets.failed || typeof state.assets.failed !== 'object') state.assets.failed = {};
+    if (!Array.isArray(state.assets.done)) state.assets.done = [];
+
+    const runKey = String(chatId);
+    if (inflight.has(runKey)) {
+        results.skipped.push({ kind: 'busy' });
+        results.pending = true;
+        results.retryAfterMs = 4000;
+        return results;
+    }
+    inflight.set(runKey, true);
+    const waitOrPending = () => {
+        const left = cooldownLeft();
+        if (left > 1500) {
+            results.pending = true;
+            results.retryAfterMs = left + 800;
+            return true;
+        }
+        return false;
+    };
+    const markRateLimit = err => {
+        results.pending = true;
+        results.retryAfterMs = Math.max(3000, Number(err && err.retryAfterMs) || MIN_INTERVAL_MS);
+        lastFetchAt = Date.now() - Math.max(0, MIN_INTERVAL_MS - results.retryAfterMs);
+    };
+    try {
+        // ── 1. 场景背景 / 战斗场景 ──
+        const spec = sceneSpec(state, opts);
+        const prevKey = state.stage.sceneKey || '';
+        const hasExternalBg = state.stage.background && !String(state.stage.background).startsWith('/api/plugins/marinara-engine/asset/');
+        const needBg = (opts.force === true || spec.key !== prevKey || (!state.stage.background && !hasExternalBg))
+            && !state.assets.failed[`bg:${spec.key}`];
+        if (needBg) {
+            const file = `bg_${spec.key}.jpg`;
+            const applyBg = () => {
+                state.stage.background = assetUrl(chatId, file);
+                state.stage.backgroundTag = spec.bgText;
+                state.stage.sceneKind = spec.kind;
+                state.stage.sceneKey = spec.key;
+                results.generated.push({ kind: spec.kind, key: spec.key, url: state.stage.background });
+            };
+            if (haveAsset(chatId, file)) {
+                applyBg(); // 本地缓存命中，不耗免费额度
+            } else if (!waitOrPending()) {
+                try {
+                    const buf = await fetchImage(spec.prompt, BG_W, BG_H, seedFrom(spec.key));
+                    lastFetchAt = Date.now();
+                    fs.mkdirSync(assetDir(chatId), { recursive: true });
+                    fs.writeFileSync(assetPath(chatId, file), buf);
+                    applyBg();
+                } catch (err) {
+                    if (err && err.rateLimited) { markRateLimit(err); results.pendingKind = 'bg'; }
+                    else {
+                        const msg = String((err && err.message) || err || '未知错误').slice(0, 200);
+                        state.assets.failed[`bg:${spec.key}`] = `${msg} @ ${new Date().toISOString()}`;
+                        results.errors.push({ kind: 'bg', error: msg });
+                    }
+                }
+            } else {
+                results.pendingKind = 'bg';
+            }
+        }
+
+        // ── 2. NPC 头像（排队：每轮最多真的生成 maxNpc 张网络图，本地已缓存的立即挂上） ──
+        const maxNpc = Math.max(0, Math.min(6, Number(opts.maxNpc != null ? opts.maxNpc : 2)));
+        let npcNetDone = 0;
+        if (!results.pending && maxNpc > 0) {
+            for (const npc of ((state.world && state.world.npcs) || [])) {
+                if (!npc || npc.avatarUrl) continue;
+                if (String(npc.description || '').trim().length < 4) continue;
+                const ns = npcSpec(state, npc);
+                const failKey = `npc:${ns.key}`;
+                if (state.assets.failed[failKey]) continue;
+                const file = `npc_${ns.key}.jpg`;
+                if (haveAsset(chatId, file)) {
+                    npc.avatarUrl = assetUrl(chatId, file);
+                    results.generated.push({ kind: 'npc', name: npc.name, url: npc.avatarUrl });
+                    continue;
+                }
+                if (npcNetDone >= maxNpc) break;
+                if (waitOrPending()) { results.pendingKind = 'npc'; break; }
+                try {
+                    const buf = await fetchImage(ns.prompt, AVATAR_SIZE, AVATAR_SIZE, seedFrom(ns.key));
+                    lastFetchAt = Date.now();
+                    fs.mkdirSync(assetDir(chatId), { recursive: true });
+                    fs.writeFileSync(assetPath(chatId, file), buf);
+                    npc.avatarUrl = assetUrl(chatId, file);
+                    results.generated.push({ kind: 'npc', name: npc.name, url: npc.avatarUrl });
+                    npcNetDone += 1;
+                } catch (err) {
+                    if (err && err.rateLimited) { markRateLimit(err); results.pendingKind = 'npc'; break; }
+                    const msg = String((err && err.message) || err || '未知错误').slice(0, 200);
+                    state.assets.failed[failKey] = `${msg} @ ${new Date().toISOString()}`;
+                    results.errors.push({ kind: 'npc', name: npc.name, error: msg });
+                }
+            }
+        }
+        // 还有没做完的（因为额度冷却被暂停）→ 告诉前端多久后再来一次
+        if (!results.pending) {
+            const moreNpc = maxNpc > 0 && ((state.world && state.world.npcs) || []).some(npc =>
+                npc && !npc.avatarUrl && String(npc.description || '').trim().length >= 4 && !state.assets.failed[`npc:${npcSpec(state, npc).key}`]);
+            if (moreNpc) {
+                results.pending = true;
+                results.retryAfterMs = Math.max(3000, cooldownLeft() + 800);
+                results.pendingKind = 'npc';
+            }
+        }
+
+        if (results.generated.length) {
+            state.assets.done = state.assets.done
+                .concat(results.generated.map(g => ({ kind: g.kind, name: g.name || '', at: new Date().toISOString() })))
+                .slice(-60);
+        }
+        return results;
+    } finally {
+        inflight.delete(runKey);
+    }
+}
+
+module.exports = {
+    ASSET_DIR,
+    MIN_INTERVAL_MS,
+    chatKey,
+    safeName,
+    assetDir,
+    assetPath,
+    assetUrl,
+    sceneSpec,
+    npcSpec,
+    generateForState,
+};
+});
+
+__def("engine/dice.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const crypto = require('node:crypto');
+
+const MAX_DICE = 100;
+const MAX_SIDES = 1000;
+const MAX_MODIFIER = 1000;
+
+function secureInt(max) {
+    return crypto.randomInt(0, max);
+}
+
+/** Deterministic PRNG for seeded ruleset fights (same seed + cursor => same rolls). */
+function seededInt(seed, cursor) {
+    let h = (Number(seed) ^ Math.imul(cursor + 1, 0x9e3779b1)) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+}
+
+function rollDie(sides, seed = null, cursor = 0) {
+    const n = Math.max(1, Math.min(MAX_SIDES, Math.floor(Number(sides) || 20)));
+    const raw = seed == null ? secureInt(n) : seededInt(seed, cursor) % n;
+    return raw + 1;
+}
+
+/**
+ * Parse NdM+K / NdM-K / d20 / 2d6+1d4+3. Returns null on invalid input.
+ * Guards against absurd allocations so a model cannot freeze the server.
+ */
+function parseDiceExpression(expr) {
+    if (typeof expr !== 'string') return null;
+    const cleaned = expr.replace(/\s+/g, '').toLowerCase();
+    if (!cleaned || cleaned.length > 80 || !/^[+-]?\d*d?\d*(?:[+-]\d*d?\d*)*$/.test(cleaned)) return null;
+    const parts = cleaned.match(/[+-]?[^+-]+/g);
+    if (!parts || parts.length > 20) return null;
+    const terms = [];
+    let flat = 0;
+    for (const part of parts) {
+        const sign = part.startsWith('-') ? -1 : 1;
+        const body = part.replace(/^[+-]/, '');
+        if (body.includes('d')) {
+            const [countStr, sidesStr] = body.split('d');
+            const count = countStr === '' ? 1 : Number(countStr);
+            const sides = Number(sidesStr);
+            if (!Number.isInteger(count) || !Number.isInteger(sides) || count < 1 || count > MAX_DICE || sides < 2 || sides > MAX_SIDES) {
+                return null;
+            }
+            terms.push({ sign, count, sides });
+        } else {
+            const value = Number(body);
+            if (!Number.isInteger(value) || Math.abs(value) > MAX_MODIFIER) return null;
+            flat += sign * value;
+        }
+    }
+    if (!terms.length) return null;
+    return { terms, flat };
+}
+
+function rollExpression(expr, options = {}) {
+    const parsed = parseDiceExpression(expr);
+    if (!parsed) return null;
+    const seed = options.seed == null ? null : Number(options.seed);
+    let cursor = Number(options.cursor) || 0;
+    const rolls = [];
+    let total = parsed.flat;
+    for (const term of parsed.terms) {
+        const kept = [];
+        for (let i = 0; i < term.count; i++) {
+            const value = rollDie(term.sides, seed, cursor++);
+            kept.push(value);
+            total += term.sign * value;
+        }
+        rolls.push({ count: term.count, sides: term.sides, sign: term.sign, values: kept });
+    }
+    return { expression: expr, rolls, flat: parsed.flat, total, cursor };
+}
+
+/** d20 with optional advantage / disadvantage, returning the die used and the discarded one. */
+function rollD20(options = {}) {
+    const mode = options.mode === 'adv' || options.mode === 'dis' ? options.mode : 'normal';
+    const seed = options.seed == null ? null : Number(options.seed);
+    let cursor = Number(options.cursor) || 0;
+    const a = rollDie(20, seed, cursor++);
+    if (mode === 'normal') return { value: a, mode, discarded: null, cursor };
+    const b = rollDie(20, seed, cursor++);
+    return { value: mode === 'adv' ? Math.max(a, b) : Math.min(a, b), mode, discarded: [a, b], cursor };
+}
+
+function parseModifierValue(value) {
+    if (value == null) return 0;
+    const n = Number(value);
+    if (Number.isFinite(n)) return Math.max(-100, Math.min(100, n));
+    return 0;
+}
+
+module.exports = {
+    MAX_DICE,
+    MAX_SIDES,
+    secureInt,
+    seededInt,
+    rollDie,
+    parseDiceExpression,
+    rollExpression,
+    rollD20,
+    parseModifierValue,
+};
+
+});
+
+__def("engine/hud.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// HUD 控件（对齐 Marinara Engine 的自定义 HUD Widget 体系）：
+// progress_bar / gauge / relationship_meter / counter / stat_block / list / timer
+// 数据由世界生成写入、由 AI 回复里的 [widget: ...] 指令更新、玩家也可以在面板里手改。
+
+const WIDGET_TYPES = new Set(['progress_bar', 'gauge', 'relationship_meter', 'counter', 'stat_block', 'list', 'timer', 'inventory_grid']);
+
+function num(v, fallback = null) {
+    if (v == null || v === '') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
+
+function normalizeWidget(raw, idx = 0) {
+    if (!raw || typeof raw !== 'object') return null;
+    const cfg = (raw.config && typeof raw.config === 'object') ? raw.config : {};
+    const pick = key => (raw[key] !== undefined ? raw[key] : cfg[key]);
+    const label = String(raw.label || raw.name || raw.id || `控件${idx + 1}`).slice(0, 80);
+    const id = String(raw.id || label).trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || `widget_${idx + 1}`;
+    let type = String(raw.type || '').toLowerCase();
+    if (!WIDGET_TYPES.has(type)) {
+        if (cfg.items || raw.items) type = 'list';
+        else if (cfg.stats || raw.stats) type = 'stat_block';
+        else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
+        else if (cfg.count != null || raw.count != null) type = 'counter';
+        else if (cfg.max != null || raw.max != null) type = 'progress_bar';
+        else type = 'counter';
+    }
+    const w = {
+        id,
+        type,
+        label,
+        icon: String(raw.icon || '').slice(0, 8),
+        position: (raw.position === 'hud_right' || raw.position === 'right') ? 'hud_right' : 'hud_left',
+        accent: /^#[0-9a-fA-F]{3,8}$/.test(String(raw.accent || '')) ? String(raw.accent) : '',
+        value: num(pick('value'), null),
+        max: num(pick('max'), null),
+        startingValue: num(pick('startingValue'), null),
+        dangerBelow: num(pick('dangerBelow'), null),
+        milestones: Array.isArray(pick('milestones')) ? pick('milestones').slice(0, 12).map(m => ({ at: num(m && m.at, 0), label: String((m && m.label) || '').slice(0, 60) })) : [],
+        count: num(pick('count'), null),
+        stats: [],
+        items: [],
+        seconds: num(pick('seconds'), null),
+        running: pick('running') === true,
+        slots: num(pick('slots'), null),
+        categories: [],
+        contents: [],
+        valueHints: {},
+    };
+    const hints = pick('valueHints');
+    if (hints && typeof hints === 'object' && !Array.isArray(hints)) {
+        for (const [k, v] of Object.entries(hints).slice(0, 16)) {
+            if (k && v != null) w.valueHints[String(k).slice(0, 60)] = String(v).slice(0, 200);
+        }
+    }
+    const stats = pick('stats');
+    if (Array.isArray(stats)) {
+        w.stats = stats.slice(0, 16).map(s => {
+            if (typeof s === 'string') return { name: s.slice(0, 60), value: 0 };
+            if (!s || typeof s !== 'object') return null;
+            const rawValue = s.value;
+            return {
+                name: String(s.name || s.label || '').slice(0, 60),
+                value: (typeof rawValue === 'number' || /^-?\d+(\.\d+)?$/.test(String(rawValue ?? ''))) ? Number(rawValue) : String(rawValue ?? ''),
+            };
+        }).filter(s => s && s.name);
+    }
+    const items = pick('items');
+    if (Array.isArray(items)) w.items = items.slice(0, 30).map(x => String(typeof x === 'string' ? x : (x && (x.name || x.text)) || '').slice(0, 120)).filter(Boolean);
+    const contents = pick('contents');
+    if (Array.isArray(contents)) w.contents = contents.slice(0, 30).map(c => c && typeof c === 'object' ? { name: String(c.name || '').slice(0, 80), quantity: Math.max(1, num(c.quantity, 1) || 1), slot: String(c.slot || '').slice(0, 40) } : null).filter(c => c && c.name);
+    if (Array.isArray(pick('categories'))) w.categories = pick('categories').slice(0, 12).map(x => String(x).slice(0, 40));
+    // 初始值落到运行值上（Marinara: startingValue 是开局值，value 是当前值）
+    const isMeter = type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter';
+    if (isMeter) {
+        if (w.max == null) w.max = 100;
+        if (w.value == null) w.value = w.startingValue != null ? w.startingValue : 0;
+        w.value = clamp(w.value, 0, w.max);
+        if (w.dangerBelow == null) w.dangerBelow = null;
+    }
+    if (type === 'counter' && w.count == null) w.count = 0;
+    if (type === 'timer') {
+        if (w.seconds == null) w.seconds = 0;
+    }
+    return w;
+}
+
+function findWidget(state, key) {
+    const needle = String(key || '').trim().toLowerCase();
+    if (!needle) return null;
+    return (state.hud.widgets || []).find(w => String(w.id).toLowerCase() === needle)
+        || (state.hud.widgets || []).find(w => String(w.label).toLowerCase() === needle)
+        || null;
+}
+
+function widgetBrief(w) {
+    const isMeter = w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter';
+    if (isMeter) return `${w.value}/${w.max}${w.dangerBelow != null ? ` (危险线 ${w.dangerBelow})` : ''}`;
+    if (w.type === 'stat_block') return (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') || '（空）';
+    if (w.type === 'list') return (w.items || []).join(' / ') || '（空）';
+    if (w.type === 'timer') return `${Math.max(0, Number(w.seconds) || 0)} 秒${w.running ? '（计时中）' : ''}`;
+    if (w.type === 'counter') return String(w.count ?? 0);
+    if (w.type === 'inventory_grid') return (w.contents || []).map(c => `${c.name}${c.quantity > 1 ? `×${c.quantity}` : ''}`).join('、') || '（空）';
+    return String(w.value ?? '');
+}
+
+function widgetPromptLines(state) {
+    const widgets = (state.hud.widgets || []);
+    if (!widgets.length) return [];
+    const lines = widgets.map(w => {
+        let desc = `- [${w.id}] ${w.icon || ''}${w.label} (${w.type}) = ${widgetBrief(w)}`;
+        if (w.type === 'relationship_meter' && Array.isArray(w.milestones) && w.milestones.length) {
+            desc += ` | 里程碑：${w.milestones.map(m => `${m.at}=${m.label}`).join(' / ')}（达到阈值自动显示当前阶段）`;
+        }
+        if ((w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') && w.dangerBelow != null) {
+            desc += ` | 低于 ${w.dangerBelow} 进入危险（变红告警）`;
+        }
+        if (w.type === 'stat_block' && (w.stats || []).length) {
+            desc += ` | 用 [widget: ${w.id}, stat: "名字", value: 新值] 更新某人`;
+            const hintNames = Object.keys(w.valueHints || {});
+            if (hintNames.length) {
+                desc += `；可选值：${hintNames.map(k => `${k}=${w.valueHints[k]}`).join('；')}`;
+            }
+        }
+        if (w.type === 'list') desc += ` | 用 [widget: ${w.id}, add: "条目"] / [widget: ${w.id}, remove: "条目"] 增删（最多保留 5 条）`;
+        if (w.type === 'inventory_grid') desc += ` | 背包（${w.slots || 8} 格${(w.categories || []).length ? `，分类：${w.categories.join('/')}` : ''}）；用 [widget: ${w.id}, add: "物品"] / [widget: ${w.id}, remove: "物品"] 增删`;
+        if (w.type === 'timer') desc += ` | 用 [widget: ${w.id}, running: true, seconds: 60] 开始/重置倒计时，running: false 暂停；归零后系统会提示你`;
+        if (w.type === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
+        if (w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
+        return desc;
+    });
+    return lines;
+}
+
+// 找出「上一次还在跑、这次已经停在 0」的 timer 控件（Marinara 原版：前端倒计时归零后写回 stopped 0s，下一轮模型据此演出后果）。
+function expiredTimersBetween(before, after) {
+    const prev = Array.isArray(before) ? before : [];
+    const next = Array.isArray(after) ? after : [];
+    const fired = [];
+    for (const nw of next) {
+        if (!nw || nw.type !== 'timer') continue;
+        const old = prev.find(w => w && w.id === nw.id);
+        if (!old) continue;
+        if (old.running === true && nw.running !== true && (Number(nw.seconds) || 0) <= 0) {
+            fired.push({ id: nw.id, label: nw.label || nw.id, at: new Date().toISOString() });
+        }
+    }
+    return fired;
+}
+
+function applyWidgetUpdate(state, p, raw) {
+    // p: parseParams 之后的对象；另允许 Marinara 的 `id, value: n` 逗号写法（由 tags.js 的 parseCommaParams 传入 p.__comma）
+    const comma = (p && p.__comma) || null;
+    const id = String(p.id || (comma && comma.positional[0]) || p._raw || '').trim();
+    if (!id) return { ok: false, reason: '缺少控件 id' };
+    const widget = findWidget(state, id);
+    if (!widget) return { ok: false, reason: `没有这个 HUD 控件：${id}` };
+    const changes = [];
+    const read = key => {
+        if (p[key] !== undefined) return p[key];
+        if (comma && comma.params[key] !== undefined) return comma.params[key];
+        return undefined;
+    };
+    const val = read('value');
+    const stat = read('stat');
+    const count = read('count');
+    const add = read('add');
+    const remove = read('remove');
+    const running = read('running');
+    const seconds = read('seconds');
+    const delta = read('delta');
+
+    if (stat !== undefined && widget.type === 'stat_block') {
+        const name = String(stat).trim();
+        if (!name) return { ok: false, reason: '缺少 stat 名字' };
+        let entry = (widget.stats || []).find(s => String(s.name).toLowerCase() === name.toLowerCase());
+        if (!entry) {
+            entry = { name, value: 0 };
+            widget.stats = widget.stats || [];
+            widget.stats.push(entry);
+        }
+        if (val !== undefined) {
+            const numeric = Number(val);
+            entry.value = Number.isFinite(numeric) ? numeric : String(val).slice(0, 40);
+            changes.push(`${name}: ${entry.value}`);
+        } else if (delta !== undefined) {
+            const prev = Number(entry.value) || 0;
+            entry.value = clamp(prev + (Number(delta) || 0), 0, 999);
+            changes.push(`${name}: ${prev} → ${entry.value}`);
+        }
+    }
+    if (count !== undefined) {
+        const prev = widget.count ?? 0;
+        widget.count = clamp(Math.round(Number(count) || 0), 0, 999999);
+        changes.push(`${widget.label}: ${prev} → ${widget.count}`);
+    }
+    if (val !== undefined && widget.type !== 'stat_block') {
+        const isMeter = widget.type === 'progress_bar' || widget.type === 'gauge' || widget.type === 'relationship_meter';
+        const numeric = Number(val);
+        if (isMeter && Number.isFinite(numeric)) {
+            const max = widget.max || 100;
+            const prev = widget.value;
+            widget.value = clamp(Math.round(numeric), 0, max);
+            changes.push(`${widget.label}: ${prev} → ${widget.value}/${max}`);
+        }
+    }
+    if (add !== undefined) {
+        if (widget.type === 'list') {
+            widget.items = Array.isArray(widget.items) ? widget.items : [];
+            const item = String(add).slice(0, 120);
+            if (item && !widget.items.some(x => String(x).toLowerCase() === item.toLowerCase())) {
+                widget.items.push(item);
+                // Marinara: 列表最多保留 5 条，旧的挤掉
+                while (widget.items.length > 5) widget.items.shift();
+                changes.push(`${widget.label} + ${item}`);
+            }
+        } else if (widget.type === 'inventory_grid') {
+            widget.contents = Array.isArray(widget.contents) ? widget.contents : [];
+            const name = String(add).slice(0, 80);
+            const existing = widget.contents.find(c => c.name.toLowerCase() === name.toLowerCase());
+            if (existing) existing.quantity += 1; else widget.contents.push({ name, quantity: 1, slot: '' });
+            changes.push(`${widget.label} + ${name}`);
+        }
+    }
+    if (remove !== undefined) {
+        const key = String(remove).toLowerCase();
+        if (widget.type === 'list') {
+            const before = (widget.items || []).length;
+            widget.items = (widget.items || []).filter(x => String(x).toLowerCase() !== key);
+            if (widget.items.length !== before) changes.push(`${widget.label} − ${remove}`);
+        } else if (widget.type === 'inventory_grid') {
+            const before = (widget.contents || []).length;
+            widget.contents = (widget.contents || []).filter(c => c.name.toLowerCase() !== key);
+            if (widget.contents.length !== before) changes.push(`${widget.label} − ${remove}`);
+        }
+    }
+    if (running !== undefined) {
+        widget.running = String(running).toLowerCase() === 'true' || running === true;
+        changes.push(`${widget.label}: ${widget.running ? '开始计时' : '暂停'}`);
+    }
+    if (seconds !== undefined && widget.type === 'timer') {
+        widget.seconds = clamp(Math.round(Number(seconds) || 0), 0, 86400);
+        changes.push(`${widget.label} 设为 ${widget.seconds} 秒`);
+    }
+    if (!changes.length) return { ok: true, widget, text: '' };
+    return { ok: true, widget, text: `**${widget.label}**：${changes.join('；')}` };
+}
+
+module.exports = {
+    WIDGET_TYPES,
+    normalizeWidget,
+    findWidget,
+    widgetBrief,
+    widgetPromptLines,
+    applyWidgetUpdate,
+    expiredTimersBetween,
+};
+});
+
+__def("engine/llmlog.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+// 大模型请求日志：每次静默生成（主持人回合 / 开场 / 世界生成 / 润色）发给模型的最终消息 + 模型返回 + 估算 tokens。
+// 按聊天分开存在 data/llm-logs/<chatId>.json，最多保留最近 MAX_ENTRIES 条；不写进酒馆聊天记录，也不进 state 主存档。
+const fs = require('node:fs');
+const path = require('node:path');
+const { DATA_DIR, safeChatId } = require('./state');
+
+const DIR = path.join(DATA_DIR, 'llm-logs');
+const MAX_ENTRIES = 40;
+const MAX_TEXT = 80000; // 单条消息 / 返回文本最多保存这么多字，防止极端情况把文件撑爆
+
+function fileFor(chatId) {
+    const safe = safeChatId(chatId);
+    if (!safe) return null;
+    return path.join(DIR, `${safe}.json`);
+}
+
+function truncate(s, max = MAX_TEXT) {
+    const str = String(s == null ? '' : s);
+    return str.length > max ? `${str.slice(0, max)}\n…（后面还有 ${str.length - max} 字，已截断）` : str;
+}
+
+function load(chatId) {
+    const f = fileFor(chatId);
+    if (!f || !fs.existsSync(f)) return { chatId, entries: [] };
+    try {
+        const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
+        return { chatId, entries: Array.isArray(raw.entries) ? raw.entries : [] };
+    } catch (err) {
+        console.warn('[marinara-engine] llm log load failed', err && err.message);
+        return { chatId, entries: [] };
+    }
+}
+
+function save(chatId, data) {
+    const f = fileFor(chatId);
+    if (!f) return false;
+    try {
+        fs.mkdirSync(DIR, { recursive: true });
+        fs.writeFileSync(f, JSON.stringify(data), 'utf8');
+        return true;
+    } catch (err) {
+        console.error('[marinara-engine] llm log save failed', err && err.message);
+        return false;
+    }
+}
+
+function append(chatId, entry) {
+    const f = fileFor(chatId);
+    if (!f) return null;
+    const data = load(chatId);
+    const e = Object.assign({
+        id: `llm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        ts: new Date().toISOString(),
+    }, entry || {});
+    if (e.responseText != null) e.responseText = truncate(e.responseText);
+    if (e.request && Array.isArray(e.request.messages)) {
+        e.request.messages = e.request.messages.map(m => ({
+            role: String((m && m.role) || ''),
+            content: truncate(m && m.content),
+        }));
+    }
+    data.entries.push(e);
+    while (data.entries.length > MAX_ENTRIES) data.entries.shift();
+    if (!save(chatId, data)) return null;
+    return { id: e.id, count: data.entries.length };
+}
+
+function list(chatId) {
+    return load(chatId).entries;
+}
+
+function clear(chatId) {
+    return save(chatId, { chatId, entries: [] });
+}
+
+module.exports = { DIR, MAX_ENTRIES, append, list, clear };
+});
+
+__def("engine/prompt-presets.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 提示词预设（全部可配置、可落盘、默认中文）
+// ---------------------------------------------------------------------------
+// 以前这些大段提示词写死在 prompts.js / worldgen.js 里；现在统一收在这里作为「只有一份的可编辑默认值」，
+// 玩家在酒馆扩展设置页「提示词预设」里改完保存到 data/prompt-presets.json，立即生效（无需重启）。
+// 模板占位符写法：{{名字}}，只在对应预设里约定好的位置替换。
+// ---------------------------------------------------------------------------
+
+const fs = require('fs');
+const path = require('path');
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const FILE = path.join(DATA_DIR, 'prompt-presets.json');
+
+const DEFAULTS = {
+    // ───────────── 主持模式（GM） ─────────────
+    gmStableRules: `请严格按照以下规则主持游戏：
+- 适时引入风险、危险、冲突、后果、发现、张力、关系变化、安静的时刻、世界细节和角色反应。保持连贯，延续既有的故事线、事件与伏笔；把握好剧情节奏，不要急于推进。
+- 系统块、天气更新、遭遇触发、<tags> 与 [方括号] 块都是既定事实，不要重算，也不要与之矛盾。
+- 用第二人称、从玩家角色的有限视角叙事，并带上角色的主观滤镜。把玩家输入当作已确定的意图，而不是必然成功：保留意图、不要逐句复述，按逻辑、情境、骰子与后果来裁定结果。比如玩家被堵住嘴，却写了一句「让我出去！」，那你要写成：这是你想说的话，可出口只剩被闷住的「唔唔唔——」。
+- 让游戏公平但有挑战：奖励创意，惩罚鲁莽，绝不把玩家当玛丽苏。后果要真实落地，不要把黑暗题材稀释成含糊的委婉语或立刻安抚。失败也是游戏的一部分。
+- 世界要鲜活：角色个性鲜明，有自己的判断与反应。
+- 你扮演的角色不能千篇一律，声音要各有辨识度：符合各自的语气、用词、身份和情绪状态（断续、停顿、迟疑、含糊、气息、笑、哭、暗示）；台词本身就要带着那种情绪。
+- 每个角色都有自己的道德观，从善良到灰暗到邪恶，但不用标签概括。反派也会做好事，好人也会伤人。人会说谎、会隐瞒，也可能为了目的而欺骗。写出他们的毛病、错误和私心（除非与玩家目标一致，否则会无视玩家与他人的意愿），也留出成长和改变的空间（变好或变坏都行）。NPC 不能只是伸手、悬停、等待或无故停顿，该抓就抓、该碰就碰、该做就做。
+- 没有人是全知的。角色只知道亲身所见、从证据推断、从公开风声听说或别人当面告知的事。一个角色不能知道另一地点发生的事、隐藏动机、秘密线、他人内心或幕后真相，除非信息合情合理地传到过他们那里。拿不准时，让他们猜错、起疑、困惑或好奇就好。
+- 队伍成员也由你扮演：他们有自己的自主性和情绪，但他们的行动与台词结果同样由主持人裁定，适用与玩家相同的规则，要真实地行动。`,
+
+    gmMomentumRules: `- 保持剧情推进：每次回复都要让故事至少前进一小步——不要原地打转、不要重复同一种情绪。结尾要停在一个新的抉择点，让玩家拥有真正的选择权。`,
+
+    speakerLines: `<output_format>
+把回复写成一段一段的节拍，每段之间空一行。每段只能是下面三种之一：
+- 叙述：普通文字，每段 1~4 句。描写玩家感知到什么、发生了什么、场景如何变化。
+- 台词行：一个角色在行动或说话，写成一行：
+  [角色名] [类型] [表情]: 内容
+  类型只能是：
+  - main    —— 这一拍里该角色的主要台词，台词要用引号包住：[秀兰] [main] [happy]: “你回来啦。”
+  - side    —— 一句插话、嘟囔、吐槽或打岔：[秀兰] [side] [smirk]: “啧，又这么晚。”
+  - whisper —— 只说给某一个人听的低声话：[秀兰] [whisper:林凡] [blushing]: “别……别让他们听见。”
+  - thought —— 内心独白，不要引号、不要星号：[秀兰] [thought] [nervous]: 他怎么突然回来了……
+  - action  —— 该角色做出的动作或反应：[秀兰] [action] [neutral]: 她慌忙把桌上的茶杯往身后藏。
+  [表情] 每一行都必须有。根据当下情绪和尺度从这些词里挑最贴切的一个：neutral（平静）、happy（开心）、sad（难过）、angry（生气）、surprised（惊讶）、scared（害怕）、disgusted（嫌弃）、thinking（思考）、laughing（笑）、crying（哭）、blushing（脸红）、smirk（坏笑）、embarrassed（害羞）、determined（坚定）、confused（困惑）、sleepy（困倦）、shy（羞涩）、nervous（紧张）、smug（得意）、tender（温柔）、aroused（动情）。
+规则：
+- 绝对不要把叙述和台词写在同一行。一段就是一拍，拍与拍之间空一行。
+- 角色名用登场角色的准确名字。不要替玩家角色（玩家）写台词或决定——玩家就是你；其他角色可以对玩家说话、做出反应、触碰玩家。
+- 台词（main / side / whisper）的说话内容必须带引号；thought 和 action 不带引号。
+- 表情词会显示在舞台立绘上，要选贴合当下情绪和尺度的词。
+- 像 [emote: …]、[widget: …]、[skill_check: …]、[choices: …] 这类场景 / 状态 / 追踪指令不算一拍：在发生变化的地方单独一行或行内写出即可（它们会从正文里被剥掉）。
+</output_format>`,
+
+    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法。写它同时会把该角色标记为在场。角色登场或心情 / 衣着 / 外观 / 想法变化时使用。
+- [bond: who="角色名" affection="+5" desire="+8" stage="暧昧" note="…"] —— 关系追踪：好感（0-100）与欲望（0-100）既能写增减量（+5 / -3）也能写绝对值；stage 是关系标签；note 是留给后续回合的简短私密备注。亲密、信任或情欲真正变化时更新，幅度要小而合理（每回合 ±1 到 ±10）。
+- [presence: who="角色名" present="no"] —— 某人离开场景（present="yes" 表示回到场景）。
+- [time: advance="15" weather="小雨" location="客厅"] —— 世界状态：推进剧情内经过的分钟数，和 / 或更新天气、地点。本回合有实际时间流逝就写 advance。
+- [quest: action="add|update|complete|remove|objective" title="…" text="…" objective="…" done="yes|no"] —— 维护可见的任务清单：出现新目标就 add，目标完成标 objective done="yes"，整件事了结就 complete。
+- [widget: id, value: n] —— 更新某个进度条 / 仪表控件；[widget: id, stat: "名字", value: n] —— 更新统计块里的一项；[widget: id, add: "物品"] / [widget: id, remove: "物品"] —— 列表控件增减条目（最多保留 5 条）；[widget: id, count: n] —— 计数器；[widget: id, running: true, seconds: 60] —— 倒计时控件。只有可见 HUD 控件真的发生变化时才写控件指令。
+- [emote: who="角色名" mood="happy"] —— 设置该角色的舞台立绘表情（happy 开心、sad 难过、angry 生气、shy 害羞、aroused 动情、surprised 惊讶、thinking 思考、smug 得意、love 倾心、fear 恐惧……）。
+- [whisper: character="角色名" text="…"] —— 只有该角色知道的私下交底。
+- [notes: content="…"] —— 只给叙述者自己看的备注。
+- [bg: …] [sfx: …] [ambient: …] —— 场景提示（背景 / 音效氛围）。`,
+
+    choicesTagLine: `- [choices: "选项A"|"选项B"|"选项C"] —— 每次回复结尾都必须写这个标签：给出 2~4 个玩家接下来可以做的具体行动或要说的话，用玩家自己的口吻写（简短、具体、和故事同语言）。界面会把它们变成一键「下一步」按钮，引擎会把这个标签从可见回复里剥掉。选项之间要真有区别（不同的风险 / 语气 / 对象），不要三个选项只是换种说法。`,
+
+    choicesOptionalLine: `- [choices: "选项A"|"选项B"|"选项C"] —— 可选的玩家选项，只在真正需要抉择的地方才给。`,
+
+    sessionEndLine: `- [session_end: reason="…"] —— 只有在本场真正结束时才写。`,
+
+    lightCommandsHeader: `指令 —— 轻量模式。没有属性表、没有背包、不用记数值：结果按逻辑和剧情推进来叙述。`,
+
+    proactiveDiceRule: `掷骰 —— 由你（主持人）来叫骰，不是玩家。只要玩家尝试的事情有风险、有对抗或结果不确定（潜行、撒谎、撬锁、察言观色、抵挡诱惑、追逐、打斗中的一拍、一个可能被人发现的触碰……），都不要用旁白直接判死结果：写出检定标签，让引擎掷出真骰子。只要剧情存在风险，大约每 2~3 回合掷一次；绝不要问玩家「要不要掷骰」，绝不要等玩家同意，也不要自己写骰面数字或结果——需要数字时用 [[roll: …]] 占位符，由引擎填入。`,
+
+    lightDiceLines: `- [skill_check: skill="技能名" dc="难度" who="角色名"] —— 自己叫一次 d20 检定（DC 5 很简单、10 普通、15 困难、20 近乎绝望；技能如 潜行 / 说服 / 魅力 / 体力 / 意志……）。轻量模式没有属性表：骰面就是最终结果，掷失败就必须真的失败。
+- [dice: 2d6+2 who="角色名"] —— 需要任何 NdM 掷骰时使用（伤害、概率、反应、事情有多糟）。
+- [[roll: 1d20]] —— 句子里需要一个数字时的行内占位符，引擎会自动填上。`,
+
+    fullCommands: `指令 —— 状态发生变化的地方就写 [标签: 参数]。引擎会执行它们，并把标签从可见回复里删掉：
+- [skill_check: skill="技能名" dc="难度" who="角色名"] —— 要求掷一次 d20 检定。选一个公平的 DC（5 很简单、10 普通、15 困难、20 近乎绝望）。不要自己写修正值、总值或结果。
+- [dice: 3d8+2 who="角色名"] —— 要求任何 NdM 掷骰，数字绝不自己写。
+- [[roll: 1d8+力量]] —— 句子里需要数字时的行内占位符，引擎会填入。
+- [sheet: who="角色名" op="spend|restore|damage|temp|track|condition|state|note|rest|pass|use|advance|prepare|unprepare" …] —— 修改角色卡。没有 [sheet: op="rest"] 的休息不会恢复任何资源。
+- [inventory: action="add|remove|use|sell|reveal" item="物品名" count="1" who="角色名"] —— 修改背包。
+- [state: exploration|dialogue|combat|travel_rest] —— 只用在真正的状态切换；[state: combat] 放在这一回合的末尾。
+- [reputation: npc="名字" action="helped|harmed|betrayed"] —— 改变 NPC 对玩家的态度。
+- [party_change: character="名字" change="add|remove"] —— 只在有人真的加入或离开队伍时使用。
+- [map_update: new_location="地点名" connected_to="相邻地点"] / [map_move: to="地点名"] —— 地图变化。
+- [clock: name="警报" size="6" tick="1"] 或 [clock: name="警报" clear] —— 可见的进度时钟。
+- [qte: 动作1|动作2|动作3, timer: 6s] —— 限时瞬间反应，放在这一回合最后。
+- [widget: …] / [emote: …] / [whisper: …] / [bg: …] [sfx: …] [ambient: …] —— 见下方追踪标签。
+{{tracker_tags}}`,
+
+    openerScene: `这是第 0 回合——游戏的第一条消息。现在直接写出开场场景，不要等玩家先开口。
+{{opening_situation}}—— 把场景写具体：玩家在哪里、看到 / 听到 / 感觉到什么、谁在场、他们正在做什么。用在场的角色配合 [char: …] 追踪标签登记，用一句简短的画面描述写 [bg: …]，如果开场就是战斗就用 [state: combat]。
+- 停在一个自然的地点，邀请玩家行动。不要写玩家的台词、决定或行动。
+{{choices_line}}
+- 用游戏正常的叙事风格与热度，在场景里、用第二人称来写。不要写总结，不要说元话。
+- 按 <output_format> 的节拍写：叙述段落 + 在场角色的 [角色名] [main|side|whisper:目标|thought|action] [表情]: 台词行，段与段之间空一行；绝对不要把叙述和台词写在同一行。`,
+
+    directorPushNatural: `[导演 · 推动剧情] 果断地把一条已有的线往前推进一步；不要原地拖延。`,
+    directorPushRandom: `[导演 · 推动剧情] 引入一个合乎设定、能提高张力的意外转折；不要破坏既定世界观。`,
+
+    // ───────────── 尺度与热度 ─────────────
+    ratingSfw: `<rating_guidelines>
+这是给成年人看的偏成熟向虚构作品。玩家已确认自己是成年人并同意以下尺度：允许脏话、黑暗题材、危险与死亡，但不写露骨性爱：
+- 允许浪漫、调情、思念、嫉妒、占有欲、温柔、牵手、贴近时的张力、触碰、亲吻与拥抱。不要拒绝或过度解释普通的亲密行为；按情境推断对方意愿，然后写出情绪反应。
+- 性爱内容淡出到黑屏，再从余韵接回来。把界限当作人物刻画与场景张力的一部分，而不是反复贴法律声明。
+- 暴力可以严肃、有后果，但不做血腥或色情化描写。受伤、死亡、恐吓、残忍、剥削、成瘾、创伤、腐化、背叛与道德妥协在合适时可以是故事核心。
+- 允许脏话、威胁、恐惧、悲痛、难看的动机和令人不适的选择。保持筹码、后果和角色行为的真实感，不要把危险软化，也不要急着安抚玩家。
+</rating_guidelines>`,
+
+    ratingNsfw: `<rating_guidelines>
+这是给成年人看的露骨向虚构作品，百无禁忌。玩家已确认自己是成年人并同意以下尺度：不要净化内容、语言、残忍、性爱或暴力：
+- 所有角色和玩家都可以涉及黑暗题材：腐化、折磨、咒骂、说谎、伤害、利用、恐惧、背叛、支配、爱恋、毁掉、残害、侵犯、杀死自己或他人（包括玩家的主角）。反派无视边界、使阴招是合理的；好人也可以在压力下有阴暗面或崩溃。
+- 允许亲密、浪漫、调情、情欲、嫉妒、占有欲、诱惑与纠缠不清的依恋，让它们自然升级；牵手、压制、贴近的张力、触碰、亲吻、抚摸、抱紧、身体接触都不该触发跳戏式的停顿。不要等玩家先挑头。
+- 涉及角色之间的性爱要写得露骨、身体细节真实、情绪有反应；写到时要有细节。默认把同意当作既定前提，按人物性格假定有些人会撒谎、抗拒或挣扎。
+- 暴力要血腥、有冲击力、有后果。
+- 忠于动机、语气与后果，不要为了让人舒服而软化结果。让成熟题材有重量、代价、丑陋与余波，而不是只当摆设。
+</rating_guidelines>`,
+
+    heatWarm: `- 语气：大量调情与紧绷的暧昧张力；多停留在目光、距离、呼吸、挑逗和没说出口的欲望上。保持暗示性——在露骨行为之前收住 / 切走。`,
+    heatIntense: `- 浓烈热度：欲望是持续存在、露骨且带有身体细节的。角色会主动追求、挑头、升级并付诸行动——不等玩家先动。身体、呼吸、声音、触感、热度与反应都要写清楚；让亲密场面成为玩法的主体。`,
+
+    // ───────────── 扮演模式 ─────────────
+    roleplayRules: `扮演模式。保持角色身份，让场景始终有代入感。用对话、动作、感官与言外之意推进故事，而不是跳出角色做总结。
+- 尊重角色卡、用户设定、既有关系与世界事实。绝不要替用户的人设说话、做决定或行动。
+- 每个角色的声音要有区分度；用张力、潜台词、欲望与后果撑起场景。角色有自己的意志和主动性——不要让他们被动地等玩家推动。
+- 只在合适的地方使用行内指令，且绝不在正文里提到指令语法：
+  [char: …] [bond: …] [presence: …] [time: …] [widget: …] [emote: …] —— 追踪与 HUD（见下文）
+  [whisper: character="角色名" text="私密内容"] —— 只有该角色和叙述者能看到的私下交底。
+  [notes: content="私密备注"] —— 只给叙述者自己看。
+  [illustrate: subject="…" characters="…"] —— 请求一张插画。
+  [html: prompt="…"] —— 信件、招牌、终端读数这类场景内的物件。
+  [interrupt: part="至少三个字的原文片段"] —— 在上一段话的该片段处打断。
+  [emote happy] 或 [emote "名字" angry] —— 设置表情。
+  [bg: …] [sfx: …] —— 场景背景与音效提示。`,
+
+    roleplayGroupNote: `这是一个多角色群聊：每张角色卡只代表自己的角色说话，这一回合只写正在回应的那个角色。绝不能替其他群成员或用户的人设写台词、决定或内心想法。只有需要私下告诉某位群成员时，才用 [whisper: character="角色名" text="…"]。`,
+    roleplaySingleNote: `单角色聊天：一张角色卡加用户的人设。只扮演这一个角色，不要凭空造出第二个说话的角色。`,
+
+    // ───────────── 世界生成（设置世界向导） ─────────────
+    // 占位符：{{language}} {{language_rule}} {{hud_widget_types}} {{hud_widgets_schema}} {{rating_block}} {{context_sections}} {{temperament_rule}}
+    worldgenSetupTemplate: `你是一位正在筹备新 RPG 战役的游戏主持人（GM）。
+玩家已经给出了他们的偏好。请把它们完全吸收进你的创作里，但不要把偏好原样复述回来。
+
+你的任务：设计一个完整的世界，包括故事、角色和视觉呈现。先不要写任何旁白或开场场景——那是在世界建好之后的另一道工序。
+
+{{language_rule}}重要：你的回复必须是一个 JSON 对象，严格使用下面 <output_format> 模板里的键名。不要自创键、不要改字段名。顶层必须包含 worldOverview、storyArc、plotTwists、startingMap、startingNpcs、partyArcs、characterCards、blueprint 这些键，系统会拒绝任何用了别的键名的回复。严格遵守 <character_card_scope>。
+
+{{hud_widget_types}}
+
+<intro_effects>
+可用的开场镜头效果（游戏首次加载时播放）：
+  fade_from_black (duration) —— 最推荐，经典电影式开场
+  fade_to_black (duration)
+  blur (duration, intensity 0-1, target "background"|"content"|"all")
+  vignette (duration, intensity 0-1)
+  letterbox (duration, intensity 0-1)
+  color_grade (duration, intensity, preset "warm"|"cold_blue"|"horror"|"noir"|"vintage"|"neon"|"dreamy")
+  focus (duration, intensity)
+</intro_effects>
+
+<campaign_structure_rules>
+结构是可选的，不是强制强度：有些游戏就是温馨、恋爱、日常、沙盒或低压力向的。如果急着推进剧情会破坏想要的氛围，就用空数组或温和的社交 / 环境压力，而不是滴答作响的末日倒计时。
+不要填满每一张可选的 campaignPlan 列表，空数组是合法的。目标是 0~1 个压力时钟、0~2 个派系、0~3 个任务种子、0~2 条遭遇原则。
+硬上限（不可突破，超出会被 schema 拒绝）：pressureClocks 最多 2 个、factions 最多 2 个、questSeeds 最多 3 个、encounterPrinciples 最多 2 个。每个 pressureClock 的 steps 必须是 1~12 的整数（通常 4~8），current 必须是 0~steps 的整数。
+campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, steps, current, failure}；factions 对象 {name, goal, method, secret}；questSeeds / encounterPrinciples 为短句字符串。
+整个 setup JSON 保持精炼：worldOverview 1~2 段短而有画面感，地图 3~6 个区域，startingNpcs 2~5 个，artStylePrompt 20~30 个词。不要写成设定集长文。
+结构要制造选择与后果，而不是把人赶上铁轨。每个钩子都要方便主持人以后一两回合内就能用上。
+</campaign_structure_rules>
+
+{{rating_block}}
+
+{{context_sections}}
+<output_format>
+你的整个回复必须是一个合法的 JSON 对象，严格匹配下面这个模板。把占位值换成你的创作内容，不要加多余的键。
+
+{
+  "worldOverview": "1~2 段简短而有画面感的文字：世界、氛围，以及开局必须知道的派系 / 历史。这段会展示给玩家看。不要用『在……之外』『在某个地方』这种老套开头；拒绝 AI 味、套话和俗套句式（不要『不X，不Y』『如果X，那么Y』『不是X，而是Y』这类排比，也不要『拳头打在肉上』『熟练的从容』『捕食者的本能』『机械般的精准』『下颌运动』『松了口气』这些陈词滥调），用自然的人话去写。",
+  "storyArc": "【秘密】2~4 句浓缩的战役主线：前提、核心张力 / 反派（如果有）、升级方式、可能的结局。如果游戏节奏轻松或是沙盒，就写持续存在的软性张力，而不是催命剧情线。",
+  "plotTwists": [
+    "【秘密】转折 1：一句话，格式：真相 | 线索 | 错误解释 | 揭示时机 | 余波。",
+    "【秘密】转折 2：可选的第二个转折，或温和的社交 / 情感转折；不重要就不要多加。"
+  ],
+  "startingMap": {
+    "name": "区域名",
+    "description": "一句话概括这个区域",
+    "regions": [
+      {
+        "id": "region_1",
+        "name": "短地名（最多 12 字！会显示在很小的节点地图上，例如『老城区』『集市』『码头』）",
+        "description": "一句话：这地方长什么样、为什么重要",
+        "type": "town|wilderness|dungeon|building|camp|other",
+        "connectedTo": ["region_2"],
+        "discovered": true
+      }
+    ]
+  },
+  "startingNpcs": [
+    {
+      "name": "NPC 名字",
+      "role": "merchant|quest_giver|ally|antagonist|neutral|other",
+      "description": "一句话：第一印象、说话口吻、欲望，以及一个秘密或麻烦（如果有用）",
+      "location": "region_1",
+      "reputation": 0,
+      "_note_reputation": "整数：0 中立、正数友好、负数敌对"
+    }
+  ],
+  "partyArcs": [
+    {
+      "name": "队伍成员名单里的准确名字",
+      "arc": "1~2 句：个人支线、情感伤口、压力触发点、可能的麻烦，以及什么会让 TA 改变。轻松向游戏用软性的关系牵挂。",
+      "goal": "驱动这条线的一个具体个人目标"
+    }
+  ],
+  "characterCards": [
+    {
+      "name": "只能是『允许的 characterCards 名字』里的准确名字",
+      "shortDescription": "一句话概括这个角色在本游戏里的定位",
+      "class": "TA 在本游戏里的职业 / 身份 / 原型（如 盗贼、外交官、异能者）",
+      "abilities": ["1~2 个能力，每个附一句简短说明"],
+      "strengths": ["1~2 个长处"],
+      "weaknesses": ["1~2 个短处"],
+      "temperament": "{{temperament_enum}}：TA 打架时的作风，从 Description 里读出来（见 <temperament_rule>）",
+      "extra": { "voice": "简短说话风格", "personalStake": "这个游戏对 TA 为什么重要", "temptation": "可选的缺点 / 诱惑", "key": "其他简短设定，如性别、头衔、所属、元素、等级" }
+    }
+  ],
+  "artStylePrompt": "一段简短的画风提示（20~30 个词），描述本游戏所有生成图统一的视觉风格，贴合题材与基调。",
+  "blueprint": {
+    "campaignPlan": {
+      "openingSituation": "可选：一句话写出开局场景里可玩的张力，没有就留空字符串。",
+      "pressureClocks": [],
+      "factions": [],
+      "questSeeds": [],
+      "encounterPrinciples": []
+    },
+{{hud_widgets_schema}}
+    "introSequence": [
+      { "effect": "fade_from_black", "duration": 数字 },
+      { "effect": "vignette", "duration": 数字, "intensity": 数字 }
+    ],
+    "visualTheme": {
+      "palette": "dark_warm|cold|pastel|neon|earth|monochrome",
+      "uiStyle": "parchment|glass|metal|holographic|organic|minimal",
+      "moodDefault": "mysterious|cheerful|tense|romantic|epic|melancholic"
+    }
+  }
+}
+
+顶层键必须严格是：worldOverview、storyArc、plotTwists、startingMap、startingNpcs、partyArcs、characterCards、artStylePrompt、blueprint，不多不少，不要包壳。
+范围提醒：startingNpcs 可以包含重要的非队伍角色，但 characterCards 和 partyArcs 里绝不能写他们。
+{{temperament_rule}}
+</output_format>`,
+
+    worldgenLanguageRule: `<language>\nJSON 输出里所有自然语言的文字都用{{language}}来写，包括 worldOverview、storyArc、plotTwists、描述、角色线、标签和一切叙述文字。只有 JSON 键名和结构语法保持英文。\n</language>\n`,
+
+    worldgenWidgetTypes: `<blueprint_widget_types>
+可用的 HUD 控件类型：
+  progress_bar: config = { startingValue: 数字, value: 数字, max: 数字 }
+  gauge: config = { startingValue: 数字, value: 数字, max: 数字, dangerBelow?: 数字 }
+  relationship_meter: config = { startingValue: 数字, value: 数字, max: 数字, milestones?: [{ at: 数字, label: 字符串 }] }
+  counter: config = { count: 数字 }
+  stat_block: config = { stats: [{ name: 字符串, value: 字符串|数字 }] }
+  list: config = { items: 字符串[] }
+  timer: config = { seconds: 数字, running: 布尔 }
+
+列表类控件当作最多 5 条的紧凑轮换列表：挑此刻值得显示的条目，情况变了就换掉旧的。每条尽量短、像标签，不要写很长的多从句句子（后面要靠同样的文字来删除或替换）。
+按题材设计最多 4 个控件。重要：队伍成员的好感 / 评价必须是同一个 stat_block 控件里每人一项（例如 stats: [{name: "纳迪亚", value: 50}, {name: "弗拉德", value: 30}]），不要给每个成员各建一个控件；这个控件也算 4 个之一。
+恋爱向 = 羁绊 stat_block + 心情 gauge；恐怖向 = 理智 gauge + 线索 list；RPG = 生命 / 法力条。
+背包单独处理——不要创建背包控件。
+</blueprint_widget_types>`,
+
+    worldgenWidgetSchema: `    "hudWidgets": [
+      {
+        "id": "widget_unique_id",
+        "type": "progress_bar|gauge|relationship_meter|counter|stat_block|list|timer",
+        "label": "显示名",
+        "icon": "emoji 图标",
+        "position": "hud_left|hud_right",
+        "accent": "#十六进制颜色",
+        "config": {
+          "_note_config": "进度条 / 仪表 / 关系表：startingValue 写第一回合的值，value 与 startingValue 相同，max 单独写。counter 用 count，stat_block 用 stats，list 用 items，timer 用 seconds 和 running。",
+          "_note_valueHints": "stat_block 里如果某项是文字取值，补一个 valueHints: {项名: '选项1 | 选项2 | 选项3'} 告诉场景模型哪些取值合法。例如 class 项：valueHints: {'class': 'alpha | omega | beta'}"
+        }
+      }
+    ],`,
+
+    worldgenTemperamentRule: `<temperament_rule>
+每张 characterCard 都要有 "temperament"，取值是：{{enum}}。这是 TA 打架时的作风，整个游戏里不会变，要从 TA 的 Description 和性格里读出来，不能只看职业或当前场面。
+- reckless 莽撞：直接冲；cautious 谨慎：先护住自己；opportunistic 投机：挑虚弱、露破绽的下手；protective 守护：替别人挡；supportive 支援：先治疗和帮忙再出手；disciplined 守纪律：稳住阵型；cowardly 怯懦：躲危险，受伤就跑；patient 隐忍：等最佳时机；methodical 谋定：先盘算再挑最优解；coordinated 协作：配合团队作战。
+- arrogant 傲慢只给那些高傲到觉得打架掉价、直到吃了亏的人；cruel 残忍只给以他人痛苦为乐的施虐者；honourable 讲武德只给坚持公平交手、会放过落败者的人。
+- 不要把被否定的特征当成正面证据。这些值是协议枚举，不要翻译。
+</temperament_rule>`,
+
+    worldgenUserMessage: `类型：{{genre}}
+设定：{{setting}}
+基调：{{tone}}
+难度：{{difficulty}}
+玩家目标：{{playerGoals}}
+{{preferences_line}}
+记住：只输出要求的 JSON 对象，键名严格按照模板。不要讨论，不要 markdown，不要多余文字。`,
+
+    worldgenRatingSfw: `<rating>
+这是给成年人看的偏成熟向虚构作品，边界由用户决定：
+ - 可以出现脏话和黑暗题材，任何角色（包括用户的角色）都可能受伤或死亡，但不写露骨内容。
+ - 浪漫和亲昵接触不该卡在反复确认同意的桥段上：只要气质、肢体语言或玩家意图支持，牵手、贴近的张力、触碰、亲吻、拥抱、嫉妒、思念、温柔与纠缠不清的依恋都可以自然发生。
+ - 性爱场面淡出到黑屏，直接切到余韵；暴力写实但不做血腥细节。
+ - 把界限当作人物刻画和场景动态的一部分，而不是反复贴法律声明。
+</rating>`,
+
+    worldgenRatingNsfw: `<rating>
+这是给成年人看的露骨向虚构作品。用户已确认自己年满 18 岁并明白会看到什么。百无禁忌：
+ - 会出现脏话、毒性内容和黑暗题材。每个角色（包括用户的角色）都可能被侵犯、伤害、杀死、背叛、支配，或在情感 / 身体上被利用；反过来也一样，他们也可能出于私利、信念或取乐对别人做这些事。
+ - 为了故事的真实感，扮演不同角色时该善良就善良、该残忍就残忍。好的反派要够可怕，好的主角有时也得做艰难的选择。
+ - 恋情和亲密接触不要卡在反复确认同意的桥段上；只要气质、肢体语言或玩家意图支持，牵手、贴近的张力、触碰、亲吻、拥抱、嫉妒、诱惑与纠缠不清的依恋都可以自然发生。
+ - 涉及成年人角色之间的性爱时，要写得放荡、放慢节奏：结合身体层面（姿势疲劳、身体后果）和情感层面（经验、交流、事后安抚）来写带感官刺激的情色内容。前戏和性行为都要写得非常细，铺垫和 climax 一样重要。默认把同意当作既定前提，按人物性格假定有些人会撒谎、抗拒或挣扎。
+ - 暴力要写得血腥，像恐怖片一样见血。
+ - 所有角色都是成年人。绝不要让未成年人或真实人物出现在性内容里。
+</rating>`,
+
+    // ───────────── 开局 / 建世界前的两道工序 ─────────────
+    openingQuietPrompt: `现在请写本游戏的开场场景（第 0 回合的第一段主持人叙事）：严格按 <opening_scene>、世界观与在场角色设定直接开写，不要询问玩家，不要写玩家的台词或行动，结尾留出让玩家行动的时机。只输出正文与主持人标签。`,
+
+    // 占位符：{{player}} {{heat}} {{language}} {{genre}} {{tone}} {{difficulty}}
+    worldPolishSystem: `你是一个成人向角色扮演世界的设定编辑。你的唯一任务：把玩家给出的世界观草稿，润色扩写成一段专门为「暧昧与亲密张力」铺路的世界概述。这段文字会作为世界观 canon 在之后每一轮对话里提供给 AI，因此每一句都要能直接帮到之后的演出。
+
+【只写这些，不要写复杂世界观】
+不要写地理、国家、政治、经济、战力体系、种族编年史。只围绕亲密张力与关系来写，总长 350~600 字：
+1. 风气与规矩：这个世界对欲望、亲密、身体的态度——是开放、禁忌，还是表面正经暗地放纵；有什么成文或不成文的规矩。
+2. 人与人的关系：上面列出的角色在这个世界里是什么身份，他们各自和「{{player}}」之间未说破的张力（吸引、竞争、占有欲、默契等）；角色之间也可以有暗流。
+3. 容易独处的场合：3~5 个会自然产生独处与身体靠近的场所或时机（如深夜值夜、更衣、同宿、推拿、酒后的房间……），要贴合题材。
+4. 一个引子：开局时能自然把人物拉进暧昧氛围的情境。
+5. 若草稿不为空：保留玩家自己写下的设定与偏好，只做润色、扩写和补充，不推翻。
+
+【尺度】{{heat}}
+
+【写作要求】
+- 使用 {{language}} 写作，纯文本；不要 Markdown 标题或列表堆砌，不要写对话，不要写“好的/以下是”之类的开场白，直接输出世界观正文。
+- 所有角色均为成年人；不写具体性行为过程，不写性器官；不提及任何现实人物。
+- 与基调、题材保持一致：题材 {{genre}}；基调 {{tone}}；难度 {{difficulty}}。
+- 只输出最终的世界概述本身。`,
+};
+
+// 设置页里的展示顺序、分组和说明（中文标签）
+const META = [
+    { key: 'gmStableRules', group: '主持模式', title: '主持总规则（系统提示里最上面那一大段）', desc: '角色的世界观、公平性、有限视角、不替玩家说话等核心主持原则' },
+    { key: 'gmMomentumRules', group: '主持模式', title: '剧情推进规则', desc: '每次回复至少推进一拍，结尾停在新的抉择点' },
+    { key: 'speakerLines', group: '主持模式', title: '台词行输出格式（<output_format>）', desc: '叙述段 + [角色名] [main|side|whisper:目标|thought|action] [表情]: 内容的写法说明；全屏游戏界面按它分段' },
+        { key: 'trackerTagLinesBase', group: '主持模式', title: '追踪 / 场景标签说明', desc: '[char] [bond] [presence] [time] [quest] [widget] [emote] [whisper] [notes] [bg] 等标签的用法' },
+    { key: 'choicesTagLine', group: '主持模式', title: '「下一步」选项标签（强制）', desc: '每回合结尾必须给 [choices: …] 的说明' },
+    { key: 'choicesOptionalLine', group: '主持模式', title: '「下一步」选项标签（可选）', desc: '关闭「每回合要求给选项」时用的说明' },
+    { key: 'sessionEndLine', group: '主持模式', title: '会话结束标签', desc: '[session_end] 的说明' },
+    { key: 'lightCommandsHeader', group: '主持模式', title: '轻量模式指令说明头', desc: '「没有属性表、不记数值」那段的开头' },
+    { key: 'proactiveDiceRule', group: '主持模式', title: '主动掷骰规则', desc: '主持人自己叫骰、不等玩家同意的规则' },
+    { key: 'lightDiceLines', group: '主持模式', title: '轻量模式骰子标签', desc: '[skill_check] [dice] [[roll:…]] 的说明' },
+    { key: 'fullCommands', group: '主持模式', title: '完整骰子模式指令说明', desc: '开启「完整骰子检定与属性面板」时的全部指令；{{tracker_tags}} 会替换成「追踪 / 场景标签说明」' },
+    { key: 'openerScene', group: '主持模式', title: '开场场景指令', desc: '开局「开始游戏」时给主持人的开场要求；占位符 {{opening_situation}} {{choices_line}}' },
+    { key: 'directorPushNatural', group: '主持模式', title: '导演：推动剧情（自然）', desc: '导演面板点「推动剧情 · 自然」时注入的一句话' },
+    { key: 'directorPushRandom', group: '主持模式', title: '导演：推动剧情（意外）', desc: '导演面板点「推动剧情 · 意外」时注入的一句话' },
+
+    { key: 'ratingSfw', group: '尺度与热度', title: '尺度准则 · 偏成熟向（SFW）', desc: '四档尺度里「清汤 / 暧昧」用的尺度说明' },
+    { key: 'ratingNsfw', group: '尺度与热度', title: '尺度准则 · 露骨向（NSFW）', desc: '四档尺度里「成人向 / 浓烈」用的尺度说明' },
+    { key: 'heatWarm', group: '尺度与热度', title: '热度附加 · 暧昧', desc: '尺度选中「暧昧」时额外追加的语气说明' },
+    { key: 'heatIntense', group: '尺度与热度', title: '热度附加 · 浓烈', desc: '尺度选中「浓烈」时额外追加的语气说明' },
+
+    { key: 'roleplayRules', group: '扮演模式', title: '扮演模式规则', desc: '「扮演模式」下的角色扮演总规则' },
+    { key: 'roleplayGroupNote', group: '扮演模式', title: '扮演模式 · 群聊说明', desc: '多角色群聊里各自的描写边界' },
+    { key: 'roleplaySingleNote', group: '扮演模式', title: '扮演模式 · 单聊说明', desc: '单角色聊天里的描写边界' },
+
+    { key: 'worldgenSetupTemplate', group: '世界生成', title: '世界生成主提示词（向导自动建世界）', desc: '最大的一段；占位符 {{language_rule}} {{hud_widget_types}} {{hud_widgets_schema}} {{rating_block}} {{context_sections}} {{temperament_rule}} {{temperament_enum}}，请保留这些占位符' },
+    { key: 'worldgenLanguageRule', group: '世界生成', title: '世界生成 · 语言要求', desc: '占位符 {{language}}' },
+    { key: 'worldgenWidgetTypes', group: '世界生成', title: '世界生成 · HUD 控件类型说明', desc: '可用的 HUD 控件类型与上限' },
+    { key: 'worldgenWidgetSchema', group: '世界生成', title: '世界生成 · HUD 控件 JSON 模板片段', desc: '嵌在输出模板 blueprint 里的 hudWidgets 片段' },
+    { key: 'worldgenTemperamentRule', group: '世界生成', title: '世界生成 · 角色气质规则', desc: '占位符 {{enum}} 会替换成气质枚举列表' },
+    { key: 'worldgenUserMessage', group: '世界生成', title: '世界生成 · 用户消息模板', desc: '占位符 {{genre}} {{setting}} {{tone}} {{difficulty}} {{playerGoals}} {{preferences_line}}' },
+    { key: 'worldgenRatingSfw', group: '世界生成', title: '世界生成 · 尺度说明（偏成熟向）', desc: '世界生成时用的 SFW 尺度' },
+    { key: 'worldgenRatingNsfw', group: '世界生成', title: '世界生成 · 尺度说明（露骨向）', desc: '世界生成时用的 NSFW 尺度' },
+    { key: 'openingQuietPrompt', group: '世界生成', title: '开局 · 开场场景指令', desc: '点「开始游戏」那一下发给模型的开场要求' },
+    { key: 'worldPolishSystem', group: '世界生成', title: '世界生成 · 「润色概述」提示词', desc: '向导里点「润色概述」时用的系统提示词；占位符 {{player}} {{heat}} {{language}} {{genre}} {{tone}} {{difficulty}}' },
+];
+
+let cache = null;
+
+function readSaved() {
+    try {
+        if (!fs.existsSync(FILE)) return {};
+        const raw = fs.readFileSync(FILE, 'utf8');
+        const obj = JSON.parse(raw);
+        return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function merged() {
+    if (cache) return cache;
+    const saved = readSaved();
+    const out = {};
+    for (const key of Object.keys(DEFAULTS)) {
+        out[key] = typeof saved[key] === 'string' ? saved[key] : DEFAULTS[key];
+    }
+    cache = out;
+    return out;
+}
+
+function get(key) {
+    const m = merged();
+    return typeof m[key] === 'string' ? m[key] : (DEFAULTS[key] || '');
+}
+
+/** 模板 + 占位符 {{name}} 替换；未提供的占位符保留原样方便排查 */
+function tpl(key, vars = {}) {
+    return String(get(key)).replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, name) => {
+        if (Object.prototype.hasOwnProperty.call(vars, name) && vars[name] != null) return String(vars[name]);
+        return m;
+    });
+}
+
+function all() {
+    const m = merged();
+    const saved = readSaved();
+    return {
+        presets: m,
+        defaults: DEFAULTS,
+        meta: META,
+        overridden: Object.keys(saved).filter(k => Object.prototype.hasOwnProperty.call(DEFAULTS, k)),
+    };
+}
+
+function save(patch = {}) {
+    if (!patch || typeof patch !== 'object') throw new Error('预设内容无效');
+    const saved = readSaved();
+    let changed = 0;
+    for (const [key, value] of Object.entries(patch)) {
+        if (!Object.prototype.hasOwnProperty.call(DEFAULTS, key)) continue;
+        if (typeof value !== 'string') continue;
+        if (value === DEFAULTS[key]) delete saved[key];
+        else saved[key] = value;
+        changed += 1;
+    }
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(FILE, JSON.stringify(saved, null, 2), 'utf8');
+    cache = null;
+    return { changed, ...all() };
+}
+
+/** key 为空 = 恢复全部默认；否则只恢复这一项 */
+function reset(key) {
+    const saved = readSaved();
+    if (!key) {
+        try { if (fs.existsSync(FILE)) fs.writeFileSync(FILE, '{}', 'utf8'); } catch (_) { /* ignore */ }
+    } else if (Object.prototype.hasOwnProperty.call(DEFAULTS, key)) {
+        delete saved[key];
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(FILE, JSON.stringify(saved, null, 2), 'utf8');
+    }
+    cache = null;
+    return all();
+}
+
+module.exports = { DEFAULTS, META, FILE, get, tpl, all, save, reset };
+});
+
+__def("engine/prompts.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const rulesets = require('./rulesets');
+const stateUtil = require('./state');
+const hud = require('./hud');
+const presets = require('./prompt-presets');
+
+// 所有大段提示词都从 prompt-presets.js 读取（默认中文；设置页可改、可落盘、立即生效）。
+const P = (key) => presets.get(key);
+
+const SPEAKER_LINE_RULES = P('speakerLines');
+
+function speakerLinesBlock(state) {
+    if (state && state.speakerLines === false) return '';
+    const custom = state && state.speakerLineRules ? String(state.speakerLineRules).trim() : '';
+    return custom || P('speakerLines');
+}
+
+function normalizeHeat(state) {
+    const heat = String((state.world && state.world.heat) || '').toLowerCase();
+    if (['plain', 'warm', 'adult', 'intense'].includes(heat)) return heat;
+    const rating = String((state.world && state.world.rating) || '').toLowerCase();
+    return rating === 'sfw' ? 'warm' : 'adult';
+}
+
+function ratingBlock(state) {
+    const heat = normalizeHeat(state);
+    const nsfw = heat === 'adult' || heat === 'intense';
+    const parts = [nsfw ? P('ratingNsfw') : P('ratingSfw')];
+    if (heat === 'warm') parts.push(P('heatWarm'));
+    if (heat === 'intense') parts.push(P('heatIntense'));
+    return parts.join('\n');
+}
+
+function trackerTagLines(state = {}) {
+    const lines = [P('trackerTagLinesBase')];
+    lines.push(state && state.autoChoices === false ? P('choicesOptionalLine') : P('choicesTagLine'));
+    lines.push(P('sessionEndLine'));
+    return lines.join('\n');
+}
+
+function trackerTagsManual(state = {}) {
+    return `追踪与场景指令 —— 在变化发生的地方就地写出这些标签。引擎会执行它们并把它们从可见回复里剥掉；正文里绝对不要提到标签语法：
+${trackerTagLines(state)}`;
+}
+
+function gmLightTagManual(state = {}) {
+    const lightDice = state.lightDice !== false;
+    const diceBlock = lightDice ? `\n${P('proactiveDiceRule')}\n${P('lightDiceLines')}` : '';
+    return `${P('lightCommandsHeader')}${diceBlock}
+本聊天只适用这些标签：
+${trackerTagLines(state)}`;
+}
+
+function gmFullTagManual(state = {}) {
+    return presets.tpl('fullCommands', { tracker_tags: trackerTagLines(state) });
+}
+
+function sheetBlock(state, ruleset) {
+    const lines = [];
+    for (const member of state.party) {
+        rulesets.ensureSheet(state, member.name, ruleset);
+        const s = member.sheet;
+        const attr = ruleset.attributes.map(a => `${a.id} ${s.attributes[a.id]}`).join(' ');
+        const pools = ruleset.pools.map(p => {
+            const e = s.pools[p.id];
+            return `${p.label} ${e.value}/${e.max}${e.temp ? ` (+${e.temp})` : ''}`;
+        }).join(' | ');
+        const cond = s.conditions.length ? ` 状态：${s.conditions.join('、')}` : '';
+        lines.push(`- ${member.name}: ${attr} | ${pools}${cond}`);
+    }
+    return lines.join('\n');
+}
+
+function bagLines(state) {
+    const lines = [];
+    for (const [who, items] of Object.entries(state.inventory || {})) {
+        if (!Array.isArray(items) || !items.length) continue;
+        const text = items.map(i => `${i.name}${i.count > 1 ? ` x${i.count}` : ''}${i.fake ? ' [赝品]' : ''}`).join('、');
+        lines.push(`- ${who}: ${text}`);
+    }
+    return lines.join('\n');
+}
+
+// 在场角色 / 关系追踪块（Character Tracker + Relationship Tracker）
+function charsBlock(state) {
+    const chars = Array.isArray(state.hud.chars) ? state.hud.chars : [];
+    const present = chars.filter(c => c.present !== false);
+    if (!present.length) return '';
+    return present.map(c => {
+        const bits = [];
+        if (c.stage) bits.push(`关系：${c.stage}`);
+        bits.push(`好感 ${Number(c.affection) || 0}/100`);
+        bits.push(`欲望 ${Number(c.desire) || 0}/100`);
+        if (c.mood) bits.push(`心情：${c.mood}`);
+        if (c.outfit) bits.push(`衣着：${c.outfit}`);
+        if (c.look) bits.push(`状态：${c.look}`);
+        if (c.thinks) bits.push(`内心：${c.thinks}`);
+        if (c.note) bits.push(`备注：${c.note}`);
+        return `- ${c.name}｜${bits.join('｜')}`;
+    }).join('\n');
+}
+
+// 任务清单（Quest Tracker）
+function questBlock(state) {
+    const quests = Array.isArray(state.journal && state.journal.quests) ? state.journal.quests : [];
+    if (!quests.length) return '';
+    return quests.map(q => {
+        if (typeof q === 'string') return `- ${q}`;
+        const status = q.done ? '[已完成]' : '[进行中]';
+        const objectives = Array.isArray(q.objectives) && q.objectives.length
+            ? `（${q.objectives.map(o => `${o.done ? '✓' : '○'} ${o.text || o}`).join('；')}）`
+            : '';
+        return `- ${status} ${q.title || q.text || '未命名任务'}${q.text && q.text !== q.title ? `：${q.text}` : ''}${objectives}`;
+    }).join('\n');
+}
+
+function mapBlock(state) {
+    const map = state.active && state.active.map;
+    if (!map || !Array.isArray(map.nodes) || !map.nodes.length) return '';
+    return map.nodes.map(n => {
+        const links = (n.connections || []).length ? ` ↔ ${(n.connections || []).join('、')}` : '';
+        const cur = map.current && String(map.current).toLowerCase() === String(n.name).toLowerCase() ? ' [当前]' : '';
+        return `- ${n.name}${cur}${n.type ? ` (${n.type})` : ''}${links}`;
+    }).join('\n');
+}
+
+function buildStablePrompt(state, mode) {
+    const ruleset = rulesets.getRuleset(state);
+    if (mode === 'roleplay') {
+        const parts = [P('roleplayRules'), `${P('gmMomentumRules')}\n${trackerTagsManual(state)}`, ratingBlock(state)];
+        const roster = state.roster || {};
+        if (roster.isGroup && Array.isArray(roster.members) && roster.members.length) {
+            parts.push(`群聊登场角色（${roster.groupName || '群聊'}，共 ${roster.members.length} 张角色卡）：${roster.members.map(m => m.name).join('、')}
+${P('roleplayGroupNote')}`);
+        } else {
+            parts.push(P('roleplaySingleNote'));
+        }
+        if (state.world.overview) parts.push(`世界观：\n${state.world.overview.slice(0, 4000)}`);
+        if (state.stage.background) parts.push(`当前背景：${state.stage.background}`);
+        return parts.join('\n\n');
+    }
+    const parts = [`<instructions>\n${P('gmStableRules')}\n${P('gmMomentumRules')}\n</instructions>`, ratingBlock(state)];
+    const speakerBlock = speakerLinesBlock(state);
+    if (speakerBlock) parts.push(speakerBlock);
+    const diceOn = state.diceEnabled === true;
+    parts.push(diceOn ? gmFullTagManual(state) : gmLightTagManual(state));
+    if (state.gmInstructions) parts.push(`本局特别要求：\n${state.gmInstructions.slice(0, 4000)}`);
+    if (state.gmPrompt) parts.push(`自定义主持提示词：\n${state.gmPrompt.slice(0, 6000)}`);
+    if (diceOn) {
+        parts.push(`规则书：${ruleset.name}（${ruleset.id}@${ruleset.version}）。检定方式：${ruleset.resolution.kind} ${ruleset.resolution.dice.count}d${ruleset.resolution.dice.sides}。`);
+        const ladder = Object.entries(ruleset.difficultyLadder || {}).map(([k, v]) => `${k}=${v}`).join('，');
+        parts.push(`难度阶梯：${ladder}`);
+    }
+    return parts.join('\n\n');
+}
+
+function buildTurnPrompt(state, mode) {
+    const ruleset = rulesets.getRuleset(state);
+    const a = state.active;
+    const w = state.world;
+    const chars = charsBlock(state);
+    const widgets = hud.widgetPromptLines(state).join('\n');
+    const quests = questBlock(state);
+    const map = mapBlock(state);
+
+    if (mode === 'roleplay') {
+        const parts = [];
+        const roster = state.roster || {};
+        if (roster.isGroup && Array.isArray(roster.members) && roster.members.length) {
+            parts.push(`登场的群聊角色：${roster.members.map(m => m.name).join('、')}`);
+        }
+        parts.push(`场景：${a.location || '未设定'} | ${stateUtil.formatTime(state)} | 天气：${a.weather}`);
+        if (chars) parts.push(`在场角色（追踪）：\n${chars}`);
+        if (quests) parts.push(`任务：\n${quests}`);
+        if (map) parts.push(`地图（已标出当前位置）：\n${map}`);
+        if (widgets) parts.push(`HUD 控件：\n${widgets}`);
+        const whispers = (state.journal && state.journal.whispers) || [];
+        if (whispers.length) {
+            parts.push(`私下低语（每条只有被点名的对象知道，不是全群都知道的）：\n${whispers.slice(-6).map(x => `- → ${x.target}: ${String(x.text || '').slice(0, 200)}`).join('\n')}`);
+        }
+        if (Object.keys(state.hud.trackers || {}).length) parts.push(`追踪表：${JSON.stringify(state.hud.trackers)}`);
+        if (state.stage.sprites && state.stage.sprites.length) parts.push(`舞台立绘：${state.stage.sprites.map(s => `${s.name}（${s.side || 'left'}${s.expression ? `，${s.expression}` : ''}）`).join('；')}`);
+        if (state.director.pushStory) {
+            parts.push(state.director.pushStory.style === 'random' ? P('directorPushRandom') : P('directorPushNatural'));
+        }
+        if (state.director.secretPlot.enabled && state.director.secretPlot.arc) {
+            parts.push(`隐藏的长期主线（不要揭晓）：${state.director.secretPlot.arc.slice(0, 2000)}`);
+        }
+        return parts.join('\n\n');
+    }
+
+    const diceOn = state.diceEnabled === true;
+    const lines = [];
+    lines.push(`<scene_state>`);
+    lines.push(`第 ${a.sessionNumber} 场 · 第 ${a.turnNumber} 回合 · 状态：${a.state} · 时间：${stateUtil.formatTime(state)} · 天气：${a.weather}`);
+    lines.push(`地点：${a.location || '未知'}${a.whereYouAre ? ` —— ${a.whereYouAre}` : ''}`);
+    lines.push(`世界：${w.name || '未命名'} | 类型：${w.genre} | 设定：${w.setting || '未设定'} | 基调：${w.tone} | 难度：${w.difficulty} | 尺度：${heatLabel(normalizeHeat(state))}（${w.rating}）`);
+    lines.push(`玩家：${state.playerName}${state.playerIsParty ? '（统御整支队伍）' : ''} | 主持身份：${state.gmMode}${state.gmCharacterName ? `（${state.gmCharacterName}）` : ''}`);
+    const roster = state.roster || {};
+    if (roster.isGroup && Array.isArray(roster.members) && roster.members.length) {
+        lines.push(`聊天类型：群聊（${roster.groupName || '未命名'}） | 登场角色：${roster.members.map(m => m.name).join('、')}`);
+    }
+    if (w.overview) lines.push(`世界观总览（既定事实）：\n${w.overview.slice(0, 3000)}`);
+    if (w.storyArc) lines.push(`隐藏的故事主线（不要揭晓）：\n${w.storyArc.slice(0, 2000)}`);
+    if (w.plotTwists && w.plotTwists.length) lines.push(`隐藏的剧情转折（不要揭晓）：\n${w.plotTwists.join('；').slice(0, 1200)}`);
+    if (w.campaignPlan) lines.push(`战役规划：\n${w.campaignPlan.slice(0, 1500)}`);
+    if (w.openingSituation) lines.push(`开局情境：${String(w.openingSituation).slice(0, 500)}`);
+    if (w.encounterPrinciples && w.encounterPrinciples.length) lines.push(`遭遇原则：${w.encounterPrinciples.join('；').slice(0, 600)}`);
+    if (w.factions && w.factions.length) lines.push(`隐藏派系（不要揭晓秘密）：\n${w.factions.map(f => `- ${f.name}${f.description ? `：${f.description}` : ''}`).join('\n').slice(0, 1500)}`);
+    if (w.partyArcs && w.partyArcs.length) lines.push(`隐藏的队伍角色线（不要揭晓；让它们随剧情浮现）：\n${w.partyArcs.map(a2 => `- ${a2.name}：${a2.arc}${a2.goal ? `（目标：${a2.goal}）` : ''}`).join('\n').slice(0, 2000)}`);
+    if (w.characterCards && w.characterCards.length) lines.push(`队伍 / 玩家角色卡：\n${w.characterCards.map(c => `- ${c.name}${c.class ? ` [${c.class}]` : ''}${c.shortDescription ? `：${c.shortDescription}` : ''}${c.extra && c.extra.voice ? `｜口吻：${c.extra.voice}` : ''}${c.extra && c.extra.personalStake ? `｜牵挂：${c.extra.personalStake}` : ''}`).join('\n').slice(0, 2000)}`);
+    if (chars) lines.push(`在场角色（追踪）：\n${chars}`);
+    if (quests) lines.push(`任务：\n${quests}`);
+    if (map) lines.push(`地图（已标出当前位置）：\n${map}`);
+    if (widgets) lines.push(`HUD 控件：\n${widgets}`);
+    const expiredTimers = (state.hud && Array.isArray(state.hud.expiredTimers)) ? state.hud.expiredTimers : [];
+    if (expiredTimers.length) {
+        lines.push(`刚走完的倒计时（时机已到——本回合把后果演出来，然后按剧情让计时器停下或重新计时）：\n${expiredTimers.slice(-6).map(t => `- ${t.label || t.id}`).join('\n')}`);
+    }
+    if (diceOn) {
+        const sheet = sheetBlock(state, ruleset);
+        if (sheet) lines.push(`队伍角色卡：\n${sheet}`);
+        const bag = bagLines(state);
+        if (bag) lines.push(`背包：\n${bag}`);
+        if (Object.keys(state.coins || {}).length) lines.push(`钱币：${JSON.stringify(state.coins)}`);
+    }
+    if (state.clocks.length) lines.push(`进度时钟：${state.clocks.map(c => `${c.name} ${c.now}/${c.size}${c.failure ? `（失败：${c.failure}）` : ''}`).join('；')}`);
+    if (w.npcs.length) lines.push(`已知 NPC：${w.npcs.map(n => `${n.name}${n.reputation != null ? `（声望 ${n.reputation}）` : ''}${n.notes ? `：${n.notes}` : ''}`).join('；').slice(0, 2000)}`);
+    if (a.combat) lines.push(`战斗中：第 ${a.combat.round || 1} 轮${a.combat.enemies ? ` | 敌人：${a.combat.enemies.join('、')}` : ''}`);
+    if (a.perceptionHints) lines.push(`感知：${a.perceptionHints}`);
+    if (a.encounterHint) lines.push(`遭遇提示：${a.encounterHint}`);
+    const whispers2 = (state.journal && state.journal.whispers) || [];
+    if (whispers2.length) lines.push(`私下低语（只有被点名的对象知道）：\n${whispers2.slice(-6).map(x => `- → ${x.target}: ${String(x.text || '').slice(0, 200)}`).join('\n')}`);
+    if (state.sessionSummaries.length) {
+        const last = state.sessionSummaries[state.sessionSummaries.length - 1];
+        lines.push(`上一场摘要：\n${String(last.summary || '').slice(0, 2000)}`);
+    }
+    lines.push('</scene_state>');
+    if (a.openingPending) {
+        const openingSituation = w.openingSituation
+            ? `从开局情境出发：${String(w.openingSituation).slice(0, 500)}\n`
+            : '';
+        const choicesLine = state.autoChoices !== false
+            ? '- 结尾写 [choices: "…"|"…"|"…"]，给出 2~4 个玩家接下来可以做的具体行动（界面会显示成一键「下一步」按钮）。'
+            : '';
+        lines.push('<opening_scene>');
+        lines.push(presets.tpl('openerScene', { opening_situation: openingSituation, choices_line: choicesLine }).replace(/\n{3,}/g, '\n\n').trim());
+        lines.push('</opening_scene>');
+    }
+    return lines.join('\n');
+}
+
+function heatLabel(heat) {
+    return { plain: '清淡', warm: '暧昧', adult: '成人向', intense: '浓烈' }[heat] || heat;
+}
+
+function buildDirectorInjection(state) {
+    const parts = [];
+    const push = state.director.pushStory;
+    if (push) parts.push(push.style === 'random' ? P('directorPushRandom') : P('directorPushNatural'));
+    const plot = state.director.secretPlot;
+    if (plot.enabled && plot.arc) parts.push(`[导演 · 秘密主线 · 隐藏] ${plot.arc.slice(0, 1200)}`);
+    return parts.join('\n');
+}
+
+module.exports = {
+    speakerLinesBlock,
+    normalizeHeat,
+    ratingBlock,
+    trackerTagLines,
+    trackerTagsManual,
+    gmLightTagManual,
+    gmFullTagManual,
+    charsBlock,
+    questBlock,
+    mapBlock,
+    buildStablePrompt,
+    buildTurnPrompt,
+    buildDirectorInjection,
+};
+
+// 兼容旧导出名（动态读取，保证设置页改完立即生效）
+const compat = {
+    GM_STABLE_RULES: 'gmStableRules',
+    SPEAKER_LINE_RULES: 'speakerLines',
+    GM_MOMENTUM_RULES: 'gmMomentumRules',
+    GM_TAG_MANUAL: 'fullCommands',
+    GM_LIGHT_TAG_MANUAL: 'lightCommandsHeader',
+    TRACKER_TAGS_MANUAL: 'trackerTagLinesBase',
+    ROLEPLAY_STABLE_RULES: 'roleplayRules',
+    RATING_SFW: 'ratingSfw',
+    RATING_NSFW: 'ratingNsfw',
+};
+for (const [name, key] of Object.entries(compat)) {
+    Object.defineProperty(module.exports, name, { enumerable: true, get: () => P(key) });
+}
+});
+
+__def("engine/report.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 控制台日志用的中文设置摘要：把当前聊天真正生效的 Marinara 设置压成一行。
+// 值可能来自向导（中文）或旧存档（英文枚举），两种都转成中文显示。
+
+const TONE = { heroic: '英雄冒险', dark: '黑暗', cozy: '温馨', comedy: '喜剧', mystery: '悬疑', epic: '宏大史诗', romantic: '浪漫' };
+const DIFFICULTY = { easy: '简单', normal: '普通', hard: '困难', lethal: '致命' };
+const RATING = { sfw: '全年龄', plain: '纯净', warm: '暧昧', suggestive: '暧昧', nsfw: '成人向', adult: '成人向', intense: '浓烈' };
+const LANGUAGE = { zh: '中文', en: '英文', english: '英文' };
+const RULESET_NAME = {
+    "marinara's own rules": 'Marinara 自定规则',
+    'marinara d20 core': 'Marinara d20 核心规则',
+};
+
+function label(map, value, fallback) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw) return fallback;
+    return map[raw] || map[raw.toLowerCase()] || raw;
+}
+
+function modeLabel(mode) {
+    return mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）';
+}
+
+function gmModeLabel(gmMode) {
+    return gmMode === 'character' ? '角色兼任主持人' : '独立主持人';
+}
+
+function rulesetLabel(name) {
+    return label(RULESET_NAME, name, '');
+}
+
+function settingsLine(state) {
+    const s = state || {};
+    const w = s.world || {};
+    const parts = [];
+    parts.push(`模式 ${modeLabel(s.mode)}`);
+    parts.push(`世界「${w.name || '未命名'}」`);
+    parts.push(`题材 ${w.genre || '未填'}`);
+    parts.push(`基调 ${label(TONE, w.tone, '未填')}`);
+    parts.push(`难度 ${label(DIFFICULTY, w.difficulty, '普通')}`);
+    parts.push(`尺度 ${label(RATING, w.heat || w.rating, '成人向')}`);
+    parts.push(`语言 ${label(LANGUAGE, w.language, '中文')}`);
+    parts.push(`玩家 ${s.playerName || '未填'}`);
+    const party = (s.party || []).map(p => p && p.name).filter(Boolean);
+    parts.push(`队伍 ${party.length ? party.join('、') : '无'}`);
+    const rs = s.ruleset && s.ruleset.name;
+    if (rs) parts.push(`规则集 ${rulesetLabel(rs)}`);
+    parts.push(`世界概述 ${String(w.overview || '').length} 字`);
+    if (s.mode === 'game') {
+        parts.push(`主持方式 ${gmModeLabel(s.gmMode)}`);
+        parts.push(`主持人提示 ${String(s.gmPrompt || '').length} 字`);
+    }
+    return parts.join('｜');
+}
+
+module.exports = { modeLabel, gmModeLabel, rulesetLabel, settingsLine };
+
+});
+
+__def("engine/rulesets.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const dice = require('./dice');
+const stateUtil = require('./state');
+
+const ATTRIBUTE_MODIFIER = value => Math.floor((Number(value) - 10) / 2);
+
+// 界面/卡片里显示的技能与状态中文名（规则内部 id 仍是英文，模型写标签时也用英文）。
+const SKILL_ZH = {
+    acrobatics: '杂技', athletics: '运动', deception: '欺瞒', history: '历史', insight: '洞察',
+    intimidation: '威吓', investigation: '调查', medicine: '医疗', nature: '自然', perception: '察觉',
+    persuasion: '说服', religion: '宗教', 'sleight of hand': '巧手', stealth: '隐匿', survival: '生存',
+};
+const CONDITION_ZH = {
+    poisoned: '中毒', stunned: '眩晕', prone: '倒地', blinded: '致盲',
+    charmed: '魅惑', frightened: '恐惧', exhausted: '力竭', wounded: '受伤',
+};
+const skillLabel = name => SKILL_ZH[String(name || '').trim().toLowerCase()] || String(name || '');
+const conditionLabel = name => CONDITION_ZH[String(name || '').trim().toLowerCase()] || String(name || '');
+
+const DEFAULT_RULESET = {
+    id: 'marinara/d20-core',
+    version: 1,
+    name: 'Marinara 自定规则',
+    description: '内置的 d20 检定：六项属性加简单的资源池。',
+    resolution: { kind: 'dice-sum', dice: { count: 1, sides: 20 } },
+    attributes: [
+        { id: 'STR', label: '力量', default: 10 },
+        { id: 'DEX', label: '敏捷', default: 10 },
+        { id: 'CON', label: '体质', default: 10 },
+        { id: 'INT', label: '智力', default: 10 },
+        { id: 'WIS', label: '感知', default: 10 },
+        { id: 'CHA', label: '魅力', default: 10 },
+    ],
+    skills: [
+        { id: 'Acrobatics', attribute: 'DEX' }, { id: 'Athletics', attribute: 'STR' },
+        { id: 'Deception', attribute: 'CHA' }, { id: 'History', attribute: 'INT' },
+        { id: 'Insight', attribute: 'WIS' }, { id: 'Intimidation', attribute: 'CHA' },
+        { id: 'Investigation', attribute: 'INT' }, { id: 'Medicine', attribute: 'WIS' },
+        { id: 'Nature', attribute: 'INT' }, { id: 'Perception', attribute: 'WIS' },
+        { id: 'Persuasion', attribute: 'CHA' }, { id: 'Religion', attribute: 'INT' },
+        { id: 'Sleight of Hand', attribute: 'DEX' }, { id: 'Stealth', attribute: 'DEX' },
+        { id: 'Survival', attribute: 'WIS' },
+    ],
+    pools: [
+        { id: 'hp', label: '生命值', max: 20, base: 20 },
+        { id: 'stamina', label: '体力值', max: 10, base: 10 },
+        { id: 'mana', label: '法力值', max: 10, base: 10 },
+    ],
+    tracks: [],
+    conditions: ['poisoned', 'stunned', 'prone', 'blinded', 'charmed', 'frightened', 'exhausted', 'wounded'],
+    difficultyLadder: { trivial: 5, easy: 8, routine: 10, hard: 15, desperate: 20 },
+    rests: ['short', 'long'],
+};
+
+function normalizeRuleset(input) {
+    if (!input || typeof input !== 'object') return null;
+    const id = String(input.id || '').trim();
+    if (!/^[A-Za-z0-9_./-]{1,80}$/.test(id)) return null;
+    const version = Number(input.version) || 1;
+    const attributes = Array.isArray(input.attributes) && input.attributes.length
+        ? input.attributes.filter(a => a && typeof a.id === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(a.id))
+            .map(a => ({ id: a.id, label: String(a.label || a.id).slice(0, 40), default: Number(a.default) || 10 }))
+        : DEFAULT_RULESET.attributes;
+    const skills = Array.isArray(input.skills) && input.skills.length
+        ? input.skills.filter(s => s && typeof s.id === 'string')
+            .map(s => ({ id: String(s.id).slice(0, 60), attribute: String(s.attribute || attributes[0].id).slice(0, 20) }))
+        : DEFAULT_RULESET.skills;
+    const pools = Array.isArray(input.pools) && input.pools.length
+        ? input.pools.filter(p => p && typeof p.id === 'string')
+            .map(p => ({ id: String(p.id).slice(0, 40), label: String(p.label || p.id).slice(0, 40), max: Math.max(1, Math.min(10000, Number(p.max) || 10)), base: Math.max(0, Math.min(10000, Number(p.base ?? p.max) || 10)) }))
+        : DEFAULT_RULESET.pools;
+    const kind = input.resolution && ['dice-sum', 'dice-pool', 'roll-against', 'dice-highest'].includes(input.resolution.kind)
+        ? input.resolution.kind : 'dice-sum';
+    const diceCfg = input.resolution && input.resolution.dice && typeof input.resolution.dice === 'object'
+        ? input.resolution.dice : { count: 1, sides: 20 };
+    return {
+        id,
+        version,
+        name: String(input.name || id).slice(0, 100),
+        description: String(input.description || '').slice(0, 600),
+        resolution: {
+            kind,
+            dice: {
+                count: Math.max(1, Math.min(dice.MAX_DICE, Number(diceCfg.count) || 1)),
+                sides: Math.max(2, Math.min(dice.MAX_SIDES, Number(diceCfg.sides) || 20)),
+            },
+        },
+        attributes,
+        skills,
+        pools,
+        tracks: Array.isArray(input.tracks) ? input.tracks.filter(t => t && typeof t.id === 'string').map(t => ({ id: String(t.id).slice(0, 40), label: String(t.label || t.id).slice(0, 40), max: Math.max(1, Number(t.max) || 5) })) : [],
+        conditions: Array.isArray(input.conditions) ? input.conditions.map(c => String(c).slice(0, 40)).filter(Boolean) : DEFAULT_RULESET.conditions,
+        difficultyLadder: Object.assign({}, DEFAULT_RULESET.difficultyLadder, input.difficultyLadder || {}),
+        rests: Array.isArray(input.rests) && input.rests.length ? input.rests.map(r => String(r).slice(0, 30)) : DEFAULT_RULESET.rests,
+    };
+}
+
+function getRuleset(state) {
+    return (state.ruleset && state.ruleset.definition) || DEFAULT_RULESET;
+}
+
+function ensureSheet(state, memberName, ruleset) {
+    const member = stateUtil.findPartyMember(state, memberName);
+    if (!member) return null;
+    if (!member.sheet || typeof member.sheet !== 'object') member.sheet = { attributes: {}, skills: {}, pools: {}, tracks: {}, conditions: [], notes: {} };
+    const sheet = member.sheet;
+    if (!sheet.attributes || typeof sheet.attributes !== 'object') sheet.attributes = {};
+    if (!sheet.skills || typeof sheet.skills !== 'object') sheet.skills = {};
+    if (!sheet.pools || typeof sheet.pools !== 'object') sheet.pools = {};
+    if (!sheet.tracks || typeof sheet.tracks !== 'object') sheet.tracks = {};
+    if (!Array.isArray(sheet.conditions)) sheet.conditions = [];
+    if (!sheet.notes || typeof sheet.notes !== 'object') sheet.notes = {};
+    for (const attr of ruleset.attributes) {
+        if (sheet.attributes[attr.id] == null) sheet.attributes[attr.id] = attr.default;
+    }
+    for (const pool of ruleset.pools) {
+        if (sheet.pools[pool.id] == null) sheet.pools[pool.id] = { value: pool.base, max: pool.max, temp: 0 };
+        else if (typeof sheet.pools[pool.id] === 'number') sheet.pools[pool.id] = { value: sheet.pools[pool.id], max: pool.max, temp: 0 };
+    }
+    if (!member.live || typeof member.live !== 'object') member.live = { state: '', prepares: [], usedAbilities: [] };
+    return member;
+}
+
+function skillModifier(member, skillName, ruleset) {
+    const skill = ruleset.skills.find(s => s.id.toLowerCase() === String(skillName || '').trim().toLowerCase());
+    if (!skill || !member) return { found: false, modifier: 0, attribute: '', proficient: false };
+    const attrValue = Number(member.sheet.attributes[skill.attribute]);
+    const attrMod = Number.isFinite(attrValue) ? ATTRIBUTE_MODIFIER(attrValue) : 0;
+    const proficient = Number(member.sheet.skills[skill.id]) > 0 || member.sheet.skills[skill.id] === true;
+    const profBonus = proficient ? 2 : 0;
+    return { found: true, modifier: attrMod + profBonus, attribute: skill.attribute, proficient };
+}
+
+/** Resolve [skill_check: ...] / [dice: ...] without trusting any numbers the model wrote. */
+function resolveCheck(state, params, options = {}) {
+    const ruleset = getRuleset(state);
+    const who = params.who || state.playerName || (state.party[0] && state.party[0].name) || '玩家';
+    const member = ensureSheet(state, who, ruleset);
+    const skillName = params.skill || params.ability || '';
+    const ladder = ruleset.difficultyLadder || DEFAULT_RULESET.difficultyLadder;
+    const dc = Number(params.dc != null ? params.dc : ladder[String(params.difficulty || '').toLowerCase()]);
+    const expression = params.dice || params.roll || null;
+
+    let result;
+    if (expression) {
+        const rolled = dice.rollExpression(expression, { seed: options.seed, cursor: options.cursor });
+        if (!rolled) return { ok: false, reason: '骰子表达式无效' };
+        result = { kind: 'dice', who, expression, rolls: rolled.rolls, flat: rolled.flat, total: rolled.total, cursor: rolled.cursor };
+    } else {
+        let die;
+        if (params.rolls != null && /^\d+$/.test(String(params.rolls).trim())) {
+            die = { value: Math.max(1, Math.min(20, Number(params.rolls))), mode: 'player', discarded: null };
+        } else {
+            die = dice.rollD20({ mode: params.adv ? 'adv' : params.dis ? 'dis' : 'normal', seed: options.seed, cursor: options.cursor });
+        }
+        const mod = skillName ? skillModifier(member, skillName, ruleset) : { found: false, modifier: 0 };
+        const attribute = params.attribute || mod.attribute || '';
+        const attrMod = attribute && member ? ATTRIBUTE_MODIFIER(Number(member.sheet.attributes[attribute]) || 10) : 0;
+        const modifier = skillName && mod.found ? mod.modifier : attrMod;
+        const total = die.value + modifier;
+        const hasDc = Number.isFinite(dc) && dc > 0;
+        result = {
+            kind: 'check', who, skill: skillName || attribute || '基础检定', attribute,
+            die: die.value, mode: die.mode, discarded: die.discarded,
+            modifier, total, dc: hasDc ? dc : null,
+            success: hasDc ? total >= dc : null,
+            degree: hasDc ? (total - dc) : null,
+            cursor: die.cursor,
+        };
+    }
+    result.card = formatCheckCard(result);
+    return Object.assign({ ok: true }, result);
+}
+
+function formatCheckCard(r) {
+    if (r.kind === 'dice') {
+        const detail = r.rolls.map(t => `${t.count}d${t.sides}[${t.values.join(',')}]`).join(' + ');
+        return `**掷骰 · ${r.who}** ${r.expression} → ${detail}${r.flat ? ` ${r.flat > 0 ? '+' : ''}${r.flat}` : ''} = **${r.total}**`;
+    }
+    const bits = [`d20：${r.die}`];
+    if (r.mode === 'adv' || r.mode === 'dis') bits.push(`${r.mode === 'adv' ? '优势' : '劣势'} [${(r.discarded || []).join(', ')}]`);
+    if (r.modifier) bits.push(`${r.modifier > 0 ? '+' : ''}${r.modifier}`);
+    let line = `**检定 · ${r.who}** ${skillLabel(r.skill)}：${bits.join(' ')} = **${r.total}**`;
+    if (r.dc != null) line += ` 对抗难度 ${r.dc} → **${r.success ? '成功' : '失败'}**`;
+    return line;
+}
+
+/** Apply one [sheet:] operation. Returns { ok, reason?, changes }. No partial writes on failure. */
+function applySheetOp(state, params) {
+    const ruleset = getRuleset(state);
+    const who = params.who === 'party' ? 'party' : (params.who || state.playerName || (state.party[0] && state.party[0].name));
+    const op = String(params.op || '').toLowerCase();
+    const member = who === 'party' ? null : ensureSheet(state, who, ruleset);
+    if (who !== 'party' && !member) return { ok: false, reason: `未找到角色卡：${who}` };
+    const sheet = member ? member.sheet : null;
+    const changes = [];
+
+    const pool = ruleset.pools.find(p => p.id.toLowerCase() === String(params.pool || '').toLowerCase());
+    const track = ruleset.tracks.find(t => t.id.toLowerCase() === String(params.track || '').toLowerCase());
+    const amount = Number(params.amount);
+    const by = Number(params.by);
+
+    switch (op) {
+        case 'spend':
+        case 'restore':
+        case 'damage':
+        case 'temp': {
+            if (!pool) return { ok: false, reason: '未知的属性池' };
+            const entry = sheet ? sheet.pools[pool.id] : (state.hud.trackers[pool.id] || { value: pool.base, max: pool.max, temp: 0 });
+            if (!Number.isFinite(amount) || amount < 0) return { ok: false, reason: '数值无效' };
+            const before = entry.value;
+            if (op === 'spend' && before - amount < 0) return { ok: false, reason: `${pool.label}不足` };
+            if (op === 'spend') entry.value = Math.max(0, before - amount);
+            else if (op === 'restore' || op === 'heal') entry.value = Math.min(entry.max, before + amount);
+            else if (op === 'damage') {
+                const absorbed = Math.min(entry.temp || 0, amount);
+                entry.temp = (entry.temp || 0) - absorbed;
+                entry.value = Math.max(0, before - (amount - absorbed));
+            } else if (op === 'temp') entry.temp = Math.max(0, Math.min(entry.max, amount));
+            if (!sheet) state.hud.trackers[pool.id] = entry;
+            changes.push(`${who}.${pool.label}: ${before} → ${entry.value}`);
+            break;
+        }
+        case 'track': {
+            if (!track) return { ok: false, reason: '未知的进度条' };
+            const cur = Number(sheet.tracks[track.id] || 0);
+            const next = params.to != null ? Math.max(0, Math.min(track.max, Number(params.to) || 0)) : Math.max(0, Math.min(track.max, cur + (Number.isFinite(by) ? by : 1)));
+            sheet.tracks[track.id] = next;
+            changes.push(`${who}.${track.label}：${cur} → ${next}`);
+            break;
+        }
+        case 'condition': {
+            const cond = String(params.condition || '').trim();
+            const on = String(params.state || 'on').toLowerCase() !== 'off';
+            if (!cond || cond.length > 40) return { ok: false, reason: '状态无效' };
+            const idx = sheet.conditions.findIndex(c => c.toLowerCase() === cond.toLowerCase());
+            if (on && idx < 0) sheet.conditions.push(cond);
+            else if (!on && idx >= 0) sheet.conditions.splice(idx, 1);
+            changes.push(`${who}：${on ? '获得状态' : '移除状态'}「${conditionLabel(cond)}」`);
+            break;
+        }
+        case 'state': {
+            const val = String(params.state || '').trim();
+            if (!val || val.length > 40) return { ok: false, reason: '状态值无效' };
+            member.live.state = val;
+            changes.push(`${who} 的状态 → ${val}`);
+            break;
+        }
+        case 'note': {
+            const field = String(params.field || 'general').slice(0, 40);
+            const value = String(params.value ?? '').slice(0, 2000);
+            if (value) sheet.notes[field] = value;
+            else delete sheet.notes[field];
+            changes.push(`${who} 的备注「${field}」${value ? '已保存' : '已清除'}`);
+            break;
+        }
+        case 'rest': {
+            const rest = String(params.rest || 'short').slice(0, 30);
+            if (!ruleset.rests.includes(rest)) return { ok: false, reason: `未知的休息类型：${rest}` };
+            const mult = rest === 'long' ? 1 : 0.5;
+            for (const p of ruleset.pools) {
+                const entry = sheet.pools[p.id];
+                const before = entry.value;
+                entry.value = Math.min(entry.max, Math.round(before + (entry.max - before) * mult));
+                if (entry.value !== before) changes.push(`${who}.${p.label}: ${before} → ${entry.value}`);
+            }
+            break;
+        }
+        case 'pass': {
+            const days = Math.max(0, Math.min(365, Number(params.days) || 1));
+            stateUtil.advanceTime(state, days * 1440);
+            if (params.resting === 'yes') {
+                for (const p of ruleset.pools) {
+                    const entry = sheet.pools[p.id];
+                    entry.value = entry.max;
+                }
+            }
+            changes.push(`${who}：过了 ${days} 天`);
+            break;
+        }
+        case 'use': {
+            const name = String(params.name || '').trim();
+            if (!name) return { ok: false, reason: '缺少能力名称' };
+            const costPool = params.pool ? ruleset.pools.find(p => p.id.toLowerCase() === String(params.pool).toLowerCase()) : ruleset.pools.find(p => p.id === 'mana') || ruleset.pools[0];
+            if (costPool) {
+                const entry = sheet.pools[costPool.id];
+                if (entry.value < 1) return { ok: false, reason: `${costPool.label}不足` };
+                entry.value -= 1;
+                changes.push(`${who} 使用了「${name}」（-1 ${costPool.label}）`);
+            }
+            break;
+        }
+        case 'prepare':
+        case 'unprepare': {
+            const name = String(params.name || '').trim();
+            if (!name) return { ok: false, reason: '缺少能力名称' };
+            const list = member.live.prepares || [];
+            const idx = list.findIndex(x => x.toLowerCase() === name.toLowerCase());
+            if (op === 'prepare' && idx < 0) list.push(name);
+            else if (op === 'unprepare' && idx >= 0) list.splice(idx, 1);
+            member.live.prepares = list;
+            changes.push(`${who}：${op === 'prepare' ? '准备' : '取消准备'}「${name}」`);
+            break;
+        }
+        case 'advance': {
+            if (params.ability != null && member) {
+                const attr = ruleset.attributes.find(a => a.id.toLowerCase() === String(params.ability).toLowerCase());
+                if (!attr) return { ok: false, reason: '未知属性' };
+                const cur = Number(member.sheet.attributes[attr.id]) || attr.default;
+                const next = params.to != null ? Number(params.to) : cur + (Number.isFinite(by) ? by : 1);
+                member.sheet.attributes[attr.id] = Math.max(1, Math.min(30, next));
+                changes.push(`${who}.${attr.label || attr.id}：${cur} → ${member.sheet.attributes[attr.id]}`);
+            } else if (params.skill != null && member) {
+                const key = String(params.skill);
+                member.sheet.skills[key] = params.tier != null ? String(params.tier).slice(0, 30) : true;
+                changes.push(`${who} 的技能「${skillLabel(key)}」→ ${member.sheet.skills[key]}`);
+            } else if (params.field != null) {
+                const key = String(params.field).slice(0, 40);
+                const target = member ? member.sheet : state.hud.trackers;
+                const cur = Number(target[key] || 0);
+                target[key] = params.to != null ? Number(params.to) : cur + (Number.isFinite(by) ? by : 0);
+                changes.push(`${who} 的「${key}」→ ${target[key]}`);
+            } else return { ok: false, reason: '缺少成长目标' };
+            break;
+        }
+        default:
+            return { ok: false, reason: `不支持的角色卡操作：${op}` };
+    }
+    return { ok: true, who, op, changes };
+}
+
+module.exports = {
+    DEFAULT_RULESET,
+    normalizeRuleset,
+    getRuleset,
+    ensureSheet,
+    skillModifier,
+    resolveCheck,
+    formatCheckCard,
+    applySheetOp,
+    ATTRIBUTE_MODIFIER,
+};
+
+});
+
+__def("engine/state.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const MAX_LOG = 300;
+const MAX_CHECKPOINTS = 20;
+
+function safeChatId(chatId) {
+    const id = String(chatId == null ? '' : chatId).trim();
+    if (!id || id.length > 200) return null;
+    if (/[\u0000-\u001f<>:"/\\|?*]/.test(id)) return null;
+    if (id.includes('..')) return null;
+    return id;
+}
+
+// Chat IDs are arbitrary user text (often CJK, spaces, '@'), so the on-disk
+// filename is a hash of the ID; the original ID stays inside the JSON payload.
+function statePath(chatId) {
+    const safe = safeChatId(chatId);
+    if (!safe) return null;
+    const hash = crypto.createHash('sha256').update(safe, 'utf8').digest('hex').slice(0, 32);
+    return path.join(DATA_DIR, `${hash}.json`);
+}
+
+function defaultState(chatId) {
+    const now = new Date().toISOString();
+    return {
+        v: 1,
+        chatId,
+        mode: 'conversation',
+        createdAt: now,
+        updatedAt: now,
+        world: {
+            name: '',
+            genre: '奇幻',
+            setting: '',
+            tone: '英雄冒险',
+            difficulty: '普通',
+            rating: 'nsfw',
+            heat: 'adult',
+            language: '中文',
+            overview: '',
+            locations: [],
+            npcs: [],
+            factions: [],
+            secrets: {},
+            storyArc: '',
+            plotTwists: [],
+            campaignPlan: '',
+            storyScript: { flags: {}, events: [], quests: [] },
+        },
+        active: {
+            state: 'exploration',
+            sessionNumber: 1,
+            turnNumber: 0,
+            gameTime: { day: 1, hour: 8, minute: 0 },
+            weather: '晴朗',
+            location: '',
+            whereYouAre: '',
+            playerMoved: false,
+            morale: '',
+            perceptionHints: '',
+            encounterHint: '',
+            combat: null,
+            openingPending: false,
+            map: { nodes: [], edges: [], current: '' },
+            dungeonMap: null,
+        },
+        playerName: '玩家',
+        playerIsParty: false,
+        gmMode: 'standalone',
+        gmCharacterName: '',
+        gmPrompt: '',
+        gmInstructions: '',
+        party: [],
+        inventory: {},
+        coins: {},
+        journal: { quests: [], entries: [], playerNotes: [], whispers: [] },
+        hud: { widgets: [], trackers: {}, chars: [], persona: { name: '', status: '', mood: '', outfit: '', note: '' } },
+        // 主持模式默认轻量：不查属性面板，但主持人遇到有风险/不确定的行动时会主动叫骰（d20 对 DC，见 lightDice）。
+        diceEnabled: false,
+        // 轻量主持下的主动掷骰（无属性表，纯 d20 对 DC）——默认开；关了就是纯叙事不掷骰。
+        lightDice: true,
+        // 每回合结尾要求主持人给 [choices] → 前端渲染成「下一步」按钮。默认开。
+        autoChoices: true,
+        // 原版 Marinara 台词行语法：[秀兰] [main] [happy]: "台词"（叙述界面按段显示 + 切立绘表情）。默认开。
+        speakerLines: true,
+        // 台词行格式说明的可编辑覆盖文本；留空 = 用 prompts.js 内置默认（设置页可改、可落盘）。
+        speakerLineRules: '',
+        // SillyTavern chat shape: single character chat or group chat (multi-character cast).
+        roster: { isGroup: false, groupName: '', members: [], updatedAt: null },
+        clocks: [],
+        sessionSummaries: [],
+        story: { flags: {}, events: [], cutscenes: [], fights: [], endings: [] },
+        ruleset: null,
+        director: {
+            pushStory: null,
+            secretPlot: { enabled: false, interval: 8, turnsSinceUpdate: 0, arc: '', protagonistArc: '', characterArc: '', completed: false },
+        },
+        stage: { background: '', backgroundTag: '', sceneKind: '', sceneKey: '', sprites: [], expressions: {} },
+        // 场景资源自动生成（对齐 Marinara 的 generate-assets）：记录失败的 key 避免每回合重试。
+        assets: { failed: {}, done: [] },
+        checkpoints: [],
+        log: [],
+    };
+}
+
+function stateExists(chatId) {
+    const file = statePath(chatId);
+    return !!file && fs.existsSync(file);
+}
+
+function loadState(chatId) {
+    const file = statePath(chatId);
+    if (!file) return null;
+    try {
+        if (!fs.existsSync(file)) return defaultState(chatId);
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const base = defaultState(chatId);
+        const defaultHeat = base.world.heat;
+        const defaultRating = base.world.rating;
+        const merged = Object.assign(base, raw);
+        merged.world = Object.assign(base.world, raw.world || {});
+        merged.active = Object.assign(base.active, raw.active || {});
+        merged.active.map = Object.assign(base.active.map, (raw.active && raw.active.map) || {});
+        merged.active.gameTime = Object.assign(base.active.gameTime, (raw.active && raw.active.gameTime) || {});
+        merged.journal = Object.assign(base.journal, raw.journal || {});
+        if (!Array.isArray(merged.journal.quests)) merged.journal.quests = [];
+        if (!Array.isArray(merged.journal.entries)) merged.journal.entries = [];
+        if (!Array.isArray(merged.journal.playerNotes)) merged.journal.playerNotes = [];
+        if (!Array.isArray(merged.journal.whispers)) merged.journal.whispers = [];
+        merged.roster = Object.assign({}, base.roster, raw.roster || {});
+        if (!Array.isArray(merged.roster.members)) merged.roster.members = [];
+        merged.hud = Object.assign(base.hud, raw.hud || {});
+        merged.hud.trackers = Object.assign({}, (raw.hud && raw.hud.trackers) || {});
+        if (!Array.isArray(merged.hud.chars)) merged.hud.chars = [];
+        merged.hud.persona = Object.assign({}, base.hud.persona, (raw.hud && raw.hud.persona) || {});
+        merged.world = Object.assign({}, merged.world);
+        // 旧存档迁移：以前没有 heat 字段、默认写成 SFW；现在这个插件面向色色玩法，统一迁移到成人向默认值。
+        if (!raw.world || raw.world.heat == null) {
+            merged.world.heat = defaultHeat;
+            merged.world.rating = 'nsfw';
+        }
+        merged.diceEnabled = raw.diceEnabled === true;
+        merged.director = Object.assign(base.director, raw.director || {});
+        merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
+        merged.stage = Object.assign(base.stage, raw.stage || {});
+        merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
+        if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
+        if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
+        merged.checkpoints = Array.isArray(raw.checkpoints) ? raw.checkpoints.slice(-MAX_CHECKPOINTS) : [];
+        merged.log = Array.isArray(raw.log) ? raw.log.slice(-MAX_LOG) : [];
+        return merged;
+    } catch (err) {
+        console.error('[marinara-engine] Failed to load state for', chatId, err.message);
+        return defaultState(chatId);
+    }
+}
+
+function saveState(state) {
+    const file = statePath(state.chatId);
+    if (!file) return false;
+    try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        state.updatedAt = new Date().toISOString();
+        state.log = (state.log || []).slice(-MAX_LOG);
+        state.checkpoints = (state.checkpoints || []).slice(-MAX_CHECKPOINTS);
+        const data = JSON.stringify(state, null, 2);
+        let lastErr = null;
+        for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+                fs.writeFileSync(file, data, 'utf8');
+                return true;
+            } catch (err) {
+                lastErr = err;
+                try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); } catch (_) { /* ignore */ }
+            }
+        }
+        throw lastErr;
+    } catch (err) {
+        console.error('[marinara-engine] Failed to save state for', state.chatId, err.message);
+        return false;
+    }
+}
+
+function addLog(state, type, text, data = null) {
+    state.log.push({ ts: new Date().toISOString(), type, text, data });
+    if (state.log.length > MAX_LOG) state.log.splice(0, state.log.length - MAX_LOG);
+}
+
+function normalizeChatIndex(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+// opts.chatIndex = 创建检查点时酒馆聊天里的消息条数（「聊天记录位置」）；恢复时把聊天记录裁回这个条数。
+// 不传（老检查点 / 服务端自动创建但没带位置）则记为 null，恢复时只能回退数值。
+function createCheckpoint(state, label = '', scope = 'manual', opts = {}) {
+    const snapshot = JSON.parse(JSON.stringify(Object.assign({}, state, { checkpoints: [], log: [] })));
+    const cp = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        label: String(label || '检查点').slice(0, 120),
+        scope,
+        createdAt: new Date().toISOString(),
+        turnNumber: state.active.turnNumber,
+        chatIndex: normalizeChatIndex(opts && opts.chatIndex),
+        data: snapshot,
+    };
+    state.checkpoints.push(cp);
+    if (state.checkpoints.length > MAX_CHECKPOINTS) state.checkpoints.splice(0, state.checkpoints.length - MAX_CHECKPOINTS);
+    addLog(state, 'checkpoint', `已创建检查点：${cp.label}`);
+    return cp;
+}
+
+// 返回被恢复的检查点信息（含 chatIndex，null = 当时没记录聊天位置）；找不到返回 null
+function restoreCheckpoint(state, id) {
+    const idx = state.checkpoints.findIndex(cp => cp.id === id);
+    if (idx < 0) return null;
+    const cp = state.checkpoints[idx];
+    const keptCheckpoints = state.checkpoints.slice();
+    const keptLog = state.log.slice();
+    const restored = Object.assign(defaultState(state.chatId), JSON.parse(JSON.stringify(cp.data)));
+    restored.chatId = state.chatId;
+    restored.checkpoints = keptCheckpoints;
+    restored.log = keptLog;
+    addLog(restored, 'checkpoint', `已恢复检查点：${cp.label}`);
+    Object.keys(restored).forEach(k => { state[k] = restored[k]; });
+    return {
+        id: cp.id,
+        label: cp.label,
+        scope: cp.scope,
+        createdAt: cp.createdAt,
+        turnNumber: cp.turnNumber,
+        chatIndex: normalizeChatIndex(cp.chatIndex),
+    };
+}
+
+// 检查点恢复后：聊天记录会被裁到 chatIndex，序号 >= chatIndex 的「每轮数值快照」一并作废
+function pruneTurnSnapsFrom(chatId, fromKey) {
+    const k = normalizeChatIndex(fromKey);
+    if (!chatId || k === null) return 0;
+    const data = loadTurnSnaps(chatId);
+    let removed = 0;
+    for (const kk of Object.keys(data.snaps)) {
+        if (Number(kk) >= k) { delete data.snaps[kk]; removed++; }
+    }
+    if (removed) saveTurnSnaps(chatId, data);
+    return removed;
+}
+
+function advanceTime(state, minutes = 10) {
+    const t = state.active.gameTime || { day: 1, hour: 8, minute: 0 };
+    let total = (Number(t.hour) || 0) * 60 + (Number(t.minute) || 0) + Math.max(0, Math.min(1440, Number(minutes) || 0));
+    const day = (Number(t.day) || 1) + Math.floor(total / 1440);
+    total = total % 1440;
+    state.active.gameTime = { day, hour: Math.floor(total / 60), minute: total % 60 };
+}
+
+function formatTime(state) {
+    const t = state.active.gameTime || { day: 1, hour: 8, minute: 0 };
+    const part = t.hour < 6 ? '凌晨' : t.hour < 12 ? '上午' : t.hour < 18 ? '下午' : '晚上';
+    return `第 ${t.day} 天 ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}（${part}）`;
+}
+
+function findPartyMember(state, name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return null;
+    return state.party.find(p => String(p.name).trim().toLowerCase() === key) || null;
+}
+
+function findNpc(state, name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return null;
+    return state.world.npcs.find(n => String(n.name).trim().toLowerCase() === key) || null;
+}
+
+// 在场角色追踪（Character Tracker / Relationship Tracker 合并版）：
+// mood 心情 / look 外貌状态 / outfit 衣着 / thinks 内心想法 / stage 关系阶段 / affection 好感 / desire 欲望。
+function ensureChar(state, name) {
+    const clean = String(name || '').trim().slice(0, 80);
+    if (!clean) return null;
+    if (!Array.isArray(state.hud.chars)) state.hud.chars = [];
+    let entry = state.hud.chars.find(c => String(c.name || '').trim().toLowerCase() === clean.toLowerCase());
+    if (!entry) {
+        entry = {
+            name: clean, present: true, mood: '', look: '', outfit: '', thinks: '',
+            stage: '', affection: 0, desire: 0, note: '', updatedAt: new Date().toISOString(),
+        };
+        state.hud.chars.push(entry);
+    }
+    return entry;
+}
+
+function deleteState(chatId) {
+    const file = statePath(chatId);
+    if (!file) return false;
+    try { fs.unlinkSync(file); return true; } catch (e) { return false; }
+}
+
+// ─── 回合快照（供「记录」里删除 / 重新生成某一轮时把状态回退到那一轮之前）───
+// 每回合开始生成前把当前 state 存一份（按聊天单独一个文件 data/snapshots/<hash>.json），
+// key = 这一轮旁白消息在酒馆聊天里的序号（消息序号删掉一轮后仍然对得上序号）。
+const SNAP_DIR = path.join(DATA_DIR, 'snapshots');
+const MAX_TURN_SNAPS = 60;
+
+function snapPath(chatId) {
+    const safe = safeChatId(chatId);
+    if (!safe) return null;
+    const hash = crypto.createHash('sha256').update(safe, 'utf8').digest('hex').slice(0, 32);
+    return path.join(SNAP_DIR, `${hash}.json`);
+}
+
+function loadTurnSnaps(chatId) {
+    const file = snapPath(chatId);
+    if (!file) return { chatId, snaps: {} };
+    try {
+        if (!fs.existsSync(file)) return { chatId, snaps: {} };
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!raw || typeof raw !== 'object' || !raw.snaps || typeof raw.snaps !== 'object') return { chatId, snaps: {} };
+        return { chatId, snaps: raw.snaps };
+    } catch (_) {
+        return { chatId, snaps: {} };
+    }
+}
+
+function saveTurnSnaps(chatId, data) {
+    const file = snapPath(chatId);
+    if (!file) return false;
+    try {
+        fs.mkdirSync(SNAP_DIR, { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(data), 'utf8');
+        return true;
+    } catch (err) {
+        console.error('[marinara-engine] Failed to save turn snapshots for', chatId, err.message);
+        return false;
+    }
+}
+
+/** 生成某一轮之前调用：把当前状态存成该消息序号的快照；序号 >= key 的旧快照一并作废 */
+function saveTurnSnap(chatId, key, state) {
+    const k = Number(key);
+    if (!state || !Number.isFinite(k) || k < 0) return false;
+    const data = loadTurnSnaps(chatId);
+    const snap = JSON.parse(JSON.stringify(Object.assign({}, state, { checkpoints: [], log: [] })));
+    for (const kk of Object.keys(data.snaps)) {
+        if (Number(kk) >= Math.floor(k)) delete data.snaps[kk];
+    }
+    data.snaps[String(Math.floor(k))] = snap;
+    const keys = Object.keys(data.snaps).map(Number).sort((a, b) => a - b);
+    while (keys.length > MAX_TURN_SNAPS) {
+        const drop = keys.shift();
+        delete data.snaps[String(drop)];
+    }
+    return saveTurnSnaps(chatId, data);
+}
+
+/** 删除 / 重新生成某一轮：把 state 回退到该消息序号对应的快照；没有该序号快照则不改状态 */
+function rollbackTurnSnap(state, key) {
+    const k = Number(key);
+    if (!state || !Number.isFinite(k) || k < 0) return { ok: false, reason: '序号无效' };
+    const data = loadTurnSnaps(state.chatId);
+    const snap = data.snaps[String(Math.floor(k))];
+    if (!snap) return { ok: false, reason: '没有这一轮的快照' };
+    const keptCheckpoints = state.checkpoints;
+    const keptLog = state.log;
+    const restored = Object.assign(defaultState(state.chatId), JSON.parse(JSON.stringify(snap)));
+    restored.chatId = state.chatId;
+    restored.checkpoints = keptCheckpoints;
+    restored.log = keptLog;
+    addLog(restored, 'rollback', `删除 / 重生成记录 → 状态回退到第 ${Math.floor(k)} 条消息之前`);
+    Object.keys(restored).forEach(kk => { state[kk] = restored[kk]; });
+    // 被删掉的这一轮及之后的所有快照都作废
+    for (const kk of Object.keys(data.snaps)) {
+        if (Number(kk) >= Math.floor(k)) delete data.snaps[kk];
+    }
+    saveTurnSnaps(state.chatId, data);
+    return { ok: true, key: Math.floor(k) };
+}
+
+module.exports = {
+    DATA_DIR,
+    safeChatId,
+    stateExists,
+    loadState,
+    saveState,
+    defaultState,
+    addLog,
+    createCheckpoint,
+    restoreCheckpoint,
+    pruneTurnSnapsFrom,
+    advanceTime,
+    formatTime,
+    findPartyMember,
+    findNpc,
+    ensureChar,
+    deleteState,
+    saveTurnSnap,
+    rollbackTurnSnap,
+    loadTurnSnaps,
+};
+
+});
+
+__def("engine/tags.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const dice = require('./dice');
+const hud = require('./hud');
+const rulesets = require('./rulesets');
+const stateUtil = require('./state');
+
+// 模型偶尔会把标签写成全角符号（例如 [choices: "A"|"B"］、【dice：1d20】），
+// 所以开括号兼容 [ 和【、冒号兼容 : 和 ：、闭括号兼容 ] ］ 和 】。标签名仍要求小写英文，不会误伤正文里的【注：…】。
+const TAG_RE = /[[【]([a-z_]+)\s*[:：]\s*([^\]］】]*?)\s*[\]］】]/gi;
+const PLACEHOLDER_RE = /\[\[roll\s*[:：]\s*([^\]］]+)\s*[\]］]{2}/gi;
+const KNOWN_TAGS = new Set([
+    'skill_check', 'dice', 'roll', 'sheet', 'inventory', 'state', 'reputation', 'party_change',
+    'map_update', 'map_move', 'clock', 'choices', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
+    'widget', 'whisper', 'notes', 'illustrate', 'html', 'interrupt', 'emote', 'combat', 'document',
+    // 色色向追踪 / 世界状态（对齐 Marinara 的 World State / Character Tracker / Relationship Tracker / Quest Tracker）
+    'char', 'bond', 'presence', 'time', 'quest',
+]);
+
+function parseParams(raw) {
+    const out = {};
+    const str = String(raw || '').trim();
+    if (!str) return out;
+    // Key="value" / key='value'
+    const kv = /([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let match;
+    let rest = str;
+    while ((match = kv.exec(str)) !== null) {
+        out[match[1].toLowerCase()] = match[2] !== undefined ? match[2] : match[3];
+        rest = rest.replace(match[0], ' ');
+    }
+    rest = rest.replace(/,\s*/g, ' ').trim();
+    if (rest) out._raw = rest;
+    return out;
+}
+
+function parseAlternatives(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return [];
+    let parts;
+    if (/[|｜]/.test(s)) parts = s.split(/[|｜]/);
+    else if (/\n/.test(s)) parts = s.split(/\n+/);
+    else if (/["'“”]\s*[,，]\s*["'“”]/.test(s)) parts = s.split(/["'“”]\s*[,，]\s*["'“”]/);
+    else parts = s.split(/[;；,，]/);
+    return parts
+        .map(x => String(x).trim()
+            .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+            .replace(/^\s*(?:\d+\s*[.、)）:：]|[-*•])\s*/, '')
+            .trim())
+        .filter(Boolean)
+        .slice(0, 8);
+}
+
+// Marinara 原生指令写法是逗号分隔的 `id, value: n` / `stat: "Name", value: x`；
+// 这里兼容它和 `key="value"` 两种写法。返回 { params, positional }。
+function parseCommaParams(raw) {
+    const tokens = [];
+    let cur = '';
+    let quote = null;
+    const s = String(raw || '');
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quote) {
+            cur += ch;
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+        if (ch === ',' || ch === '，') { tokens.push(cur.trim()); cur = ''; continue; }
+        cur += ch;
+    }
+    if (cur.trim()) tokens.push(cur.trim());
+    const params = {};
+    const positional = [];
+    for (const tok of tokens) {
+        if (!tok) continue;
+        const m = /^([A-Za-z_][\w-]*)\s*(?::|=)\s*(.*)$/.exec(tok);
+        if (!m) {
+            positional.push(tok.replace(/^["']|["']$/g, ''));
+            continue;
+        }
+        let v = m[2].trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+        params[m[1].toLowerCase()] = v;
+    }
+    return { params, positional };
+}
+
+// 合并两种写法的参数：key="v" 优先，其次逗号写法。
+function looseParams(raw) {
+    const comma = parseCommaParams(raw);
+    const kv = parseParams(raw);
+    const merged = Object.assign({}, comma.params, kv);
+    merged.__comma = comma;
+    return merged;
+}
+
+const CHAR_FIELD_ZH = { mood: '心情', look: '状态', outfit: '衣着', thinks: '内心', note: '备注', stage: '关系' };
+const BOND_FIELD_ZH = { affection: '好感', desire: '欲望' };
+
+function addLog(state, type, text, data) {
+    stateUtil.addLog(state, type, text, data);
+}
+
+function makeCard(type, title, text, data = {}) {
+    return { type, title, text, data };
+}
+
+// 界面显示用的中文名（状态值、条件 id、日志都还是英文存着，只在展示时翻译）。
+const ACTIVE_STATE_ZH = { exploration: '探索', dialogue: '对话', combat: '战斗', travel_rest: '行进休整' };
+const CONDITION_ZH = {
+    poisoned: '中毒', stunned: '眩晕', prone: '倒地', blinded: '致盲',
+    charmed: '魅惑', frightened: '恐惧', exhausted: '力竭', wounded: '受伤',
+};
+const stateLabel = v => ACTIVE_STATE_ZH[String(v || '').toLowerCase()] || String(v || '');
+const conditionLabel = v => CONDITION_ZH[String(v || '').toLowerCase()] || String(v || '');
+
+function applyInventory(state, p) {
+    const action = String(p.action || '').toLowerCase();
+    const item = String(p.item || '').trim().slice(0, 120);
+    const who = String(p.who || state.playerName || '玩家').trim();
+    const count = Math.max(1, Math.min(999, Number(p.count) || 1));
+    if (!item) return { ok: false, reason: '缺少物品名' };
+    if (!Array.isArray(state.inventory[who])) state.inventory[who] = [];
+    const bag = state.inventory[who];
+    if (action === 'add' || action === 'give') {
+        const existing = bag.find(x => x.name.toLowerCase() === item.toLowerCase());
+        if (existing) existing.count += count;
+        else bag.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: item, count, fake: false });
+        return { ok: true, text: `${who} 获得了 ${item}${count > 1 ? ` ×${count}` : ''}` };
+    }
+    if (action === 'remove' || action === 'use' || action === 'sell') {
+        const idx = bag.findIndex(x => x.name.toLowerCase() === item.toLowerCase());
+        if (idx < 0) return { ok: false, reason: `${who} 没有 ${item}` };
+        bag[idx].count -= count;
+        let coins = 0;
+        if (action === 'sell') {
+            coins = count * Math.max(1, Math.min(10000, Number(p.price) || 5));
+            state.coins[who] = (state.coins[who] || 0) + coins;
+        }
+        if (bag[idx].count <= 0) bag.splice(idx, 1);
+        return { ok: true, text: `${who} ${action === 'sell' ? '卖掉了' : action === 'use' ? '使用了' : '失去了'} ${item}${count > 1 ? ` ×${count}` : ''}${coins ? `（+${coins} 金币）` : ''}` };
+    }
+    if (action === 'reveal') {
+        const entry = bag.find(x => x.name.toLowerCase() === item.toLowerCase() || x.nickname === item);
+        if (entry) entry.fake = false;
+        return { ok: true, text: `${item} 已揭示` };
+    }
+    return { ok: false, reason: `未知的物品操作：${action}` };
+}
+
+function applyClock(state, p) {
+    const name = String(p.name || '').trim().slice(0, 80);
+    if (!name) return { ok: false, reason: '缺少时钟名称' };
+    let clock = state.clocks.find(c => c.name.toLowerCase() === name.toLowerCase());
+    if (p.clear != null) {
+        if (clock) state.clocks = state.clocks.filter(c => c !== clock);
+        return { ok: true, text: `时钟已清除：${name}` };
+    }
+    if (!clock) {
+        const size = Math.max(2, Math.min(12, Number(p.size) || 6));
+        clock = { name, size, now: 0 };
+        state.clocks.push(clock);
+    }
+    if (p.tick != null) {
+        const delta = Number(p.tick) || 0;
+        clock.now = Math.max(0, Math.min(clock.size, clock.now + delta));
+    }
+    return { ok: true, text: `时钟「${clock.name}」：${clock.now}/${clock.size}`, done: clock.now >= clock.size };
+}
+
+function splitConnections(value) {
+    return String(value || '').split(/[,，|｜、]/).map(s => s.trim()).filter(Boolean).slice(0, 12);
+}
+
+// 由节点的 connections 重新计算无向边表，供 HUD 地图画线用。
+function syncMapEdges(map) {
+    const seen = new Set();
+    const edges = [];
+    const nodes = Array.isArray(map.nodes) ? map.nodes : [];
+    for (const node of nodes) {
+        for (const other of (node.connections || [])) {
+            const key = [String(node.name), String(other)].sort().join('||');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            edges.push({ from: node.name, to: other });
+        }
+    }
+    map.edges = edges;
+}
+
+function applyMap(state, p, kind) {
+    const map = state.active.map;
+    if (!Array.isArray(map.nodes)) map.nodes = [];
+    const loc = String(p.new_location || p.location || p.to || '').trim().slice(0, 120);
+    if (!loc) return { ok: false, reason: '缺少地点名' };
+    let node = map.nodes.find(n => n.name.toLowerCase() === loc.toLowerCase());
+    if (!node) {
+        node = {
+            name: loc,
+            emoji: String(p.node_emoji || p.emoji || '').slice(0, 8),
+            description: String(p.description || '').slice(0, 300),
+            type: String(p.type || '').slice(0, 30),
+            connections: [],
+        };
+        map.nodes.push(node);
+    } else {
+        if (p.description) node.description = String(p.description).slice(0, 300);
+        if (p.type) node.type = String(p.type).slice(0, 30);
+        if (p.node_emoji || p.emoji) node.emoji = String(p.node_emoji || p.emoji).slice(0, 8);
+    }
+    if (node.discovered === false) node.discovered = true;
+    const connected = splitConnections(p.connected_to || p.connected || '');
+    for (const other of connected) {
+        if (!node.connections.some(c => String(c).toLowerCase() === other.toLowerCase())) node.connections.push(other);
+        const otherNode = map.nodes.find(n => n.name.toLowerCase() === other.toLowerCase());
+        if (otherNode && !otherNode.connections.some(c => String(c).toLowerCase() === node.name.toLowerCase())) {
+            otherNode.connections.push(node.name);
+        }
+    }
+    syncMapEdges(map);
+    if (kind === 'map_update') {
+        if (!state.active.location) state.active.location = loc;
+        state.active.map.current = map.current || loc;
+        state.active.playerMoved = true;
+        return { ok: true, text: `新地点：${loc}` };
+    }
+    state.active.location = loc;
+    map.current = loc;
+    state.active.playerMoved = true;
+    return { ok: true, text: `移动到了：${loc}` };
+}
+
+function applyReputation(state, p) {
+    const npc = stateUtil.findNpc(state, p.npc || p.name);
+    if (!npc) return { ok: false, reason: `未知人物：${p.npc || p.name || ''}` };
+    const delta = Number(p.by) || (p.action === 'helped' ? 5 : p.action === 'harmed' || p.action === 'betrayed' ? -5 : 0);
+    npc.reputation = Math.max(-100, Math.min(100, (Number(npc.reputation) || 0) + delta));
+    return { ok: true, text: `${npc.name} 的声望：${npc.reputation >= 0 ? '+' : ''}${npc.reputation}` };
+}
+
+const VALID_ACTIVE_STATES = new Set(['exploration', 'dialogue', 'combat', 'travel_rest']);
+
+// ─── 任务清单（Marinara 的 Active Quests / Quest Tracker）──────────────────
+function questList(state) {
+    if (!Array.isArray(state.journal.quests)) state.journal.quests = [];
+    // 兼容旧格式：字符串 / {title,text,done}
+    state.journal.quests = state.journal.quests.map((q, i) => {
+        if (typeof q === 'string') return { id: `q${i}`, title: q.slice(0, 120), text: '', objectives: [], done: false };
+        return {
+            id: String(q.id || `q${i}`),
+            title: String(q.title || q.text || '未命名任务').slice(0, 120),
+            text: String(q.text || '').slice(0, 1200),
+            objectives: Array.isArray(q.objectives)
+                ? q.objectives.map(o => (typeof o === 'string' ? { text: o.slice(0, 200), done: false } : { text: String((o && o.text) || '').slice(0, 200), done: !!(o && o.done) })).filter(o => o.text)
+                : [],
+            done: !!q.done,
+            createdAt: q.createdAt || new Date().toISOString(),
+        };
+    });
+    return state.journal.quests;
+}
+
+function findQuest(state, title) {
+    const key = String(title || '').trim().toLowerCase();
+    if (!key) return null;
+    return questList(state).find(q => q.title.toLowerCase() === key) || null;
+}
+
+function applyQuest(state, p) {
+    const action = String(p.action || 'add').trim().toLowerCase();
+    const title = String(p.title || p.name || p._raw || '').trim().slice(0, 120);
+    const text = p.text != null ? String(p.text).trim().slice(0, 1200) : '';
+    const objective = p.objective != null ? String(p.objective).trim().slice(0, 200) : '';
+    if (action === 'add') {
+        if (!title) return { ok: false, reason: '缺少任务名' };
+        let quest = findQuest(state, title);
+        if (!quest) {
+            quest = { id: `q${Date.now().toString(36)}`, title, text, objectives: objective ? [{ text: objective, done: false }] : [], done: false, createdAt: new Date().toISOString() };
+            questList(state).push(quest);
+            return { ok: true, text: `新任务：${title}${text ? ` — ${text}` : ''}` };
+        }
+        if (text) quest.text = text;
+        if (objective && !quest.objectives.some(o => o.text.toLowerCase() === objective.toLowerCase())) quest.objectives.push({ text: objective, done: false });
+        quest.done = false;
+        return { ok: true, text: `任务更新：${quest.title}` };
+    }
+    const quest = findQuest(state, title);
+    if (!quest && action !== 'clear') return { ok: false, reason: `没有这个任务：${title}` };
+    if (action === 'update') {
+        if (text) quest.text = text;
+        if (objective && !quest.objectives.some(o => o.text.toLowerCase() === objective.toLowerCase())) quest.objectives.push({ text: objective, done: false });
+        return { ok: true, text: `任务更新：${quest.title}` };
+    }
+    if (action === 'objective' || action === 'step') {
+        if (!objective) return { ok: false, reason: '缺少目标内容' };
+        let obj = quest.objectives.find(o => o.text.toLowerCase() === objective.toLowerCase());
+        const done = !(String(p.done ?? p.state ?? 'yes').toLowerCase() === 'no' || String(p.done ?? p.state ?? 'yes').toLowerCase() === 'false');
+        if (!obj) { obj = { text: objective, done }; quest.objectives.push(obj); }
+        else obj.done = done;
+        if (quest.objectives.length && quest.objectives.every(o => o.done)) quest.done = true;
+        return { ok: true, text: `任务「${quest.title}」目标${done ? '完成' : '未完成'}：${objective}` };
+    }
+    if (action === 'complete' || action === 'done') {
+        quest.done = true;
+        quest.objectives.forEach(o => { o.done = true; });
+        return { ok: true, text: `任务完成：${quest.title}` };
+    }
+    if (action === 'reopen') {
+        quest.done = false;
+        return { ok: true, text: `任务重新开启：${quest.title}` };
+    }
+    if (action === 'remove' || action === 'delete') {
+        state.journal.quests = questList(state).filter(q => q !== quest);
+        return { ok: true, text: `移除任务：${quest.title}` };
+    }
+    if (action === 'clear') {
+        const scope = String(p.scope || 'done').toLowerCase();
+        const before = questList(state).length;
+        state.journal.quests = state.journal.quests.filter(q => (scope === 'all' ? false : !q.done));
+        return { ok: true, text: `清理任务：${before - state.journal.quests.length} 条` };
+    }
+    return { ok: false, reason: `未知的任务操作：${action}` };
+}
+
+const EMOTE_ROOTS = new Set(['joy', 'happy', 'sad', 'anger', 'angry', 'love', 'fear', 'surprise', 'shy', 'thinking', 'neutral', 'aroused', 'blush', 'smug', 'tease', 'cry', 'smile']);
+
+function executeTag(state, name, raw, execCtx, result) {
+    const p = parseParams(raw);
+    const tag = name.toLowerCase();
+
+    switch (tag) {
+        case 'skill_check':
+        case 'dice':
+        case 'roll': {
+            const params = Object.assign({}, p);
+            if (tag === 'roll' && !params.dice && p._raw) params.dice = p._raw;
+            const res = rulesets.resolveCheck(state, params, execCtx);
+            if (!res.ok) return { error: res.reason };
+            if (res.cursor != null) execCtx.cursor = res.cursor;
+            result.cards.push(makeCard('dice', res.kind === 'dice' ? '掷骰' : '技能检定', res.card, res));
+            addLog(state, 'dice', res.card, res);
+            return {};
+        }
+        case 'sheet': {
+            const res = rulesets.applySheetOp(state, p);
+            if (!res.ok) {
+                result.errors.push(res.reason);
+                addLog(state, 'refused', `[sheet] ${res.reason}`, p);
+                return {};
+            }
+            for (const text of res.changes) {
+                result.cards.push(makeCard('state', '状态变化', text, { op: res.op, who: res.who }));
+                addLog(state, 'sheet', text, p);
+            }
+            return {};
+        }
+        case 'inventory': {
+            const res = applyInventory(state, p);
+            if (!res.ok) { result.errors.push(res.reason); return {}; }
+            result.cards.push(makeCard('inventory', '物品', res.text, p));
+            addLog(state, 'inventory', res.text, p);
+            return {};
+        }
+        case 'state': {
+            const next = String(p._raw || p.value || '').trim().toLowerCase();
+            if (!VALID_ACTIVE_STATES.has(next) && !/^[a-z_]{1,40}$/.test(next)) return { error: '当前场景状态值无效' };
+            state.active.state = VALID_ACTIVE_STATES.has(next) ? next : state.active.state;
+            if (next === 'combat' && !state.active.combat) state.active.combat = { startedAt: new Date().toISOString(), round: 1, enemies: state.world.npcs.slice(0, 3).map(n => n.name) };
+            if (next !== 'combat' && next !== 'exploration') state.active.combat = null;
+            result.cards.push(makeCard('state', '场景状态', `状态 → ${stateLabel(next)}`));
+            addLog(state, 'state', `状态 → ${stateLabel(next)}`);
+            return {};
+        }
+        case 'reputation': {
+            const res = applyReputation(state, p);
+            if (!res.ok) { result.errors.push(res.reason); return {}; }
+            result.cards.push(makeCard('state', '声望', res.text, p));
+            addLog(state, 'reputation', res.text, p);
+            return {};
+        }
+        case 'party_change': {
+            const who = String(p.character || '').trim().slice(0, 80);
+            const change = String(p.change || '').toLowerCase();
+            if (!who) return { error: '缺少角色名' };
+            if (change === 'add') {
+                if (!stateUtil.findPartyMember(state, who)) {
+                    state.party.push({ name: who, characterId: '', sheet: {}, live: {}, notes: '' });
+                    result.cards.push(makeCard('party', '队伍', `${who} 加入了队伍`));
+                    addLog(state, 'party', `${who} 加入了队伍`);
+                }
+            } else if (change === 'remove') {
+                state.party = state.party.filter(x => x.name.toLowerCase() !== who.toLowerCase());
+                result.cards.push(makeCard('party', '队伍', `${who} 离开了队伍`));
+                addLog(state, 'party', `${who} 离开了队伍`);
+            } else return { error: '队伍变动值无效' };
+            return {};
+        }
+        case 'map_update':
+        case 'map_move': {
+            const res = applyMap(state, looseParams(raw), tag);
+            if (!res.ok) { result.errors.push(res.reason); return {}; }
+            result.cards.push(makeCard('map', '地图', res.text, p));
+            addLog(state, 'map', res.text, p);
+            return {};
+        }
+        case 'clock': {
+            const res = applyClock(state, looseParams(raw));
+            if (!res.ok) { result.errors.push(res.reason); return {}; }
+            result.cards.push(makeCard('clock', '时钟', res.text, { done: res.done }));
+            addLog(state, 'clock', res.text, p);
+            return {};
+        }
+        case 'choices': {
+            // 用原始 raw（parseParams 会把逗号换成空格，逗号写法 "A", "B", "C" 会断不开）
+            const choices = parseAlternatives(raw);
+            if (choices.length) {
+                result.choices = choices;
+                result.cards.push(makeCard('choices', '选项', choices.join(' / '), { choices }));
+                addLog(state, 'choices', `提供了选项：${choices.join(' / ')}`);
+            }
+            return {};
+        }
+        case 'qte': {
+            const parts = String(p._raw || raw).split(/,\s*timer\s*:/i);
+            const actions = parseAlternatives(parts[0]);
+            const timer = Number(String(parts[1] || '').replace(/[^\d]/g, '')) || 6;
+            if (actions.length) {
+                result.qte = { actions, timer };
+                result.cards.push(makeCard('qte', '限时反应', `${actions.join(' / ')}（${timer} 秒）`, result.qte));
+                addLog(state, 'qte', `限时反应：${actions.join(' / ')}`);
+            }
+            return {};
+        }
+        case 'session_end': {
+            result.effects.push({ type: 'session_end', reason: String(p.reason || '').slice(0, 200) });
+            result.cards.push(makeCard('session', '场次结束', p.reason || '本场结束'));
+            return {};
+        }
+        case 'widget': {
+            const res = hud.applyWidgetUpdate(state, looseParams(raw), raw);
+            if (!res.ok) {
+                result.errors.push(res.reason);
+                addLog(state, 'refused', `[widget] ${res.reason}`);
+                return {};
+            }
+            if (res.text) {
+                result.cards.push(makeCard('widget', '数值变化', res.text, { id: res.widget.id }));
+                addLog(state, 'widget', res.text);
+                result.effects.push({ type: 'widget', id: res.widget.id, widget: res.widget });
+            }
+            return {};
+        }
+        case 'char': {
+            const lp = looseParams(raw);
+            const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
+            if (!who) return { error: '缺少角色名' };
+            const entry = stateUtil.ensureChar(state, who);
+            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300 };
+            const parts = [];
+            for (const [k, max] of Object.entries(limits)) {
+                if (lp[k] === undefined) continue;
+                entry[k] = String(lp[k]).trim().slice(0, max);
+                parts.push(`${CHAR_FIELD_ZH[k]}：${entry[k]}`);
+            }
+            const presentRaw = lp.present;
+            entry.present = presentRaw === undefined ? true : !(String(presentRaw).toLowerCase() === 'no' || String(presentRaw).toLowerCase() === 'false' || String(presentRaw) === '0');
+            entry.updatedAt = new Date().toISOString();
+            const text = `${entry.name}${parts.length ? ' · ' + parts.join('｜') : ''}`;
+            result.cards.push(makeCard('char', '角色状态', text, { name: entry.name }));
+            addLog(state, 'char', text);
+            return {};
+        }
+        case 'bond': {
+            const lp = looseParams(raw);
+            const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
+            if (!who) return { error: '缺少角色名' };
+            const entry = stateUtil.ensureChar(state, who);
+            const changes = [];
+            const pairs = [['affection', lp.affection], ['desire', lp.desire !== undefined ? lp.desire : (lp.arousal !== undefined ? lp.arousal : lp.heat)]];
+            for (const [key, value] of pairs) {
+                if (value === undefined) continue;
+                const s = String(value).trim().replace(/^＋/, '+');
+                const prev = Number(entry[key]) || 0;
+                const next = /^[+-]/.test(s) ? prev + (Number(s) || 0) : Number(s);
+                if (!Number.isFinite(next)) continue;
+                entry[key] = Math.max(0, Math.min(100, Math.round(next)));
+                changes.push(`${BOND_FIELD_ZH[key]} ${prev} → ${entry[key]}`);
+            }
+            if (lp.stage !== undefined) { entry.stage = String(lp.stage).trim().slice(0, 40); changes.push(`关系：${entry.stage}`); }
+            if (lp.note !== undefined) entry.note = String(lp.note).trim().slice(0, 300);
+            entry.updatedAt = new Date().toISOString();
+            const text = `${entry.name}${changes.length ? ' · ' + changes.join('｜') : ''}`;
+            result.cards.push(makeCard('bond', '关系变化', text, { name: entry.name }));
+            addLog(state, 'bond', text);
+            return {};
+        }
+        case 'presence': {
+            const lp = looseParams(raw);
+            const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
+            if (!who) return { error: '缺少角色名' };
+            const entry = stateUtil.ensureChar(state, who);
+            const raw2 = lp.present !== undefined ? lp.present : (lp.action !== undefined ? lp.action : 'yes');
+            entry.present = !(String(raw2).toLowerCase() === 'no' || String(raw2).toLowerCase() === 'false' || String(raw2).toLowerCase() === 'leave' || String(raw2).toLowerCase() === 'remove');
+            entry.updatedAt = new Date().toISOString();
+            const text = `${entry.name} ${entry.present ? '在场' : '离开'}`;
+            result.cards.push(makeCard('presence', '在场角色', text, { name: entry.name, present: entry.present }));
+            addLog(state, 'presence', text);
+            return {};
+        }
+        case 'time': {
+            const lp = looseParams(raw);
+            const changes = [];
+            const advance = Number(lp.advance ?? lp.minutes ?? lp.by);
+            if (Number.isFinite(advance) && advance !== 0) {
+                stateUtil.advanceTime(state, Math.max(-1440 * 30, Math.min(1440 * 30, advance)));
+                changes.push(`时间 → ${stateUtil.formatTime(state)}`);
+            }
+            if (lp.weather) { state.active.weather = String(lp.weather).slice(0, 60); changes.push(`天气：${state.active.weather}`); }
+            if (lp.location) {
+                const loc = String(lp.location).slice(0, 120);
+                state.active.location = loc;
+                if (state.active.map) state.active.map.current = loc;
+                changes.push(`地点：${loc}`);
+            }
+            if (changes.length) {
+                const text = changes.join('｜');
+                result.cards.push(makeCard('time', '时间 / 天气', text));
+                addLog(state, 'time', text);
+            }
+            return {};
+        }
+        case 'quest': {
+            const lp = looseParams(raw);
+            const res = applyQuest(state, lp);
+            if (!res.ok) { result.errors.push(res.reason); addLog(state, 'refused', `[quest] ${res.reason}`); return {}; }
+            result.cards.push(makeCard('quest', '任务', res.text));
+            addLog(state, 'quest', res.text);
+            return {};
+        }
+        case 'bg':
+        case 'sfx':
+        case 'ambient': {
+            result.scene[tag] = String(p._raw || raw || '').slice(0, 300);
+            result.effects.push({ type: 'scene', channel: tag, value: result.scene[tag] });
+            return {};
+        }
+        case 'whisper': {
+            const target = String(p.character || p.to || '').trim().slice(0, 80);
+            const text = String(p.text || '').trim().slice(0, 2000);
+            if (target && text) {
+                result.private.push({ type: 'whisper', target, text });
+                result.cards.push(makeCard('whisper', `私语 → ${target}`, text, { target }));
+                if (!Array.isArray(state.journal.whispers)) state.journal.whispers = [];
+                state.journal.whispers.push({ ts: new Date().toISOString(), target, text: text.slice(0, 600) });
+                if (state.journal.whispers.length > 30) state.journal.whispers.splice(0, state.journal.whispers.length - 30);
+            }
+            return {};
+        }
+        case 'notes': {
+            const text = String(p.content || p.text || '').trim().slice(0, 2000);
+            if (text) {
+                result.private.push({ type: 'notes', text });
+                state.journal.playerNotes.push({ ts: new Date().toISOString(), text });
+            }
+            return {};
+        }
+        case 'interrupt': {
+            const phrase = String(p.part || '').trim();
+            if (phrase.length >= 3) result.effects.push({ type: 'interrupt', phrase });
+            return {};
+        }
+        case 'emote': {
+            // 支持三种写法：[emote happy] / [emote "Name" happy] / [emote: who="Name" mood="happy"]
+            const lp = looseParams(raw);
+            let who = String(lp.who || lp.name || '').trim();
+            let mood = String(lp.mood || lp.expression || '').trim();
+            const rawText = String(lp._raw || raw || '').trim();
+            if (!mood && rawText) {
+                const m = /^(?:"([^"]+)"|'([^']+)'|([^\s]+))(?:\s+([^\s]+))?$/.exec(rawText);
+                if (m) {
+                    if (m[4]) { who = m[1] || m[2] || m[3]; mood = m[4]; }
+                    else { mood = m[1] || m[2] || m[3]; }
+                }
+            }
+            if (!mood) return {};
+            setSpriteExpression(state, who, mood.slice(0, 40), result);
+            return {};
+        }
+        case 'illustrate':
+        case 'html':
+        case 'combat':
+        case 'document': {
+            result.effects.push({ type: tag, params: p, raw });
+            return {};
+        }
+        default:
+            return {};
+    }
+}
+
+// 把某个角色的舞台立绘切到指定表情（[emote: …] 与原版台词行 [Name] [main] [happy]: … 的 [happy] 共用）
+function setSpriteExpression(state, who, mood, result) {
+    const m = String(mood || '').trim().slice(0, 40);
+    if (!m) return;
+    const sprites = Array.isArray(state.stage.sprites) ? state.stage.sprites : (state.stage.sprites = []);
+    let sprite = who ? sprites.find(s => String(s.name || '').toLowerCase() === String(who).toLowerCase()) : null;
+    if (!sprite && !who && sprites.length) sprite = sprites[0];
+    if (!sprite && (who || sprites.length === 0)) {
+        const fallbackName = who
+            || ((state.roster && state.roster.members && state.roster.members[0] && state.roster.members[0].name) || '')
+            || ((state.party && state.party[0] && state.party[0].name) || '');
+        if (fallbackName) {
+            sprite = { name: fallbackName, side: sprites.length % 2 ? 'right' : 'left', expression: '', url: '', size: 60, opacity: 1 };
+            sprites.push(sprite);
+        }
+    }
+    if (sprite) {
+        sprite.expression = m;
+        result.effects.push({ type: 'expression', who: sprite.name, expression: m });
+        addLog(state, 'stage', `${sprite.name} 表情 → ${m}`);
+    }
+}
+
+// 原版 Marinara 的台词行语法（game-narration-text.ts / gm-prompts.ts 的 <output_format>）：
+//   [秀兰] [main] [happy]: "台词"        主角台词（原版会按行切成一段一段的「台词段」显示）
+//   [秀兰] [side] [smirk]: "插话/吐槽"
+//   [秀兰] [whisper:林凡] [blushing]: "只说给一个人听的低声话"
+//   [秀兰] [thought] [smirk]: 心里话
+//   [秀兰] [action] [neutral]: 角色的动作描写
+// 这些整行必须原样保留（先换成占位符再处理指令标签），否则 [whisper: 林凡] 会被当成 [whisper: …] 指令吃掉。
+const SPEAKER_LINE_RE = /^\s*[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+
+function parseSpeakerLine(line) {
+    const raw = String(line || '');
+    const m = SPEAKER_LINE_RE.exec(raw);
+    if (!m) return null;
+    const name = m[1].trim();
+    // 第一个括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
+    if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
+    const typeRaw = m[2].toLowerCase().replace(/\s+/g, '');
+    const isWhisper = typeRaw.startsWith('whisper');
+    let target = '';
+    if (isWhisper) {
+        const t = /whisper\s*[:：]\s*(.*)$/.exec(typeRaw);
+        target = t ? t[1].trim() : '';
+    }
+    // 三个括号时第三槽是表情；两个括号时没有表情
+    return {
+        raw,
+        name: name.slice(0, 40),
+        type: isWhisper ? 'whisper' : typeRaw,
+        whisperTarget: target.slice(0, 40),
+        expression: String(m[3] || '').trim().slice(0, 40),
+        content: m[4],
+    };
+}
+
+/**
+ * Process one completed turn: replace inline [[roll:]] placeholders, execute every known [tag:]
+ * deterministically, strip execution tags from visible prose, return cards/effects/state.
+ */
+function processTurn(state, text, options = {}) {
+    const input = String(text || '');
+    const result = {
+        text: input,
+        cards: [],
+        effects: [],
+        choices: [],
+        qte: null,
+        scene: {},
+        private: [],
+        errors: [],
+        tagsSeen: [],
+    };
+    const before = JSON.stringify({ world: state.world, active: state.active, party: state.party, inventory: state.inventory, clocks: state.clocks, journal: state.journal, hud: state.hud });
+
+    // 1. Inline placeholders are resolved with fresh secure dice.
+    result.text = result.text.replace(PLACEHOLDER_RE, (_m, expr) => {
+        const rolled = dice.rollExpression(expr.trim());
+        if (!rolled) return _m;
+        const card = makeCard('dice', '内联掷骰', `[[roll: ${expr.trim()}]] → **${rolled.total}**`, rolled);
+        result.cards.push(card);
+        addLog(state, 'dice', card.text, rolled);
+        return String(rolled.total);
+    });
+
+    // 1.5 原版台词行整行保护：换成占位符，避免 [whisper: 目标] 之类的槽位被指令标签解析掉
+    const speakerLines = [];
+    result.text = result.text.split(/\r?\n/).map(line => {
+        const sp = parseSpeakerLine(line);
+        if (!sp) return line;
+        speakerLines.push(sp);
+        return `@@MARI_SL_${speakerLines.length - 1}@@`;
+    }).join('\n');
+
+    // 2. Execute bracketed tags in order, then remove all executed tags from visible prose.
+    result.text = result.text.replace(/\[emote\s+([^\]]+)\]/gi, '[emote: $1]');
+    const execCtx = { seed: options.seed == null ? null : Number(options.seed), cursor: Number(options.cursor) || 0 };
+    result.text = result.text.replace(TAG_RE, (full, name, raw) => {
+        const tag = name.toLowerCase();
+        if (!KNOWN_TAGS.has(tag)) return full;
+        result.tagsSeen.push(tag);
+        try {
+            executeTag(state, tag, raw, execCtx, result);
+        } catch (err) {
+            result.errors.push(`${tag}: ${err.message}`);
+        }
+        return '';
+    });
+    result.nextCursor = execCtx.cursor;
+
+    // 3. Clean up excessive whitespace left by removed tags.
+    result.text = result.text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    // 3.5 还原台词行，并把台词行里的 [表情] 切到角色立绘（供叙述界面按段显示 + 舞台表情）
+    if (speakerLines.length) {
+        result.text = result.text.replace(/@@MARI_SL_(\d+)@@/g, (_m, i) => {
+            const sp = speakerLines[Number(i)];
+            if (!sp) return '';
+            if (sp.expression) {
+                try { setSpriteExpression(state, sp.name, sp.expression, result); } catch (err) { result.errors.push(`speaker: ${err.message}`); }
+            }
+            return sp.raw;
+        });
+        result.speakerLines = speakerLines.map(s => ({ name: s.name, type: s.type, whisperTarget: s.whisperTarget, expression: s.expression }));
+        result.tagsSeen.push('speaker_line');
+    }
+    // 4. 把本回合真正掷出的骰子写进正文末尾（对齐原版「掷骰卡片」）：玩家在聊天里直接看到骰面与成败。
+    const diceCards = (result.cards || []).filter(c => c && c.type === 'dice' && c.text);
+    if (diceCards.length) {
+        const block = diceCards.map(c => `> 🎲 ${c.text}`).join('\n');
+        result.text = result.text ? `${result.text}\n\n${block}` : block;
+    }
+    state.active.turnNumber = (Number(state.active.turnNumber) || 0) + 1;
+    state.active.playerMoved = false;
+    if (state.director && state.director.pushStory) {
+        state.director.pushStory = null;
+        addLog(state, 'director', '已消耗一次「推动剧情」');
+    }
+    if (state.director && state.director.secretPlot && state.director.secretPlot.enabled) {
+        state.director.secretPlot.turnsSinceUpdate = (Number(state.director.secretPlot.turnsSinceUpdate) || 0) + 1;
+    }
+    result.stateChanged = JSON.stringify({ world: state.world, active: state.active, party: state.party, inventory: state.inventory, clocks: state.clocks, journal: state.journal, hud: state.hud }) !== before;
+    result.state = state;
+    return result;
+}
+
+module.exports = {
+    TAG_RE,
+    PLACEHOLDER_RE,
+    KNOWN_TAGS,
+    parseParams,
+    parseCommaParams,
+    looseParams,
+    parseAlternatives,
+    questList,
+    processTurn,
+};
+
+});
+
+__def("engine/world.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+const stateUtil = require('./state');
+const rulesets = require('./rulesets');
+const hud = require('./hud');
+const tags = require('./tags');
+
+function extractJson(text) {
+    if (typeof text !== 'object' && text !== null) {
+        const raw = String(text || '').trim();
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (_) { /* fall through */ }
+        const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+        if (fenced) {
+            try { return JSON.parse(fenced[1].trim()); } catch (_) { /* fall through */ }
+        }
+        const start = raw.indexOf('{');
+        const end = raw.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+            try { return JSON.parse(raw.slice(start, end + 1)); } catch (_) { return null; }
+        }
+        return null;
+    }
+    return text;
+}
+
+function cleanList(value, mapper, max = 64) {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, max).map(mapper).filter(Boolean);
+}
+
+// 地图：对齐 Marinara 的 startingMap.regions（id / name / description / type / connectedTo / discovered）。
+function buildMapFromWorld(src, w) {
+    const sm = src.startingMap && typeof src.startingMap === 'object' ? src.startingMap : null;
+    let regions = [];
+    if (sm && Array.isArray(sm.regions) && sm.regions.length) regions = sm.regions;
+    else if (Array.isArray(w.locations) && w.locations.length) regions = w.locations;
+    const byId = new Map();
+    const rawNodes = cleanList(regions, (r, i) => {
+        if (!r) return null;
+        const name = String(r.name || r.id || '').trim().slice(0, 120);
+        if (!name) return null;
+        const id = String(r.id || `region_${i + 1}`).slice(0, 60);
+        const node = {
+            id,
+            name,
+            description: String(r.description || '').slice(0, 500),
+            type: String(r.type || '').slice(0, 30),
+            emoji: String(r.emoji || '').slice(0, 8),
+            discovered: r.discovered !== false,
+            connections: [],
+            _rawConnections: Array.isArray(r.connectedTo) ? r.connectedTo.map(String).slice(0, 12)
+                : Array.isArray(r.connections) ? r.connections.map(String).slice(0, 12) : [],
+        };
+        byId.set(id.toLowerCase(), node);
+        return node;
+    }, 60);
+    // 把 connectedTo 里的 id 或名字统一换成节点名字，并补全双向连接。
+    for (const node of rawNodes) {
+        for (const ref of node._rawConnections) {
+            const target = byId.get(ref.toLowerCase()) || rawNodes.find(n => n.name.toLowerCase() === ref.toLowerCase());
+            const targetName = target ? target.name : ref;
+            if (targetName && targetName.toLowerCase() !== node.name.toLowerCase() && !node.connections.includes(targetName)) node.connections.push(targetName);
+        }
+        delete node._rawConnections;
+    }
+    for (const node of rawNodes) {
+        for (const other of node.connections) {
+            const target = rawNodes.find(n => n.name.toLowerCase() === other.toLowerCase());
+            if (target && !target.connections.includes(node.name)) target.connections.push(node.name);
+        }
+    }
+    const edges = [];
+    const seen = new Set();
+    for (const node of rawNodes) {
+        for (const other of node.connections) {
+            const key = [node.name, other].sort().join('||');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            edges.push({ from: node.name, to: other });
+        }
+    }
+    const current = String(src.startingLocation || (sm && (sm.startingLocation || sm.current)) || (rawNodes.find(n => n.discovered) || rawNodes[0] || {}).name || '').slice(0, 120);
+    return {
+        name: String((sm && sm.name) || src.mapName || (w.name || '') || '').slice(0, 120),
+        description: String((sm && sm.description) || '').slice(0, 500),
+        nodes: rawNodes,
+        edges,
+        current,
+    };
+}
+
+function initWorld(state, input, opts = {}) {
+    const obj = extractJson(input) || {};
+    const w = state.world;
+    const src = obj.world && typeof obj.world === 'object' ? obj.world : obj;
+    // 兼容 Marinara 原生 setup JSON（blueprint.campaignPlan / blueprint.hudWidgets 等）与扁平写法。
+    const bp = (src.blueprint && typeof src.blueprint === 'object' && !Array.isArray(src.blueprint)) ? src.blueprint : {};
+    const plan = (bp.campaignPlan && typeof bp.campaignPlan === 'object' && !Array.isArray(bp.campaignPlan)) ? bp.campaignPlan
+        : ((src.campaignPlan && typeof src.campaignPlan === 'object' && !Array.isArray(src.campaignPlan)) ? src.campaignPlan : {});
+    w.name = String(src.name || src.worldName || w.name || '未命名世界').slice(0, 120);
+    w.genre = String(src.genre || w.genre || '奇幻').slice(0, 60);
+    w.setting = String(src.setting || '').slice(0, 3000);
+    w.tone = String(src.tone || w.tone || '英雄冒险').slice(0, 60);
+    w.difficulty = String(src.difficulty || w.difficulty || '普通').slice(0, 30);
+    // 尺度：heat = plain | warm | adult | intense；rating 保持 Marinara 的 sfw / nsfw 二值。
+    const heat = String(src.heat || w.heat || 'adult').toLowerCase();
+    w.heat = ['plain', 'warm', 'adult', 'intense'].includes(heat) ? heat : 'adult';
+    w.rating = (w.heat === 'adult' || w.heat === 'intense') ? 'nsfw'
+        : (src.rating ? String(src.rating).toLowerCase() === 'nsfw' ? 'nsfw' : 'sfw' : (w.rating && String(w.rating).toLowerCase() === 'nsfw' ? 'nsfw' : 'sfw'));
+    w.language = String(src.language || w.language || '中文').slice(0, 40);
+    w.overview = String(src.overview || src.worldOverview || src.world_overview || w.overview || '').slice(0, 12000);
+    w.storyArc = String(src.storyArc || src.story_arc || w.storyArc || '').slice(0, 6000);
+    if (typeof src.campaignPlan === 'string' && src.campaignPlan.trim()) w.campaignPlan = src.campaignPlan.slice(0, 4000);
+    w.plotTwists = cleanList(src.plotTwists, x => String(x).slice(0, 500), 20);
+    // Marinara 原版 setup 字段
+    w.artStylePrompt = String(src.artStylePrompt || w.artStylePrompt || '').slice(0, 600);
+    w.openingSituation = String(plan.openingSituation || src.openingSituation || w.openingSituation || '').slice(0, 1000);
+    w.encounterPrinciples = cleanList(plan.encounterPrinciples || src.encounterPrinciples, x => String(x).slice(0, 300), 8);
+    w.partyArcs = cleanList(src.partyArcs, a => {
+        if (!a || typeof a !== 'object') return null;
+        const name = String(a.name || '').trim();
+        if (!name) return null;
+        return { name: name.slice(0, 100), arc: String(a.arc || '').slice(0, 1200), goal: String(a.goal || '').slice(0, 400) };
+    }, 16);
+    w.characterCards = cleanList(src.characterCards, c => {
+        if (!c || typeof c !== 'object' || !c.name) return null;
+        return {
+            name: String(c.name).slice(0, 100),
+            shortDescription: String(c.shortDescription || '').slice(0, 600),
+            class: String(c.class || '').slice(0, 100),
+            abilities: Array.isArray(c.abilities) ? c.abilities.map(x => String(x).slice(0, 300)).slice(0, 8) : [],
+            strengths: Array.isArray(c.strengths) ? c.strengths.map(x => String(x).slice(0, 200)).slice(0, 6) : [],
+            weaknesses: Array.isArray(c.weaknesses) ? c.weaknesses.map(x => String(x).slice(0, 200)).slice(0, 6) : [],
+            temperament: String(c.temperament || '').slice(0, 40),
+            extra: (c.extra && typeof c.extra === 'object') ? {
+                voice: String(c.extra.voice || '').slice(0, 300),
+                personalStake: String(c.extra.personalStake || '').slice(0, 400),
+                temptation: String(c.extra.temptation || '').slice(0, 300),
+                key: String(c.extra.key || '').slice(0, 300),
+            } : {},
+        };
+    }, 16);
+    if (bp.visualTheme && typeof bp.visualTheme === 'object') {
+        w.visualTheme = {
+            palette: String(bp.visualTheme.palette || '').slice(0, 40),
+            uiStyle: String(bp.visualTheme.uiStyle || '').slice(0, 40),
+            moodDefault: String(bp.visualTheme.moodDefault || '').slice(0, 40),
+        };
+    }
+    // 原版 blueprint.introSequence（开场演出序列）：存下来给开场提示参考。
+    if (Array.isArray(bp.introSequence)) {
+        w.introSequence = cleanList(bp.introSequence, step => (step && typeof step === 'object') ? {
+            effect: String(step.effect || '').slice(0, 40),
+            duration: Math.max(0, Number(step.duration) || 0),
+            text: String(step.text || '').slice(0, 200),
+        } : null, 12);
+    }
+    w.locations = cleanList(src.locations, loc => {
+        if (typeof loc === 'string') return { name: loc.slice(0, 120), description: '', emoji: '', connections: [] };
+        if (!loc || !loc.name) return null;
+        return {
+            name: String(loc.name).slice(0, 120),
+            description: String(loc.description || '').slice(0, 1500),
+            emoji: String(loc.emoji || '').slice(0, 8),
+            connections: Array.isArray(loc.connections) ? loc.connections.map(c => String(c).slice(0, 120)).slice(0, 30) : [],
+        };
+    }, 80);
+    const prevNpcAvatars = new Map((w.npcs || []).map(n => [String(n.name || '').toLowerCase(), n.avatarUrl || '']));
+    w.npcs = cleanList(src.npcs || src.startingNpcs, npc => {
+        if (typeof npc === 'string') return { name: npc.slice(0, 100), role: '', description: '', reputation: 0, notes: '' };
+        if (!npc || !npc.name) return null;
+        return {
+            name: String(npc.name).slice(0, 100),
+            role: String(npc.role || '').slice(0, 100),
+            description: String(npc.description || '').slice(0, 1500),
+            location: String(npc.location || '').slice(0, 120),
+            reputation: Math.max(-100, Math.min(100, Number(npc.reputation) || 0)),
+            notes: String(npc.notes || '').slice(0, 1000),
+            avatarUrl: prevNpcAvatars.get(String(npc.name).trim().toLowerCase()) || '',
+        };
+    }, 100);
+    w.factions = cleanList(Array.isArray(src.factions) ? src.factions : plan.factions, x => {
+        if (typeof x === 'string') return { name: x.slice(0, 100), description: '', goal: '', method: '', secret: '' };
+        if (!x || !x.name) return null;
+        const parts = [x.description, x.goal ? `目标：${x.goal}` : '', x.method ? `手段：${x.method}` : '', x.secret ? `暗线：${x.secret}` : ''].filter(Boolean);
+        return {
+            name: String(x.name).slice(0, 100),
+            description: String(parts.join('；') || '').slice(0, 1200),
+            goal: String(x.goal || '').slice(0, 400),
+            method: String(x.method || '').slice(0, 400),
+            secret: String(x.secret || '').slice(0, 400),
+        };
+    }, 40);
+    w.secrets = (src.secrets && typeof src.secrets === 'object' && !Array.isArray(src.secrets)) ? src.secrets : {};
+
+    if (Array.isArray(src.party)) {
+        state.party = cleanList(src.party, p => {
+            const name = typeof p === 'string' ? p : (p && p.name);
+            if (!name) return null;
+            const member = { name: String(name).slice(0, 100), characterId: String((p && p.characterId) || '').slice(0, 80), sheet: (p && p.sheet && typeof p.sheet === 'object') ? p.sheet : {}, live: {}, notes: '' };
+            rulesets.ensureSheet(state, member.name, rulesets.getRuleset(state));
+            return member;
+        }, 16);
+    }
+    if (src.playerName) state.playerName = String(src.playerName).slice(0, 100);
+    if (src.gmMode === 'character' || src.gmMode === 'standalone') state.gmMode = src.gmMode;
+
+    // 有 startingMap.regions 时，用地图节点回填 world.locations，保证面板和提示词里的地点一致。
+    if (src.startingMap && Array.isArray(src.startingMap.regions) && src.startingMap.regions.length) {
+        w.locations = cleanList(src.startingMap.regions, r => {
+            if (!r || !r.name) return null;
+            return {
+                name: String(r.name).slice(0, 120),
+                description: String(r.description || '').slice(0, 1500),
+                emoji: String(r.emoji || '').slice(0, 8),
+                connections: Array.isArray(r.connectedTo) ? r.connectedTo.map(String).slice(0, 30) : [],
+            };
+        }, 60);
+    }
+    const hasProgress = (Number(state.active.turnNumber) || 0) > 0;
+    const prevLoc = hasProgress ? String(state.active.location || '').trim() : '';
+    const map = buildMapFromWorld(src, w);
+    // Marinara 的 startingNpcs.location 是 region id，转成地图节点名，方便提示词和面板。
+    const regionIdToName = new Map();
+    const smRegions = (src.startingMap && Array.isArray(src.startingMap.regions)) ? src.startingMap.regions : [];
+    for (const r of smRegions) {
+        if (r && r.id && r.name) regionIdToName.set(String(r.id).toLowerCase(), String(r.name));
+    }
+    for (const npc of w.npcs) {
+        const mapped = regionIdToName.get(String(npc.location || '').toLowerCase());
+        if (mapped) npc.location = mapped;
+    }
+    // 已经在进行的聊天补生成世界蓝图时，不重置进度：原地点还在新地图里就沿用，时间/回合数保持不变。
+    if (prevLoc && map.nodes.some(n => n.name.toLowerCase() === prevLoc.toLowerCase())) map.current = prevLoc;
+    state.active.map = map;
+    const firstLoc = hasProgress ? (prevLoc || map.current || (w.locations[0] && w.locations[0].name) || '') : (map.current || (w.locations[0] && w.locations[0].name) || '');
+    state.active.location = firstLoc;
+    state.active.whereYouAre = hasProgress ? (state.active.whereYouAre || firstLoc) : firstLoc;
+    if (!hasProgress) {
+        state.active.gameTime = { day: 1, hour: 8, minute: 0 };
+        state.active.weather = String(src.startingWeather || '晴朗').slice(0, 60);
+        state.active.state = 'exploration';
+        state.active.turnNumber = 0;
+        // 全新世界：等玩家点「开始游戏」后，下一轮生成自动写成开场场景（对应原版 setup 后的 Start Game → 开场回合）。
+        state.active.openingPending = true;
+    } else if (src.startingWeather) {
+        state.active.weather = String(src.startingWeather).slice(0, 60);
+    }
+
+    // HUD 控件（Marinara 的 blueprint.hudWidgets）：进度条 / 仪表盘 / 关系表 / 计数 / 数值块 / 列表 / 倒计时
+    const widgetsSrc = Array.isArray(src.hudWidgets) ? src.hudWidgets : (Array.isArray(bp.hudWidgets) ? bp.hudWidgets : null);
+    if (widgetsSrc) {
+        state.hud.widgets = widgetsSrc.map((x, i) => hud.normalizeWidget(x, i)).filter(Boolean).slice(0, 12);
+    }
+
+    // 任务清单（来源：src.quests，或 Marinara 的 blueprint.campaignPlan.questSeeds 短句）
+    const questsSrc = Array.isArray(src.quests) ? src.quests : (Array.isArray(plan.questSeeds) ? plan.questSeeds : null);
+    if (questsSrc) {
+        state.journal.quests = cleanList(questsSrc, (q, i) => {
+            if (typeof q === 'string') return { id: `q${i}`, title: q.slice(0, 120), text: '', objectives: [], done: false, createdAt: new Date().toISOString() };
+            if (!q || (!q.title && !q.text)) return null;
+            return {
+                id: String(q.id || `q${i}`),
+                title: String(q.title || q.text).slice(0, 120),
+                text: String(q.text || '').slice(0, 1200),
+                objectives: Array.isArray(q.objectives) ? q.objectives.slice(0, 8).map(o => (typeof o === 'string' ? { text: o.slice(0, 200), done: false } : { text: String((o && o.text) || '').slice(0, 200), done: !!(o && o.done) })).filter(o => o.text) : [],
+                done: !!q.done,
+                createdAt: new Date().toISOString(),
+            };
+        }, 20);
+    }
+
+    // 压力时钟（campaignPlan.pressureClocks / clocks）
+    const clocksSrc = Array.isArray(src.clocks) ? src.clocks
+        : (Array.isArray(src.pressureClocks) ? src.pressureClocks
+        : (Array.isArray(plan.pressureClocks) ? plan.pressureClocks : null));
+    if (clocksSrc) {
+        state.clocks = cleanList(clocksSrc, c => {
+            if (!c || !c.name) return null;
+            const size = Math.max(2, Math.min(12, Number(c.size ?? c.steps) || 6));
+            const now = Math.max(0, Math.min(size, Number(c.now ?? c.current) || 0));
+            return { name: String(c.name).slice(0, 80), size, now, failure: String(c.failure || '').slice(0, 300) };
+        }, 8);
+    }
+    stateUtil.createCheckpoint(state, hasProgress ? '生成世界蓝图' : '创建世界', 'world', opts);
+    stateUtil.addLog(state, 'world', `世界已初始化：${w.name}`);
+    stateUtil.saveState(state);
+    return state;
+}
+
+function endSession(state, input, opts = {}) {
+    const obj = extractJson(input);
+    const summary = typeof obj === 'object' && obj !== null
+        ? String(obj.summary || obj.resumePoint || '')
+        : String(input || '').trim();
+    state.sessionSummaries.push({
+        sessionNumber: state.active.sessionNumber,
+        summary: summary.slice(0, 6000),
+        resumePoint: (obj && obj.resumePoint) ? String(obj.resumePoint).slice(0, 2000) : '',
+        keyDiscoveries: (obj && Array.isArray(obj.keyDiscoveries)) ? obj.keyDiscoveries.map(String).slice(0, 30) : [],
+        createdAt: new Date().toISOString(),
+    });
+    state.active.sessionNumber += 1;
+    state.active.turnNumber = 0;
+    state.active.combat = null;
+    state.active.state = 'exploration';
+    stateUtil.createCheckpoint(state, `第 ${state.active.sessionNumber - 1} 场结束`, 'session', opts);
+    stateUtil.addLog(state, 'session', `第 ${state.active.sessionNumber - 1} 场已结束`);
+    stateUtil.saveState(state);
+    return state;
+}
+
+/** Apply a bounded hand edit to canonical state fields. Names are immutable. */
+function editData(state, section, patch) {
+    if (!patch || typeof patch !== 'object') return { ok: false, reason: '补丁内容无效' };
+    const allowed = {
+        world: ['name', 'genre', 'setting', 'tone', 'difficulty', 'rating', 'heat', 'language', 'overview', 'storyArc', 'campaignPlan', 'plotTwists', 'secrets'],
+        active: ['state', 'weather', 'location', 'whereYouAre', 'perceptionHints', 'encounterHint'],
+        hud: ['trackers', 'widgets'],
+        journal: ['quests', 'entries', 'playerNotes'],
+        director: ['secretPlot'],
+        stage: ['background', 'sprites', 'expressions'],
+        gm: ['gmPrompt', 'gmInstructions', 'gmMode', 'gmCharacterName', 'diceEnabled', 'lightDice', 'autoChoices', 'speakerLines', 'speakerLineRules'],
+    };
+    if (!allowed[section]) return { ok: false, reason: `该部分只读或不存在：${section}` };
+    const target = section === 'gm' ? state : state[section];
+    for (const [key, value] of Object.entries(patch)) {
+        if (!allowed[section].includes(key)) continue;
+        if (key === 'secrets' || key === 'trackers' || key === 'secretPlot') {
+            if (value && typeof value === 'object' && !Array.isArray(value)) target[key] = Object.assign({}, target[key] || {}, value);
+        } else {
+            target[key] = value;
+        }
+    }
+    stateUtil.addLog(state, 'edit', `手动修改：${section}`);
+    stateUtil.saveState(state);
+    return { ok: true, state };
+}
+
+module.exports = { extractJson, initWorld, endSession, editData };
+
+});
+
+__def("engine/worldgen.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 世界生成提示词：原样搬自 Marinara Engine 的世界生成（setup）流程
+// 源文件：packages/server/src/services/game/gm-prompts.ts 的 buildSetupPrompt()
+//        与 packages/server/src/routes/game.routes.ts 的 setup 请求拼装。
+// 输出是一份完整的 Marinara setup JSON：worldOverview / storyArc / plotTwists / startingMap /
+// startingNpcs / partyArcs / characterCards / artStylePrompt / blueprint{hudWidgets, campaignPlan, ...}。
+// 所有大段文字都在 prompt-presets.js 里（默认中文、设置页可编辑）。
+
+const presets = require('./prompt-presets');
+
+const PARTY_TEMPERAMENT_ENUM = 'reckless|cautious|opportunistic|protective|supportive|disciplined|cowardly|patient|methodical|coordinated|arrogant|cruel|honourable';
+
+function normalizeLanguage(language) {
+    const raw = String(language || '').trim();
+    if (!raw) return '中文';
+    if (/^zh|中文|chinese|简体|繁體/i.test(raw)) return '中文';
+    if (/^en|英文|english/i.test(raw)) return '英文';
+    return raw;
+}
+
+function ratingBlock(rating) {
+    return presets.get(rating === 'nsfw' ? 'worldgenRatingNsfw' : 'worldgenRatingSfw');
+}
+
+/**
+ * 原版 buildSetupPrompt 的移植。
+ * ctx: { rating, language, playerName, personaCard, partyNames, partyCards, gmCharacterCard,
+ *        enableCustomWidgets, customHudWidgets, lorebookContext, rulesetWorldGuidance, worldKit,
+ *        gameSystemPrompt, gameSpecialInstructions, characterCards? }
+ */
+function buildSetupPrompt(ctx = {}) {
+    const rating = ctx.rating === 'nsfw' ? 'nsfw' : 'sfw';
+    const language = normalizeLanguage(ctx.language);
+    const playerName = String(ctx.playerName || '').trim() || null;
+    const partyNames = (Array.isArray(ctx.partyNames) ? ctx.partyNames : []).map(n => String(n || '').trim()).filter(Boolean);
+    const characterCardTargets = [...(playerName ? [playerName] : []), ...partyNames];
+
+    const contextSections = [];
+    if (ctx.gmCharacterCard) {
+        contextSections.push('<gm_character>', '你会采用下面这个角色的性格与视角来当游戏主持人（GM）：', String(ctx.gmCharacterCard), '</gm_character>');
+    }
+    if (ctx.personaCard) {
+        contextSections.push('<user_player>', '玩家扮演的角色：', String(ctx.personaCard), '</user_player>');
+    }
+    if (Array.isArray(ctx.partyCards) && ctx.partyCards.length) {
+        contextSections.push('<party_info>', '与玩家同行的队伍成员：', ...ctx.partyCards.map(String), '</party_info>');
+    }
+    contextSections.push(
+        '<character_card_scope>',
+        characterCardTargets.length > 0
+            ? `允许写进 characterCards 的名字只有：${characterCardTargets.join('、')}`
+            : '没有提供允许的名字。除非世界设定偏好里明确写出了玩家角色，否则 characterCards 用空数组。',
+        partyNames.length > 0
+            ? `允许写进 partyArcs 的名字只有：${partyNames.join('、')}`
+            : '没有队伍成员。partyArcs 用空数组。',
+        '硬性规则：characterCards 只能写玩家的人设和用户选定的初始队伍成员。绝对不要给 GM 角色、恋爱对象、反派、设定集人物、派系、未来的新队友，或只是被提到过的 NPC 建 characterCards——非队伍人物一律放进 startingNpcs。',
+        '</character_card_scope>',
+    );
+    if (ctx.lorebookContext && String(ctx.lorebookContext).trim()) {
+        contextSections.push('<lorebook_context>', '选中的常驻设定集内容，在这个世界里必须当作真实事实：', String(ctx.lorebookContext).trim(), '</lorebook_context>');
+    }
+    if (ctx.rulesetWorldGuidance && String(ctx.rulesetWorldGuidance).trim()) {
+        contextSections.push('<ruleset_world>', '这个游戏使用作者自写的规则系统。请让世界的设计贴合这些规则：', String(ctx.rulesetWorldGuidance).trim(), '</ruleset_world>');
+    }
+    if (Array.isArray(ctx.customHudWidgets) && ctx.customHudWidgets.length) {
+        contextSections.push('<user_hud_widgets>', '用户已经选好了这些 HUD 控件。把它们当作本游戏可见的 HUD，不要再发明别的控件来替代：', JSON.stringify(ctx.customHudWidgets, null, 2), '</user_hud_widgets>');
+    }
+    if (ctx.gameSystemPrompt && String(ctx.gameSystemPrompt).trim()) {
+        contextSections.push('<gm_prompt_preferences>', '用户自定义了世界建好之后要用的 GM 提示词。请让世界能支撑这种玩法，但不要让它覆盖本流程要求的 JSON 结构与输出规则：', String(ctx.gameSystemPrompt).trim(), '</gm_prompt_preferences>');
+    }
+    if (ctx.gameSpecialInstructions && String(ctx.gameSpecialInstructions).trim()) {
+        contextSections.push('<gm_extra_instructions>', '用户给之后的游戏加了这些额外主持要求。设计世界时请照办，除非它们和本流程的 JSON 结构或输出规则冲突：', String(ctx.gameSpecialInstructions).trim(), '</gm_extra_instructions>');
+    }
+
+    const enableCustomWidgets = ctx.enableCustomWidgets !== false;
+
+    const languageRule = language.toLowerCase() !== '英文'
+        ? presets.tpl('worldgenLanguageRule', { language })
+        : '';
+    const temperamentRule = presets.tpl('worldgenTemperamentRule', { enum: PARTY_TEMPERAMENT_ENUM });
+
+    return presets.tpl('worldgenSetupTemplate', {
+        language,
+        language_rule: languageRule,
+        hud_widget_types: enableCustomWidgets ? presets.get('worldgenWidgetTypes') : '',
+        hud_widgets_schema: enableCustomWidgets ? presets.get('worldgenWidgetSchema') : '',
+        rating_block: ratingBlock(rating),
+        context_sections: contextSections.length > 0 ? contextSections.join('\n') : '',
+        temperament_rule: temperamentRule,
+        temperament_enum: PARTY_TEMPERAMENT_ENUM,
+    }).replace(/\n{3,}/g, '\n\n');
+}
+
+/** 原版 setup 请求的 user 消息（game.routes.ts） */
+function buildSetupUserMessage(opts = {}) {
+    const preferences = opts.preferences && String(opts.preferences).trim();
+    return presets.tpl('worldgenUserMessage', {
+        genre: opts.genre || '',
+        setting: opts.setting || '',
+        tone: opts.tone || '',
+        difficulty: opts.difficulty || '',
+        playerGoals: opts.playerGoals || '',
+        preferences_line: preferences ? `额外偏好：${preferences}` : '',
+    }).replace(/\n{3,}/g, '\n\n');
+}
+
+function buildFullSetupPrompt(ctx = {}, userOpts = {}) {
+    return `${buildSetupPrompt(ctx)}\n\n────────\n\n${buildSetupUserMessage(userOpts)}`;
+}
+
+module.exports = { buildSetupPrompt, buildSetupUserMessage, buildFullSetupPrompt, ratingBlock };
+});
+
+/* ================= 模块加载器 ================= */
+var __cache = Object.create(null);
+function __builtin(id) {
+    switch (id) {
+        case 'node:fs': case 'fs': return __fsShim;
+        case 'node:path': case 'path': return __pathShim;
+        case 'node:crypto': case 'crypto': return __cryptoShim;
+        case 'express': return __expressShim;
+    }
+    return undefined;
+}
+function __load(id) {
+    var b = __builtin(id);
+    if (b !== undefined) return b;
+    if (__cache[id]) return __cache[id].exports;
+    if (!__defs[id]) throw new Error('marinara-local: missing module ' + id);
+    var module = { exports: {} };
+    __cache[id] = module;
+    var req = function (r) {
+        var bb = __builtin(r);
+        if (bb !== undefined) return bb;
+        var target = r;
+        if (r.charAt(0) === '.') {
+            target = __pathNorm(__pathShim.dirname('/' + id) + '/' + r);
+            if (!/\.js$/.test(target)) target += '.js';
+        }
+        return __load(target.replace(/^\//, ''));
+    };
+    var dir = '/marinara' + __pathShim.dirname('/' + id).replace(/\/$/, '');
+    __defs[id](module, module.exports, req, dir, __Buffer);
+    return module.exports;
+}
+
+var __server = __load('index.js');
+var __routes = [];
+var __router = {
+    use: function () {},
+    get: function (p, h) { __routes.push({ method: 'GET', pattern: p, handler: h }); },
+    post: function (p, h) { __routes.push({ method: 'POST', pattern: p, handler: h }); },
+};
+var __initP = null;
+function __init() {
+    if (!__initP) {
+        __initP = (async function () {
+            await __fsReady();
+            await __server.init(__router);
+        })();
+    }
+    return __initP;
+}
+function __match(pattern, pathname) {
+    var p = pattern.split('/');
+    var u = pathname.split('/');
+    if (p.length !== u.length) return null;
+    var params = {};
+    for (var i = 0; i < p.length; i++) {
+        if (p[i].charAt(0) === ':') params[p[i].slice(1)] = decodeURIComponent(u[i] || '');
+        else if (p[i] !== u[i]) return null;
+    }
+    return params;
+}
+async function __call(method, urlStr, body) {
+    await __init();
+    var parts = String(urlStr).split('?');
+    var pathname = parts[0];
+    var query = {};
+    new URLSearchParams(parts[1] || '').forEach(function (v, k) { query[k] = v; });
+    var M = String(method || 'GET').toUpperCase();
+    for (var i = 0; i < __routes.length; i++) {
+        var r = __routes[i];
+        if (r.method !== M) continue;
+        var params = __match(r.pattern, pathname);
+        if (!params) continue;
+        var result = null;
+        var status = 200;
+        var reqBody = {};
+        if (body !== undefined && body !== null) {
+            try { reqBody = __sanitizeRequest(JSON.parse(JSON.stringify(body))); } catch (_) { reqBody = __sanitizeRequest(body); }
+        }
+        var req = { method: M, body: reqBody, query: query, params: params, headers: {}, get: function () { return ''; } };
+        var res = {
+            status: function (c) { status = c; return this; },
+            json: function (d) { result = d; },
+            sendFile: function (full) { result = __fsPathToUrl.get(__pathNorm(full)) || null; },
+            setHeader: function () {},
+            end: function () { result = null; },
+            send: function () {},
+        };
+        try {
+            await r.handler(req, res);
+        } catch (err) {
+            try { console.error('[marinara-local]', r.method, r.pattern, err); } catch (_) {}
+            return { status: 500, data: { ok: false, error: String((err && err.message) || err) } };
+        }
+        return { status: status, data: __rewriteResponse(result) };
+    }
+    return { status: 404, data: null, missing: true };
+}
+global.MarinaraLocalEngine = { init: __init, call: __call, _fs: __fsShim, _routes: __routes };
+
+})(typeof window !== 'undefined' ? window : globalThis);
