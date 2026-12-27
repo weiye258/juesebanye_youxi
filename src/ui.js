@@ -485,6 +485,7 @@ export function createUI(handlers) {
             <div class="mari-wg-ed-grid">${extra}</div>`;
     }
     function openWidgetEditor(id) {
+        if (!settings.enabled) return;
         if (!lastState) return;
         const w = ((lastState.hud && lastState.hud.widgets) || []).find(x => x.id === id);
         if (!w) return;
@@ -646,6 +647,7 @@ export function createUI(handlers) {
     });
 
     function togglePanel(force) {
+        if (!settings.enabled) return; // 总开关关着：面板不可打开
         const wantOpen = typeof force === 'boolean' ? force : undefined;
         collapsed = wantOpen === undefined ? !collapsed : !wantOpen;
         if (!collapsed && !settings.showPanel) {
@@ -798,6 +800,7 @@ export function createUI(handlers) {
                 if (key === 'stageOpacity') applyStage(lastState);
                 if (key === 'showHud') applyHud(lastState);
                 if (key === 'showPanel') panel.style.display = settings.showPanel ? '' : 'none';
+                if (key === 'enabled' && handlers.onEnabledChange) handlers.onEnabledChange();
             });
         });
         // 单价输入框（输入 / 缓存命中 / 输出）：聚焦全选、边打边存（防抖 500ms）、回车或失焦立即保存；只接受 ≥0 的数字
@@ -912,7 +915,7 @@ export function createUI(handlers) {
     }
 
     function applyStage(state) {
-        const on = settings.showStage && state && (state.stage?.background || state.stage?.sprites?.length);
+        const on = settings.enabled && settings.showStage && state && (state.stage?.background || state.stage?.sprites?.length);
         stage.style.display = on ? 'block' : 'none';
         stage.classList.toggle('combat', !!(on && state.stage && state.stage.sceneKind === 'combat'));
         if (!on) return;
@@ -931,7 +934,7 @@ export function createUI(handlers) {
 
     // ── HUD 层（游戏界面）──
     function applyHud(state) {
-        const show = settings.showHud !== false && state && state.mode && state.mode !== 'conversation';
+        const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation';
         hudRoot.style.display = show ? 'block' : 'none';
         if (!show) return;
         const a = state.active || {};
@@ -969,6 +972,17 @@ export function createUI(handlers) {
         modeBtn.textContent = mode === 'game' ? 'Marinara: 主持' : mode === 'roleplay' ? 'Marinara: 扮演' : 'Marinara: 关';
         modeBtn.classList.toggle('gm', mode === 'game');
         modeBtn.classList.toggle('rp', mode === 'roleplay');
+        // 总开关关闭：插件所有界面全部隐藏，HUD 倒计时停掉（存档 / 聊天记录保留）
+        if (!settings.enabled) {
+            menu.hidden = true;
+            bar.style.display = 'none';
+            panel.style.display = 'none';
+            stage.style.display = 'none';
+            hudRoot.style.display = 'none';
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+            return;
+        }
+        bar.style.display = '';
         panel.style.display = settings.showPanel ? '' : 'none';
         if (state) {
             subtitle.textContent = `${state.world?.name || '未命名'}${state.roster?.isGroup ? ` · 群聊（${(state.roster.members || []).length} 人）` : ''} · 第 ${state.active?.sessionNumber || 1} 场 · 第 ${state.active?.turnNumber || 0} 回合`;
@@ -976,6 +990,24 @@ export function createUI(handlers) {
         applyStage(state);
         applyHud(state);
         renderTabs();
+    }
+
+    // 一键总开关：关掉时把界面全部收起（菜单、面板、HUD、舞台、HUD 控件编辑器、倒计时），打开时按当前状态恢复
+    function setEnabled(on) {
+        const s = !!on;
+        if (!s) {
+            menu.hidden = true;
+            bar.style.display = 'none';
+            panel.style.display = 'none';
+            stage.style.display = 'none';
+            hudRoot.style.display = 'none';
+            try { closeWidgetEditor(); } catch (_) { /* ignore */ }
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+        } else {
+            bar.style.display = '';
+            if (lastState) render(lastState, lastEvents);
+            else panel.style.display = settings.showPanel ? '' : 'none';
+        }
     }
 
     function setRulesets(list) {
@@ -1001,7 +1033,7 @@ export function createUI(handlers) {
         togglePanel(true);
         renderTabs();
     }
-    return { render, setRulesets, togglePanel, showToast, openWidgetEditor, openTab, refreshLlmLog: () => { try { if (activeTab === 'log' && !collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return activeTab; } };
+    return { render, setEnabled, setRulesets, togglePanel, showToast, openWidgetEditor, openTab, refreshLlmLog: () => { try { if (activeTab === 'log' && !collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return activeTab; } };
 }
 
 function renderHud(state, events) {
@@ -1064,7 +1096,7 @@ function renderSettings(s, rulesets, state) {
     const options = rulesets.map(r => `<option value="${esc(r.id)}" ${s.rulesetId === r.id ? 'selected' : ''}>${esc(r.name)}${r.builtin ? '（内置）' : ''}</option>`).join('');
     return `
         <div class="mari-settings">
-            <label><input type="checkbox" data-setting="enabled" ${s.enabled ? 'checked' : ''}> 启用 Marinara（扮演 / 主持）</label>
+            <label><input type="checkbox" data-setting="enabled" ${s.enabled ? 'checked' : ''}> 🔌 总开关：启用 Marinara 全部功能（取消勾选 = 一键停用插件的一切界面与自动行为，酒馆扩展设置页里也有同一个开关）</label>
             <label><input type="checkbox" data-setting="autoInject" ${s.autoInject ? 'checked' : ''}> 自动注入分层提示词</label>
             <label><input type="checkbox" data-setting="autoProcess" ${s.autoProcess ? 'checked' : ''}> 自动解析并执行回包标签</label>
             <label><input type="checkbox" data-setting="showHud" ${s.showHud !== false ? 'checked' : ''}> 显示游戏 HUD（地图 / 数值 / 任务 / 角色卡片）</label>

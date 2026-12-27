@@ -282,7 +282,7 @@ async function refresh() {
         maybeShowStartScreen();
         refreshNextBar();
         const tg = document.getElementById('mari-game-toggle');
-        if (tg) tg.style.display = (state && state.mode === 'game') ? '' : 'none';
+        if (tg) tg.style.display = (settings.enabled && state && state.mode === 'game') ? '' : 'none';
         // 全屏游戏界面：首次打开（或刚切到该聊天）静态显示最后一段 + 选项，不重播打字机
         try { syncGameScreen({ static: !gameUI || !gameUI.isOpen() || gameUI.chatIndex < 0 }); } catch (err) { console.warn('[marinara-engine] game screen', err); }
     } catch (err) {
@@ -298,6 +298,7 @@ let openingBusy = false;
 const dismissedStart = new Set();
 
 function startScreenEligible() {
+    if (!settings.enabled) return false; // 总开关关了就不弹开局「开始游戏」画面
     if (openingBusy || !state || state.mode !== 'game') return false;
     const chatId = currentChatId();
     if (!chatId || dismissedStart.has(chatId)) return false;
@@ -765,7 +766,7 @@ function assetKindLabel(g) {
 }
 
 function maybeAutoAssets(chatId, res, retryCount = 0) {
-    if (!settings.autoAssets || !chatId) return;
+    if (!settings.enabled || !settings.autoAssets || !chatId) return;
     if (!state || state.mode !== 'game') return;
     // 新回合的请求会取消上一轮还在排队的定时重试，避免旧场景把新场景图覆盖回去
     if (retryCount === 0 && assetsRetry.has(chatId)) {
@@ -1545,6 +1546,7 @@ const handlers = {
     settings,
     rulesets: availableRulesets,
     saveSettings,
+    onEnabledChange: () => { try { applyEnabledState(); } catch (err) { console.warn('[marinara-engine] applyEnabledState', err); } },
     setMode,
     openWizard: () => wizard.open(),
     onCloseGamePanel: () => { try { if (gameUI) gameUI.setGamePanel(false); } catch (_) { /* ignore */ } },
@@ -1743,8 +1745,47 @@ async function processReply(messageId) {
     }
 }
 
+// 「一键总开关」：刷新酒馆扩展设置页里 Marinara 区块的按钮 / 勾选状态
+function updateMasterSwitchUI() {
+    const block = document.getElementById('marinara-engine-settings');
+    if (!block) return;
+    const on = !!settings.enabled;
+    const btn = block.querySelector('#mari-master-toggle');
+    if (btn) {
+        btn.textContent = on ? '🔌 Marinara 已开启 · 点一下关闭全部功能' : '🔌 Marinara 已关闭 · 点一下开启全部功能';
+        btn.classList.toggle('mari-master-on', on);
+        btn.classList.toggle('mari-master-off', !on);
+    }
+    const cb = block.querySelector('#mari-cb-enabled');
+    if (cb) cb.checked = on;
+    ['#mari-cb-inject', '#mari-cb-process'].forEach(sel => {
+        const el = block.querySelector(sel);
+        if (el) el.disabled = !on;
+    });
+}
+
+// 总开关生效：关闭时把插件的一切界面与自动行为全部停掉（左下角 Marinara 菜单、面板、HUD、舞台、
+// 全屏游戏界面、「下一步」按钮条、开局画面、🎮 按钮、HUD 倒计时、自动生图、提示词注入、标签解析），
+// 存档和酒馆聊天记录原样保留；再打开时按当前状态恢复界面。
+function applyEnabledState() {
+    const on = !!settings.enabled;
+    try { if (ui && typeof ui.setEnabled === 'function') ui.setEnabled(on); } catch (err) { console.warn('[marinara-engine] ui.setEnabled', err); }
+    try { const gt = document.getElementById('mari-game-toggle'); if (gt) gt.style.display = (on && state && state.mode === 'game') ? '' : 'none'; } catch (_) { /* ignore */ }
+    if (!on) {
+        try { hideStartScreen(); } catch (_) { /* ignore */ }
+        try { hideNextBar(); } catch (_) { /* ignore */ }
+        try { if (gameUI) gameUI.setOpen(false); } catch (_) { /* ignore */ }
+    } else {
+        try { if (ui && state) ui.render(state, recentEvents); } catch (_) { /* ignore */ }
+        try { syncGameScreen(); } catch (_) { /* ignore */ }
+        try { maybeShowStartScreen(); } catch (_) { /* ignore */ }
+        try { refreshNextBar(); } catch (_) { /* ignore */ }
+    }
+    updateMasterSwitchUI();
+}
+
 function setupSettingsBlock() {
-    if (document.getElementById('marinara-engine-settings')) return;
+    if (document.getElementById('marinara-engine-settings')) { updateMasterSwitchUI(); return; }
     const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
     if (!host) return;
     const block = document.createElement('div');
@@ -1752,8 +1793,12 @@ function setupSettingsBlock() {
     block.className = 'extension_settings_block';
     block.innerHTML = `
         <div class="extensions_settings_title">Marinara 扮演 / 主持</div>
+        <div class="mari-master-box">
+            <button type="button" id="mari-master-toggle" class="menu_button mari-master-btn"></button>
+            <div class="mari-hint">一键总开关：关掉后这个插件的全部功能都停用——左下角 Marinara 菜单、面板、HUD、舞台立绘、全屏游戏界面、「下一步」按钮条、开局画面、提示词注入、标签解析、自动生图 / 头像、倒计时；酒馆回到普通聊天，存档 / 聊天记录不受影响。再点一下全部恢复。</div>
+        </div>
         <div class="mari-settings-inline">
-            <label><input type="checkbox" id="mari-cb-enabled"> 启用</label>
+            <label><input type="checkbox" id="mari-cb-enabled"> 启用（与上面的总开关同一个）</label>
             <label><input type="checkbox" id="mari-cb-inject"> 注入提示词</label>
             <label><input type="checkbox" id="mari-cb-process"> 解析标签</label>
             <button id="mari-open-panel">打开 Marinara 面板</button>
@@ -1761,16 +1806,33 @@ function setupSettingsBlock() {
         </div>
     `;
     host.appendChild(block);
-    block.querySelector('#mari-cb-enabled').checked = !!settings.enabled;
     block.querySelector('#mari-cb-inject').checked = !!settings.autoInject;
     block.querySelector('#mari-cb-process').checked = !!settings.autoProcess;
-    for (const [id, key] of [['#mari-cb-enabled', 'enabled'], ['#mari-cb-inject', 'autoInject'], ['#mari-cb-process', 'autoProcess']]) {
+    // 一键总开关
+    block.querySelector('#mari-master-toggle').addEventListener('click', () => {
+        settings.enabled = !settings.enabled;
+        saveSettings();
+        applyEnabledState();
+        showToast(settings.enabled ? 'Marinara 已开启（全部功能恢复）' : 'Marinara 已关闭（全部功能已停用，存档保留）');
+    });
+    // 「启用」勾选框 = 总开关的另一种样子，保持同步
+    block.querySelector('#mari-cb-enabled').addEventListener('change', e => {
+        settings.enabled = !!e.target.checked;
+        saveSettings();
+        applyEnabledState();
+        showToast(settings.enabled ? 'Marinara 已开启（全部功能恢复）' : 'Marinara 已关闭（全部功能已停用，存档保留）');
+    });
+    for (const [id, key] of [['#mari-cb-inject', 'autoInject'], ['#mari-cb-process', 'autoProcess']]) {
         block.querySelector(id).addEventListener('change', e => {
             settings[key] = !!e.target.checked;
             saveSettings();
         });
     }
-    block.querySelector('#mari-open-panel').addEventListener('click', () => ui.togglePanel(true));
+    block.querySelector('#mari-open-panel').addEventListener('click', () => {
+        if (!settings.enabled) { showToast('Marinara 已关闭，先点上面的总开关打开'); return; }
+        ui.togglePanel(true);
+    });
+    updateMasterSwitchUI();
 }
 
 document.addEventListener('click', e => {
@@ -1791,6 +1853,7 @@ ctx.eventSource.on(ctx.eventTypes.APP_READY, async () => {
     try { availableRulesets = (await api.rulesets()).rulesets; ui.setRulesets(availableRulesets); } catch (_) { /* plugin offline */ }
     try { await refreshPresetCache(); } catch (_) { /* ignore */ }
     await refresh();
+    applyEnabledState();
 });
 ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, async () => {
     recentEvents = []; hideStartScreen(); hideNextBar();
@@ -1807,6 +1870,7 @@ ctx.eventSource.on(ctx.eventTypes.EXTENSION_SETTINGS_LOADED, async () => {
     try { availableRulesets = (await api.rulesets()).rulesets; ui.setRulesets(availableRulesets); } catch (_) { /* plugin offline */ }
     try { await refreshPresetCache(); } catch (_) { /* ignore */ }
     await refresh();
+    applyEnabledState();
 });
 ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, async data => {
     try {
