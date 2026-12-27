@@ -63,6 +63,7 @@
     right: auto;
     top: auto;
     width: 340px;
+    max-width: calc(100vw - 8px);
     max-height: calc(100vh - 110px);
     z-index: 9985;
     background: var(--black70a);
@@ -85,7 +86,12 @@
     padding: 8px 10px;
     border-bottom: 1px solid var(--white20a);
     min-height: 36px;
+    touch-action: none;
+    cursor: move;
+    user-select: none;
+    -webkit-user-select: none;
 }
+.mari-panel-head button { cursor: pointer; }
 .mari-title { font-weight: 600; font-size: 0.92em; white-space: nowrap; }
 .mari-sub { font-size: 0.74em; opacity: 0.72; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mari-icon {
@@ -264,12 +270,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px;
+    padding: 12px;
+    box-sizing: border-box;
+    height: 100vh;
+    height: 100dvh;
 }
 #mari-wizard[hidden] { display: none; }
 .mari-wiz-card {
     width: min(680px, 100%);
-    max-height: 88vh;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
     background: var(--grey10, #1b1b1e);
     color: var(--white100, #f2f2f2);
     border: 1px solid var(--white30a, rgba(255, 255, 255, 0.28));
@@ -279,7 +289,8 @@
     overflow: hidden;
     box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
 }
-.mari-wiz-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 10px; }
+.mari-wiz-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 10px; touch-action: none; cursor: move; user-select: none; -webkit-user-select: none; }
+.mari-wiz-head button { cursor: pointer; }
 .mari-wiz-title { font-size: 1.05em; font-weight: 700; }
 .mari-wiz-sub { font-size: 0.76em; opacity: 0.65; margin-top: 2px; }
 .mari-wiz-x { margin-left: auto; background: transparent; border: 0; color: inherit; font-size: 1em; cursor: pointer; opacity: 0.7; }
@@ -288,7 +299,7 @@
 .mari-wiz-step { font-size: 0.72em; padding: 2px 8px; border-radius: 999px; background: var(--white10a, rgba(255, 255, 255, 0.1)); opacity: 0.6; }
 .mari-wiz-step.on { opacity: 1; background: #4a72b0; }
 .mari-wiz-step.done { opacity: 0.85; }
-.mari-wiz-body { padding: 4px 16px 12px; overflow-y: auto; font-size: 0.88em; }
+.mari-wiz-body { padding: 4px 16px 12px; overflow-y: auto; font-size: 0.88em; min-height: 0; -webkit-overflow-scrolling: touch; }
 .mari-wiz-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--white20a, rgba(255, 255, 255, 0.2)); }
 .mari-wiz-foot button { background: var(--grey30, #333); color: var(--white100, #fff); border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2)); border-radius: 8px; padding: 6px 14px; font-size: 0.82em; cursor: pointer; }
 .mari-wiz-foot button.primary { background: #4a72b0; border-color: transparent; font-weight: 600; }

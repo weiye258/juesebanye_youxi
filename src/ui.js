@@ -744,6 +744,66 @@ export function createUI(handlers) {
         if (!collapsed && activeTab === 'log') { try { loadLlmLogs(); } catch (_) { /* ignore */ } }
         // 面板展开时暂时收起 HUD，避免左下角互相遮挡
         hudRoot.classList.toggle('panel-open', !collapsed);
+        requestAnimationFrame(() => {
+            if (panel.style.left && panel.style.top) applyPanelPos(parseFloat(panel.style.left), parseFloat(panel.style.top), false);
+        });
+    }
+
+    // ─── 主面板可拖动：按住面板标题栏拖动，位置记在 localStorage；展开/收起/转屏自动夹回屏幕内 ───
+    const PANEL_POS_KEY = 'marinara_panel_pos';
+    let panelDrag = null;
+    const panelHead = panel.querySelector('.mari-panel-head');
+    function clampPanelPos(x, y) {
+        const w = panel.offsetWidth || 340;
+        const h = panel.offsetHeight || 40;
+        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+        const pad = 4;
+        return {
+            x: Math.min(Math.max(pad, x), Math.max(pad, vw - w - pad)),
+            y: Math.min(Math.max(pad, y), Math.max(pad, vh - h - pad)),
+        };
+    }
+    function applyPanelPos(x, y, save = false) {
+        const p = clampPanelPos(x, y);
+        panel.style.left = p.x + 'px';
+        panel.style.top = p.y + 'px';
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+        if (save) { try { localStorage.setItem(PANEL_POS_KEY, JSON.stringify(p)); } catch (_) { /* ignore */ } }
+    }
+    try {
+        const saved = JSON.parse(localStorage.getItem(PANEL_POS_KEY) || 'null');
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) applyPanelPos(saved.x, saved.y, false);
+    } catch (_) { /* ignore */ }
+    window.addEventListener('resize', () => {
+        if (panel.style.left && panel.style.top) applyPanelPos(parseFloat(panel.style.left), parseFloat(panel.style.top), false);
+    });
+    if (panelHead) {
+        panelHead.addEventListener('pointerdown', e => {
+            if (e.target.closest('button')) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            panelDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: panel.offsetLeft, oy: panel.offsetTop, moved: false };
+            try { panelHead.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        });
+        panelHead.addEventListener('pointermove', e => {
+            if (!panelDrag || e.pointerId !== panelDrag.id) return;
+            const dx = e.clientX - panelDrag.sx;
+            const dy = e.clientY - panelDrag.sy;
+            if (!panelDrag.moved && Math.hypot(dx, dy) < 5) return;
+            panelDrag.moved = true;
+            applyPanelPos(panelDrag.ox + dx, panelDrag.oy + dy, false);
+            if (e.cancelable) e.preventDefault();
+        });
+        const endPanelDrag = e => {
+            if (!panelDrag || (e && e.pointerId !== panelDrag.id)) return;
+            const moved = panelDrag.moved;
+            try { panelHead.releasePointerCapture(panelDrag.id); } catch (_) { /* ignore */ }
+            panelDrag = null;
+            if (moved) applyPanelPos(parseFloat(panel.style.left), parseFloat(panel.style.top), true);
+        };
+        panelHead.addEventListener('pointerup', endPanelDrag);
+        panelHead.addEventListener('pointercancel', endPanelDrag);
     }
 
     // 「日志」页：异步读取大模型请求日志（发给模型的内容 / 模型返回 / tokens / 花费）

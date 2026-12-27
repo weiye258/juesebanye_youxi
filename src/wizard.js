@@ -87,6 +87,47 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
     let polishing = false;
     let generating = false;
 
+    // 向导卡片可拖动：按住标题栏拖到任意位置，位置记在 localStorage；横竖屏/窗口变化自动夹回屏幕内
+    const WIZ_POS_KEY = 'marinara_wizard_pos';
+    let wizCard = null;
+    let wizHead = null;
+    let wizDrag = null;
+    let wizOff = { x: 0, y: 0 };
+    function clampWizOffset(dx, dy) {
+        if (!wizCard) return { x: dx, y: dy };
+        const rect = wizCard.getBoundingClientRect();
+        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+        const baseLeft = rect.left - wizOff.x;
+        const baseTop = rect.top - wizOff.y;
+        const pad = 4;
+        const minDx = pad - baseLeft;
+        const maxDx = Math.max(minDx, vw - rect.width - pad - baseLeft);
+        const minDy = pad - baseTop;
+        const maxDy = Math.max(minDy, vh - rect.height - pad - baseTop);
+        return {
+            x: Math.min(Math.max(minDx, dx), maxDx),
+            y: Math.min(Math.max(minDy, dy), maxDy),
+        };
+    }
+    function applyWizOffset(dx, dy, save = false) {
+        if (!wizCard) return;
+        const p = clampWizOffset(dx, dy);
+        wizOff = p;
+        wizCard.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
+        if (save) { try { localStorage.setItem(WIZ_POS_KEY, JSON.stringify(p)); } catch (_) { /* ignore */ } }
+    }
+    function restoreWizOffset() {
+        if (!wizCard) return;
+        try {
+            const saved = JSON.parse(localStorage.getItem(WIZ_POS_KEY) || 'null');
+            if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+                wizOff = { x: saved.x, y: saved.y };
+                applyWizOffset(saved.x, saved.y, false);
+            }
+        } catch (_) { /* ignore */ }
+    }
+
     function build() {
         overlay = document.createElement('div');
         overlay.id = 'mari-wizard';
@@ -123,6 +164,38 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
             prev: overlay.querySelector('[data-wiz="prev"]'),
             next: overlay.querySelector('[data-wiz="next"]'),
         };
+
+        // 标题栏拖动整张向导卡片（按钮区域不触发拖动）
+        wizCard = overlay.querySelector('.mari-wiz-card');
+        wizHead = overlay.querySelector('.mari-wiz-head');
+        wizOff = { x: 0, y: 0 };
+        wizHead.addEventListener('pointerdown', e => {
+            if (e.target.closest('button')) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            wizDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: wizOff.x, oy: wizOff.y, moved: false };
+            try { wizHead.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        });
+        wizHead.addEventListener('pointermove', e => {
+            if (!wizDrag || e.pointerId !== wizDrag.id) return;
+            const dx = e.clientX - wizDrag.sx;
+            const dy = e.clientY - wizDrag.sy;
+            if (!wizDrag.moved && Math.hypot(dx, dy) < 5) return;
+            wizDrag.moved = true;
+            applyWizOffset(wizDrag.ox + dx, wizDrag.oy + dy, false);
+            if (e.cancelable) e.preventDefault();
+        });
+        const endWizDrag = e => {
+            if (!wizDrag || (e && e.pointerId !== wizDrag.id)) return;
+            const moved = wizDrag.moved;
+            try { wizHead.releasePointerCapture(wizDrag.id); } catch (_) { /* ignore */ }
+            wizDrag = null;
+            if (moved) applyWizOffset(wizOff.x, wizOff.y, true);
+        };
+        wizHead.addEventListener('pointerup', endWizDrag);
+        wizHead.addEventListener('pointercancel', endWizDrag);
+        window.addEventListener('resize', () => {
+            if (overlay && !overlay.hidden && (wizOff.x || wizOff.y)) applyWizOffset(wizOff.x, wizOff.y, false);
+        });
 
         overlay.addEventListener('click', async e => {
             if (e.target === overlay) { close(); return; }
@@ -193,6 +266,7 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
         generating = false;
         overlay.hidden = false;
         render();
+        requestAnimationFrame(() => { try { restoreWizOffset(); } catch (_) { /* ignore */ } });
         // 角色卡可能是异步加载的（刚进酒馆时），拿到后再补渲染一次
         Promise.resolve()
             .then(() => getCharacters())
