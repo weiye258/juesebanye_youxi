@@ -1,5 +1,6 @@
 import { renderWorldPanel, renderPartyPanel, renderStagePanel, renderDirectorPanel, renderArchivePanel, renderLogPanel, renderLlmLogEntries } from './panels.js';
 import { zhState, zhDifficulty, zhWeather, zhPool, zhCondition, zhRulesetName } from './zh.js';
+import { renderHudHomeMap, defaultHudHomeMapJson } from './hudmap.js';
 
 export const MODULE = 'marinara-engine';
 
@@ -9,6 +10,9 @@ export const DEFAULT_SETTINGS = {
     autoProcess: true,
     showPanel: true,
     showHud: true,
+    hudNodeMap: true,
+    hudHomeMap: true,
+    hudHomeMapConfig: '',
     showStage: false,
     stageOpacity: 0.55,
     autoAssets: true,
@@ -320,6 +324,7 @@ export function createUI(handlers) {
         <div class="mari-hud-tl">
             <div class="mari-hud-pills" id="mari-hud-pills"></div>
             <div class="mari-hud-map" id="mari-hud-map"></div>
+            <div class="mari-hud-homemap" id="mari-hud-homemap"></div>
         </div>
         <div class="mari-hud-bl" id="mari-hud-bl"></div>
         <div class="mari-hud-r" id="mari-hud-r"></div>
@@ -328,6 +333,7 @@ export function createUI(handlers) {
     const hudEls = {
         pills: hudRoot.querySelector('#mari-hud-pills'),
         map: hudRoot.querySelector('#mari-hud-map'),
+        homemap: hudRoot.querySelector('#mari-hud-homemap'),
         bl: hudRoot.querySelector('#mari-hud-bl'),
         r: hudRoot.querySelector('#mari-hud-r'),
     };
@@ -1042,6 +1048,15 @@ export function createUI(handlers) {
                         if (handlers.resetAllPromptPresets) await handlers.resetAllPromptPresets();
                     } else if (action === 'add-widget') {
                         openNewWidgetEditor('stat_block');
+                    } else if (action === 'fill-hudmap-default') {
+                        const ta = body.querySelector('#mari-hudmap-config');
+                        const text = defaultHudHomeMapJson();
+                        if (ta) ta.value = text;
+                        settings.hudHomeMapConfig = text;
+                        await handlers.saveSettings();
+                        if (lastState) applyHud(lastState);
+                        if (handlers.refreshGameUI) handlers.refreshGameUI();
+                        showToast('已填入默认家庭户型，可直接改名字 / 坐标 / 关键词 / 半遮挡方式');
                     } else if (action === 'add-widget-preset') {
                         await addPresetWidget(el.dataset.preset);
                     } else if (action === 'reset') await handlers.reset();
@@ -1054,11 +1069,29 @@ export function createUI(handlers) {
             if (el.classList.contains('mari-price-input')) return; // 单价框单独绑定（见下）
             el.addEventListener('change', async () => {
                 const key = el.dataset.setting;
-                settings[key] = el.type === 'checkbox' ? !!el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+                if (key === 'hudHomeMapConfig') {
+                    const raw = String(el.value || '').trim();
+                    if (raw) {
+                        try {
+                            const obj = JSON.parse(raw);
+                            if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) throw new Error('缺少 rooms');
+                        } catch (err) {
+                            showToast('户型配置 JSON 格式不对（需要包含 rooms 数组）：' + err.message);
+                            el.value = settings.hudHomeMapConfig || '';
+                            return;
+                        }
+                    }
+                    settings[key] = raw;
+                } else {
+                    settings[key] = el.type === 'checkbox' ? !!el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+                }
                 await handlers.saveSettings();
                 if (key === 'showStage') applyStage(lastState);
                 if (key === 'stageOpacity') applyStage(lastState);
-                if (key === 'showHud') applyHud(lastState);
+                if (key === 'showHud' || key === 'hudNodeMap' || key === 'hudHomeMap' || key === 'hudHomeMapConfig') {
+                    applyHud(lastState);
+                    if (handlers.refreshGameUI) handlers.refreshGameUI();
+                }
                 if (key === 'showPanel') panel.style.display = settings.showPanel ? '' : 'none';
                 if (key === 'enabled' && handlers.onEnabledChange) handlers.onEnabledChange();
             });
@@ -1234,7 +1267,13 @@ export function createUI(handlers) {
             const enemies = (a.combat.enemies || []).slice(0, 3).join('、');
             hudEls.pills.innerHTML += `<span class="mari-hud-pill mari-hud-combat">⚔ 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
         }
-        hudEls.map.innerHTML = renderMap(a.map);
+        hudEls.map.innerHTML = settings.hudNodeMap !== false ? renderMap(a.map) : '';
+        hudEls.map.style.display = settings.hudNodeMap !== false ? '' : 'none';
+        if (hudEls.homemap) {
+            const showHome = settings.hudHomeMap !== false;
+            hudEls.homemap.style.display = showHome ? '' : 'none';
+            hudEls.homemap.innerHTML = showHome ? renderHudHomeMap(state, settings) : '';
+        }
         const allWidgets = (state.hud && state.hud.widgets) || [];
         loadCollapsed(state.chatId);
         loadHiddenWidgets(state.chatId);
@@ -1400,6 +1439,16 @@ function renderSettings(s, rulesets, state) {
             <label><input type="checkbox" data-setting="autoInject" ${s.autoInject ? 'checked' : ''}> 自动注入分层提示词</label>
             <label><input type="checkbox" data-setting="autoProcess" ${s.autoProcess ? 'checked' : ''}> 自动解析并执行回包标签</label>
             <label><input type="checkbox" data-setting="showHud" ${s.showHud !== false ? 'checked' : ''}> 显示游戏 HUD（地图 / 数值 / 任务 / 角色卡片）</label>
+            <div class="mari-hudmap-settings">
+                <div class="mari-presets-head">
+                    <b>HUD 家庭户型图（半景插件）</b>
+                    <button type="button" data-mari-action="fill-hudmap-default">填入默认户型</button>
+                </div>
+                <label><input type="checkbox" data-setting="hudHomeMap" ${s.hudHomeMap !== false ? 'checked' : ''}> 显示家庭户型图（半景：门缝 / 磨砂 / 半帘 / 半开推拉门）</label>
+                <label><input type="checkbox" data-setting="hudNodeMap" ${s.hudNodeMap !== false ? 'checked' : ''}> 显示旧节点地图插件（保留用于对比测试）</label>
+                <div class="mari-hint">户型图会自动跟当前聊天状态联动：当前所在地点高亮，在场角色 / 已知位置的 NPC 标在房间里；浴室磨砂、卧室门缝、厨房推拉门、阳台半帘。♪ 后面的漏字（□）表示听不清，遮得越严漏字越多；沙发 / 床 / 台面会挡住小人下半身；同屋 ≥2 人时小人会抖动。点户型图下方「🎬 插入剧情」或直接点某个房间，可以随时让主持人把一件事插进当前回合（不消耗玩家回合）。下面 JSON 可改房间名、坐标、关键词、漏音文本（sound）、effects 遮挡 / 抖动 / 听清度阈值，以及 storyInject 的提示词（promptTemplate）和快捷事件（presets）；留空 = 内置默认。</div>
+                <textarea id="mari-hudmap-config" data-setting="hudHomeMapConfig" rows="5" placeholder="留空 = 内置家庭户型；点上方「填入默认户型」可把当前默认配置填进来改">${esc(s.hudHomeMapConfig || '')}</textarea>
+            </div>
             <div class="mari-hud-manager">
                 <div class="mari-presets-head">
                     <b>HUD 控件（选显示哪些 / 自定义）</b>

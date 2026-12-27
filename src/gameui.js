@@ -6,6 +6,7 @@
 //   最底：可直接输入行动 / 台词的输入框
 // 数据来源：同一套 state（服务端 /state、/turn/process 返回），历史仍由酒馆群聊 jsonl 记录。
 import { parseGameSegments, exprZh, historyEntry } from './segments.js';
+import { renderHudHomeMap } from './hudmap.js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp100 = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
@@ -84,6 +85,7 @@ export function createGameUI(handlers) {
             <div class="mari-game-mapbox" data-el="mapbox">
                 <div class="mari-game-pills" data-el="pills"></div>
                 <div class="mari-game-map" data-el="map"></div>
+                <div class="mari-game-homemap" data-el="homemap"></div>
                 <div class="mari-game-mapctl">
                     <button data-g="maplock" title="锁定地图面板（不再随新回合自动收起）">🔒 锁定地图</button>
                     <button data-g="regenmap" title="让主持人重新规划当前区域的节点地图">🗺 再生成一张地图</button>
@@ -132,7 +134,7 @@ export function createGameUI(handlers) {
             </div>
         `;
         document.body.appendChild(root);
-        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'map', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
+        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'map', 'homemap', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
             els[k] = root.querySelector(`[data-el="${k}"]`) || null;
         }
         root.addEventListener('click', onClick);
@@ -598,9 +600,19 @@ export function createGameUI(handlers) {
 
     function renderMapBox(state) {
         if (!els.map) return;
+        const st = getSettings();
+        const showNodes = st.hudNodeMap !== false;
         const map = state && state.active && state.active.map;
-        const html = R.renderMap ? R.renderMap(map) : '';
-        els.map.innerHTML = html || '<div class="mari-game-map-empty">🗺 地图未探索</div>';
+        els.map.style.display = showNodes ? '' : 'none';
+        const html = showNodes && R.renderMap ? R.renderMap(map) : '';
+        els.map.innerHTML = html || (showNodes ? '<div class="mari-game-map-empty">🗺 地图未探索</div>' : '');
+        const ctl = root && root.querySelector('.mari-game-mapctl');
+        if (ctl) ctl.style.display = showNodes ? '' : 'none';
+        if (els.homemap) {
+            const showHome = st.hudHomeMap !== false;
+            els.homemap.style.display = showHome ? '' : 'none';
+            els.homemap.innerHTML = showHome ? renderHudHomeMap(state, st) : '';
+        }
         applyMapZoom();
     }
 

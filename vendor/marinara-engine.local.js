@@ -1913,7 +1913,7 @@ const DEFAULTS = {
 - 像 [emote: …]、[widget: …]、[skill_check: …]、[choices: …] 这类场景 / 状态 / 追踪指令不算一拍：在发生变化的地方单独一行或行内写出即可（它们会从正文里被剥掉）。
 </output_format>`,
 
-    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法。写它同时会把该角色标记为在场。角色登场或心情 / 衣着 / 外观 / 想法变化时使用。
+    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…" location="所在房间"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法；location 可选，填角色当前所在的具体房间 / 地点（如「父母卧室」「浴室」「厨房」），离开或换房间时同步更新，HUD 户型图会把他标到对应房间。写它同时会把该角色标记为在场。角色登场、换位置或心情 / 衣着 / 外观 / 想法变化时使用。
 - [bond: who="角色名" affection="+5" desire="+8" stage="暧昧" note="…"] —— 关系追踪：好感（0-100）与欲望（0-100）既能写增减量（+5 / -3）也能写绝对值；stage 是关系标签；note 是留给后续回合的简短私密备注。亲密、信任或情欲真正变化时更新，幅度要小而合理（每回合 ±1 到 ±10）。
 - [presence: who="角色名" present="no"] —— 某人离开场景（present="yes" 表示回到场景）。
 - [time: advance="15" weather="小雨" location="客厅"] —— 世界状态：推进剧情内经过的分钟数，和 / 或更新天气、地点。本回合有实际时间流逝就写 advance。
@@ -3323,7 +3323,7 @@ function ensureChar(state, name) {
     if (!entry) {
         entry = {
             name: clean, present: true, mood: '', look: '', outfit: '', thinks: '',
-            stage: '', affection: 0, desire: 0, note: '', updatedAt: new Date().toISOString(),
+            stage: '', affection: 0, desire: 0, note: '', location: '', updatedAt: new Date().toISOString(),
         };
         state.hud.chars.push(entry);
     }
@@ -3538,7 +3538,7 @@ function looseParams(raw) {
     return merged;
 }
 
-const CHAR_FIELD_ZH = { mood: '心情', look: '状态', outfit: '衣着', thinks: '内心', note: '备注', stage: '关系' };
+const CHAR_FIELD_ZH = { mood: '心情', look: '状态', outfit: '衣着', thinks: '内心', note: '备注', stage: '关系', location: '位置' };
 const BOND_FIELD_ZH = { affection: '好感', desire: '欲望' };
 
 function addLog(state, type, text, data) {
@@ -3899,7 +3899,7 @@ function executeTag(state, name, raw, execCtx, result) {
             const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
             if (!who) return { error: '缺少角色名' };
             const entry = stateUtil.ensureChar(state, who);
-            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300 };
+            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 60 };
             const parts = [];
             for (const [k, max] of Object.entries(limits)) {
                 if (lp[k] === undefined) continue;

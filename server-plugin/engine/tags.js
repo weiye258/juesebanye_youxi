@@ -95,7 +95,7 @@ function looseParams(raw) {
     return merged;
 }
 
-const CHAR_FIELD_ZH = { mood: '心情', look: '状态', outfit: '衣着', thinks: '内心', note: '备注', stage: '关系' };
+const CHAR_FIELD_ZH = { mood: '心情', look: '状态', outfit: '衣着', thinks: '内心', note: '备注', stage: '关系', location: '位置' };
 const BOND_FIELD_ZH = { affection: '好感', desire: '欲望' };
 
 function addLog(state, type, text, data) {
@@ -456,7 +456,7 @@ function executeTag(state, name, raw, execCtx, result) {
             const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
             if (!who) return { error: '缺少角色名' };
             const entry = stateUtil.ensureChar(state, who);
-            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300 };
+            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 60 };
             const parts = [];
             for (const [k, max] of Object.entries(limits)) {
                 if (lp[k] === undefined) continue;

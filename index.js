@@ -71,6 +71,7 @@ import { registerCommands } from './src/commands.js';
 import { showStartScreen, hideStartScreen, isStartScreenOpen } from './src/start.js';
 import { showNextBar, hideNextBar } from './src/nextbar.js';
 import { createGameUI } from './src/gameui.js';
+import { parseHudHomeMapConfig, findHudHomeRoom } from './src/hudmap.js';
 
 const ctx = getContext();
 if (!extension_settings || typeof extension_settings !== 'object') extension_settings = {};
@@ -371,6 +372,8 @@ async function refresh() {
         if (tg) tg.style.display = (settings.enabled && state && state.mode === 'game') ? '' : 'none';
         // 全屏游戏界面：首次打开（或刚切到该聊天）静态显示最后一段 + 选项，不重播打字机
         try { syncGameScreen({ static: !gameUI || !gameUI.isOpen() || gameUI.chatIndex < 0 }); } catch (err) { console.warn('[marinara-engine] game screen', err); }
+        // 如果上次有回合因为解析失败卡在「原始标签 + 旧选项」，加载/刷新后自动重试修复
+        if (state && state.mode === 'game') scheduleRepairUnprocessed();
     } catch (err) {
         state = null;
         ui.render(null, []);
@@ -431,17 +434,37 @@ async function generateOpeningMessage(chatId) {
         if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
     } catch (err) { console.warn('[marinara-engine] turn snapshot', err); }
     // 用酒馆的静默生成写开场（不依赖聊天里有没有消息），拿到文本后作为主持人消息写入群聊记录。
-    const text = String(await quietGenerate({
+    const rawText = String(await quietGenerate({
         quietPrompt: presetTpl('openingQuietPrompt', {}) || '现在请写本游戏的开场场景（第 0 回合的第一段主持人叙事）：严格按 <opening_scene>、世界观与在场角色设定直接开写，不要询问玩家，不要写玩家的台词或行动，结尾留出让玩家行动的时机。只输出正文与主持人标签。',
         quietName: 'Marinara 开场场景',
         responseLength: 4096,
         skipWIAN: true,
         removeReasoning: true,
     }) || '').trim();
-    if (!text) throw new Error('模型没有返回开场内容（请检查模型连接 / 最大回复长度）');
+    if (!rawText) throw new Error('模型没有返回开场内容（请检查模型连接 / 最大回复长度）');
     if (currentChatId() !== chatId) throw new Error('聊天已切换，开场未写入');
+    // 先解析再写入聊天：避免解析失败 / 酒馆 DOM 渲染报错时把原始标签和未生成的选项留在记录里
+    let res = null;
+    let procErr = null;
+    try {
+        res = await preProcessGeneratedText(chatId, rawText);
+    } catch (err) {
+        procErr = err;
+        console.warn('[marinara-engine] opening process failed', err);
+    }
+    let text = res ? String(res.text || '') : stripKnownTagsFallback(rawText);
+    if (!text.trim()) text = '（开场场景已生成）';
     const c = getContext();
-    const roster = collectRoster().members || [];
+    const extra = { marinara_opening: true, mariTurn: { kind: 'opening' } };
+    if (res) {
+        extra.mariProcessed = true;
+        if (Array.isArray(res.choices) && res.choices.length) extra.mariChoices = res.choices.slice(0, 8);
+    } else {
+        extra.mariProcessError = String((procErr && procErr.message) || procErr || '处理失败');
+        extra.mariRawText = rawText;
+        const fc = extractFallbackChoices(rawText);
+        if (fc.length) extra.mariChoices = fc;
+    }
     // 开场是主持人 / 旁白的叙事，不是某个角色说的话：署名「旁白」而不是群聊第一个成员
     const msg = {
         name: '旁白',
@@ -452,14 +475,20 @@ async function generateOpeningMessage(chatId) {
         swipes: [text],
         swipe_id: 0,
         swipe_info: [],
-        extra: { marinara_opening: true, mariTurn: { kind: 'opening' } },
+        extra,
     };
     c.chat.push(msg);
-    addOneMessage(msg);
+    try { addOneMessage(msg); } catch (err) { console.warn('[marinara-engine] addOneMessage', err); }
     try { await c.saveChat(); } catch (_) { /* ignore */ }
     const idx = c.chat.length - 1;
-    showToast('开场场景已生成，正在解析场景与数值…');
-    await processReply(idx);
+    if (res) {
+        await applyProcessedResult(chatId, idx, rawText, res);
+    } else {
+        showToast(`标签处理失败：${(procErr && procErr.message) || '未知错误'}`);
+        try { ui.render(state, recentEvents); } catch (_) { /* ignore */ }
+        try { refreshNextBar(); } catch (_) { /* ignore */ }
+        try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (_) { /* ignore */ }
+    }
     return { idx };
 }
 
@@ -512,38 +541,56 @@ async function generateContinueMessage(chatId, opts = {}) {
     }) || '').trim();
     if (!text) throw new Error('模型没有返回内容（请检查模型连接 / 最大回复长度）');
     if (currentChatId() !== chatId) throw new Error('聊天已切换，本回合未写入');
+    // 先让引擎解析文本（拿干净正文、选项、新状态），再写入聊天：
+    // 这样即使酒馆 addOneMessage / DOM 渲染报错，也不会在记录里留下未解析的 [choices]/[skill_check] 原始标签。
+    let res = null;
+    let procErr = null;
+    try {
+        res = await preProcessGeneratedText(chatId, text);
+    } catch (err) {
+        procErr = err;
+        console.warn('[marinara-engine] turn pre-process failed', err);
+    }
+    let cleaned = res ? String(res.text || '') : stripKnownTagsFallback(text);
+    if (!cleaned.trim()) cleaned = opts.fallbackText || '（主持人调整了当前场景）';
     const c = getContext();
+    const turnMeta = directive
+        ? Object.assign({ kind: 'directive', directive: opts.directiveKind || 'map' }, opts.turnMeta || {})
+        : action
+            ? { kind: 'player', action, choice: !!opts.choice }
+            : { kind: 'continue' };
+    const extra = { marinara_continue: true, mariTurn: turnMeta };
+    if (res) {
+        extra.mariProcessed = true;
+        if (Array.isArray(res.choices) && res.choices.length) extra.mariChoices = res.choices.slice(0, 8);
+    } else {
+        extra.mariProcessError = String((procErr && procErr.message) || procErr || '处理失败');
+        extra.mariRawText = text;
+        const fc = extractFallbackChoices(text);
+        if (fc.length) extra.mariChoices = fc;
+    }
     const msg = {
         name: '旁白',
         is_user: false,
         is_system: false,
         send_date: new Date().toLocaleString(),
-        mes: text,
-        swipes: [text],
+        mes: cleaned,
+        swipes: [cleaned],
         swipe_id: 0,
         swipe_info: [],
-        extra: {
-            marinara_continue: true,
-            // 这一轮是怎么来的（「记录」里点「重新生成这一轮」时按原样重跑）
-            mariTurn: directive
-                ? { kind: 'directive', directive: opts.directiveKind === 'combat' ? 'combat' : 'map' }
-                : action
-                    ? { kind: 'player', action, choice: !!opts.choice }
-                    : { kind: 'continue' },
-        },
+        extra,
     };
     c.chat.push(msg);
-    addOneMessage(msg);
+    try { addOneMessage(msg); } catch (err) { console.warn('[marinara-engine] addOneMessage', err); }
     try { await c.saveChat(); } catch (_) { /* ignore */ }
     const idx = c.chat.length - 1;
-    await processReply(idx);
-    // 导演指令（重绘地图等）可能只回了标签：解析后正文为空时给条占位说明，避免群里留空消息
-    const after = ctx.chat && ctx.chat[idx];
-    if (after && !String(after.mes || '').trim()) {
-        after.mes = opts.fallbackText || '（主持人调整了当前场景）';
-        after.swipes = [after.mes];
-        try { updateMessageBlock(idx, after); } catch (_) { /* ignore */ }
-        try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+    if (res) {
+        await applyProcessedResult(chatId, idx, text, res);
+    } else {
+        showToast(`标签处理失败：${(procErr && procErr.message) || '未知错误'}`);
+        try { ui.render(state, recentEvents); } catch (_) { /* ignore */ }
+        try { refreshNextBar(); } catch (_) { /* ignore */ }
+        try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (_) { /* ignore */ }
     }
     return { idx };
 }
@@ -566,10 +613,11 @@ function interruptGeneration() {
 }
 
 // 导演指令：全屏界面「🗺 再生成一张地图」「战斗」→ 让主持人用标签改地图 / 触发战斗遭遇
-async function runDirective(kind) {
+async function runDirective(kind, payload = {}) {
     const chatId = currentChatId();
-    if (!chatId || !state || state.mode !== 'game' || nextBusy || stGenerating || openingBusy) return;
+    if (!chatId || !state || state.mode !== 'game' || nextBusy || stGenerating || openingBusy || busy) return;
     if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
+    if (kind === 'story' && (!payload || !String(payload.prompt || '').trim())) return;
     nextBusy = true;
     interruptedByPlayer = false;
     if (gameUI) gameUI.setGenerating(true);
@@ -582,6 +630,15 @@ async function runDirective(kind) {
                 directiveKind: 'map',
                 directiveName: 'Marinara 重绘地图',
                 fallbackText: '（主持人重绘了当前区域的地图）',
+            });
+        } else if (kind === 'story') {
+            showToast(`正在插入剧情：${payload.label || '剧情事件'}…`);
+            await generateContinueMessage(chatId, {
+                directive: payload.prompt,
+                directiveKind: 'story',
+                directiveName: payload.name || 'Marinara 剧情插入',
+                fallbackText: payload.fallbackText || '（剧情发生了变化）',
+                turnMeta: { injectText: payload.injectText || '', injectRoom: payload.injectRoom || '' },
             });
         } else {
             showToast('正在让主持人引入一场战斗 / 冲突遭遇…');
@@ -679,6 +736,154 @@ function chooseNextTurn(text) {
     // 对齐原版 Marinara：点选项 = 玩家消息写成 `[choice: 选项文字]`（酒馆群聊照样把整局历史存进 jsonl）
     playerTurn(t, undefined, { choice: true });
 }
+
+// ─── HUD 家庭户型图：随时插入剧情 ──────────────────────────────────────────────
+// 点户型图上的「🎬 插入剧情」或任意房间 → 不用玩家先行动，立刻让主持人把指定事件写进当前回合并更新状态 / 选项。
+function resolveHudInjectRoom(rooms, ref) {
+    const r = String(ref || '').trim().toLowerCase();
+    if (!r) return null;
+    const list = Array.isArray(rooms) ? rooms : [];
+    return list.find(x => String(x.id || '').toLowerCase() === r || String(x.name || '').toLowerCase() === r)
+        || list.find(x => (x.keywords || []).some(k => r.includes(String(k).toLowerCase())))
+        || null;
+}
+
+function buildHudInjectPrompt(cfg, eventText, room) {
+    const si = cfg.storyInject || {};
+    const cur = state && state.active ? String(state.active.location || state.active.whereYouAre || '') : '';
+    const tpl = String(si.promptTemplate || '');
+    return tpl
+        .replace(/\{\{event\}\}/g, String(eventText || ''))
+        .replace(/\{\{room\}\}/g, room ? String(room.name || '') : '')
+        .replace(/\{\{current_location\}\}/g, cur);
+}
+
+async function runStoryInject(text, roomRef) {
+    const t = String(text || '').trim();
+    if (!t) { showToast('先写一段要插入的剧情'); return; }
+    if (!state || state.mode !== 'game') { showToast('只有主持模式才能插入剧情'); return; }
+    if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
+    const cfg = parseHudHomeMapConfig(settings.hudHomeMapConfig);
+    const si = cfg.storyInject || {};
+    if (si.enabled === false) { showToast('HUD 插入剧情已在设置里关闭'); return; }
+    if (nextBusy || stGenerating || openingBusy || busy) { showToast('主持人还在写，等这一轮写完再插入剧情'); return; }
+    const curLoc = state.active ? String(state.active.location || state.active.whereYouAre || '') : '';
+    const room = resolveHudInjectRoom(cfg.rooms, roomRef) || findHudHomeRoom(settings, curLoc) || cfg.rooms[0] || null;
+    const prompt = buildHudInjectPrompt(cfg, t, room);
+    if (!prompt.trim()) return;
+    await runDirective('story', {
+        prompt,
+        label: t.length > 18 ? `${t.slice(0, 18)}…` : t,
+        name: si.directiveName || 'Marinara 剧情插入',
+        fallbackText: si.fallbackText || '（剧情发生了变化）',
+        injectText: t,
+        injectRoom: room ? room.name : '',
+    });
+}
+
+let hudInjectModalEl = null;
+function closeHudMapInjectDialog() {
+    if (hudInjectModalEl) {
+        try { hudInjectModalEl.remove(); } catch (_) { /* ignore */ }
+        hudInjectModalEl = null;
+    }
+}
+
+function openHudMapInjectDialog(roomRef) {
+    if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
+    if (!state || state.mode !== 'game') { showToast('只有主持模式才能插入剧情'); return; }
+    const cfg = parseHudHomeMapConfig(settings.hudHomeMapConfig);
+    const si = cfg.storyInject || {};
+    if (si.enabled === false) { showToast('HUD 插入剧情已在设置里关闭'); return; }
+    closeHudMapInjectDialog();
+    const curLoc = state.active ? String(state.active.location || state.active.whereYouAre || '') : '';
+    const current = resolveHudInjectRoom(cfg.rooms, roomRef) || findHudHomeRoom(settings, curLoc) || cfg.rooms[0];
+    const e = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const mask = document.createElement('div');
+    mask.className = 'mari-hmi-mask';
+    mask.innerHTML = `<div class="mari-hmi-box" role="dialog" aria-modal="true">
+        <div class="mari-hmi-head"><b>🎬 ${e(si.modalTitle || '随时插入剧情')}</b><button type="button" data-hmi="close" aria-label="关闭">✕</button></div>
+        <div class="mari-hmi-body">
+            <div class="mari-hmi-hint">不消耗玩家回合：主持人会立刻把这件事接进当前剧情，并照常更新人物位置、倒计时、数值和下一步选项。可在设置页的 HUD 配置 JSON → <code>storyInject</code> 里改提示词和快捷事件。</div>
+            ${si.presets && si.presets.length ? `<div class="mari-hmi-presets">${si.presets.map((p, i) => `<button type="button" class="mari-hmi-preset" data-hmi-preset="${i}">${e(p.label)}</button>`).join('')}</div>` : ''}
+            <div class="mari-hmi-row"><label>发生地点</label><select data-hmi="room">${cfg.rooms.map(r => `<option value="${e(r.id)}"${current && r.id === current.id ? ' selected' : ''}>${e(r.name)}</option>`).join('')}</select></div>
+            <textarea class="mari-hmi-event" data-hmi="text" rows="4" placeholder="例如：父亲翻身醒了，在屋里喊了一声“谁在浴室？”"></textarea>
+            <div class="mari-hmi-actions"><button type="button" data-hmi="cancel">取消</button><button type="button" class="primary" data-hmi="go">插入并续写</button></div>
+        </div>
+    </div>`;
+    document.body.appendChild(mask);
+    hudInjectModalEl = mask;
+    const box = mask.querySelector('.mari-hmi-box');
+    const head = mask.querySelector('.mari-hmi-head');
+    const ta = mask.querySelector('[data-hmi="text"]');
+    const roomSel = mask.querySelector('[data-hmi="room"]');
+    const goBtn = mask.querySelector('[data-hmi="go"]');
+    const applyPreset = (idx) => {
+        const p = si.presets && si.presets[idx];
+        if (!p) return;
+        ta.value = p.text || '';
+        const target = resolveHudInjectRoom(cfg.rooms, p.room);
+        if (target) roomSel.value = target.id;
+        ta.focus();
+    };
+    if (si.presets && si.presets.length === 1) applyPreset(0);
+    const closeBtn = mask.querySelector('[data-hmi="close"]');
+    const cancelBtn = mask.querySelector('[data-hmi="cancel"]');
+    if (closeBtn) closeBtn.addEventListener('click', closeHudMapInjectDialog);
+    if (cancelBtn) cancelBtn.addEventListener('click', closeHudMapInjectDialog);
+    mask.addEventListener('click', ev => { if (ev.target === mask) closeHudMapInjectDialog(); });
+    mask.querySelectorAll('[data-hmi-preset]').forEach(btn => btn.addEventListener('click', () => applyPreset(Number(btn.getAttribute('data-hmi-preset')))));
+    if (goBtn) goBtn.addEventListener('click', () => {
+        const text = String(ta.value || '').trim();
+        if (!text) { showToast('先写一段要插入的剧情'); ta.focus(); return; }
+        const roomId = roomSel ? roomSel.value : '';
+        closeHudMapInjectDialog();
+        runStoryInject(text, roomId);
+    });
+    // 标题栏拖动（手机上也方便挪开输入）
+    let drag = null;
+    head.addEventListener('pointerdown', ev => {
+        if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+        const rect = box.getBoundingClientRect();
+        box.style.position = 'fixed';
+        box.style.left = `${rect.left}px`;
+        box.style.top = `${rect.top}px`;
+        box.style.width = `${rect.width}px`;
+        drag = { x: ev.clientX, y: ev.clientY, l: rect.left, t: rect.top };
+        try { head.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
+    });
+    head.addEventListener('pointermove', ev => {
+        if (!drag) return;
+        const w = box.offsetWidth || 320;
+        const h = box.offsetHeight || 300;
+        const nl = Math.max(4, Math.min(window.innerWidth - w - 4, drag.l + ev.clientX - drag.x));
+        const nt = Math.max(4, Math.min(window.innerHeight - Math.min(h, window.innerHeight) - 4, drag.t + ev.clientY - drag.y));
+        box.style.left = `${nl}px`;
+        box.style.top = `${nt}px`;
+    });
+    const endDrag = () => { drag = null; };
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+    setTimeout(() => { try { ta.focus(); } catch (_) { /* ignore */ } }, 30);
+}
+
+document.addEventListener('click', e => {
+    try {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-mari-hudmap-inject]') : null;
+        if (btn) {
+            e.preventDefault();
+            e.stopPropagation();
+            openHudMapInjectDialog();
+            return;
+        }
+        const roomEl = e.target && e.target.closest ? e.target.closest('[data-mari-hm-room]') : null;
+        if (roomEl) {
+            e.preventDefault();
+            e.stopPropagation();
+            openHudMapInjectDialog(roomEl.getAttribute('data-mari-hm-room') || '');
+        }
+    } catch (_) { /* ignore */ }
+}, true);
 
 // 主持模式下拦截「输入框回车 / 点发送按钮」：不用酒馆自带群聊群发，改由主持人统一写一条旁白。
 // （设置里「主持模式由主持人统一叙事」可关闭，关闭后走酒馆原生发送，只是回复长度由 CHAT_COMPLETION_SETTINGS_READY 兜底提升）
@@ -792,6 +997,10 @@ async function handleHistoryAction(info) {
         return;
     }
     if (meta && meta.kind === 'directive') {
+        if (meta.directive === 'story' && meta.injectText) {
+            await runStoryInject(meta.injectText, meta.injectRoom || '');
+            return;
+        }
         await runDirective(meta.directive === 'combat' ? 'combat' : 'map');
         return;
     }
@@ -1633,6 +1842,9 @@ const handlers = {
     rulesets: availableRulesets,
     saveSettings,
     onEnabledChange: () => { try { applyEnabledState(); } catch (err) { console.warn('[marinara-engine] applyEnabledState', err); } },
+    refreshGameUI: () => { try { if (gameUI) gameUI.update(state, recentEvents); } catch (err) { console.warn('[marinara-engine] refreshGameUI', err); } },
+    openHudMapInject: (roomId) => openHudMapInjectDialog(roomId || ''),
+    runStoryInject,
     setMode,
     openWizard: () => wizard.open(),
     onCloseGamePanel: () => { try { if (gameUI) gameUI.setGamePanel(false); } catch (_) { /* ignore */ } },
@@ -1770,65 +1982,229 @@ async function injectPrompt(chat) {
     return clean;
 }
 
-const processedReply = new Map();
+const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest';
+const RAW_EXEC_TAG_TEST = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：]`, 'i');
+const RAW_EXEC_TAG_STRIP = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：][^\\]］】]*[\\]］】]`, 'gi');
 
-async function processReply(messageId) {
-    const chatId = currentChatId();
-    if (!chatId || busy || !settings.enabled || !settings.autoProcess) return;
-    const msg = ctx.chat && ctx.chat[messageId];
-    if (!msg || msg.is_user || msg.is_system) return;
-    const text = String(msg.mes || '');
-    if (!text.trim()) return;
-    const dedupeKey = `${chatId}#${messageId}`;
-    if (processedReply.get(dedupeKey) === text) return;
-    processedReply.set(dedupeKey, text);
-    if (processedReply.size > 300) processedReply.delete(processedReply.keys().next().value);
-    busy = true;
-    try {
-        const res = await api.process(chatId, text);
-        state = res.state;
-        if (res.text && res.text !== text) {
-            ctx.chat[messageId].mes = res.text;
-            try { updateMessageBlock(messageId, ctx.chat[messageId]); } catch (_) { /* DOM may be gone */ }
-            ctx.saveChat();
-            processedReply.set(dedupeKey, res.text);
+// 引擎解析失败时的兜底：至少把指令标签从可见正文里去掉，避免原始 [choices]/[skill_check] 直接露在故事里
+function stripKnownTagsFallback(text) {
+    return String(text || '')
+        .replace(RAW_EXEC_TAG_STRIP, '')
+        .replace(/\[emote\s+([^\]]+)\]/gi, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+function hasRawExecTags(text) {
+    return RAW_EXEC_TAG_TEST.test(String(text || ''));
+}
+
+function extractFallbackChoices(text) {
+    const m = /[[【]choices\s*[:：]\s*([^\]］】]*)[\]］】]/i.exec(String(text || ''));
+    if (!m) return [];
+    return m[1].split(/[|｜]/).map(s => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()).filter(Boolean).slice(0, 8);
+}
+
+// 先让引擎解析本轮模型输出（不依赖酒馆 DOM / 聊天写入）：返回 { text, state, choices, ... }
+async function preProcessGeneratedText(chatId, text) {
+    const res = await api.process(chatId, text);
+    if (!res || typeof res.text !== 'string' || !res.state) throw new Error('引擎没有返回处理后的文本或状态');
+    // 双保险：万一引擎版本较旧 / 漏掉某个标签，也不让原始指令标签露到故事正文里
+    if (hasRawExecTags(res.text)) res.text = stripKnownTagsFallback(res.text);
+    if (!Array.isArray(res.choices) || !res.choices.length) {
+        const fc = extractFallbackChoices(text);
+        if (fc.length) res.choices = fc;
+    }
+    return res;
+}
+
+// 把一次成功的标签解析结果应用到「聊天里已经存在的这条消息」以及全局状态 / HUD / 全屏界面
+async function applyProcessedResult(chatId, messageId, originalText, res) {
+    const msgObj = ctx.chat && ctx.chat[messageId];
+    const cleaned = typeof res.text === 'string' ? res.text : originalText;
+    if (msgObj) {
+        const now = String(msgObj.mes || '');
+        if (cleaned !== now) {
+            msgObj.mes = cleaned;
+            if (Array.isArray(msgObj.swipes) && msgObj.swipes.length) {
+                const sid = Math.max(0, Math.min(msgObj.swipes.length - 1, Number(msgObj.swipe_id) || 0));
+                msgObj.swipes[sid] = cleaned;
+            } else {
+                msgObj.swipes = [cleaned];
+            }
+            try { updateMessageBlock(messageId, msgObj); } catch (_) { /* DOM may be gone */ }
         }
-        const cards = (res.cards || []).filter(c => c.type !== 'whisper');
-        recentEvents = recentEvents.concat(cards).slice(-40);
-        if (settings.writeCardsToChat && res.cards && res.cards.length) {
+        const extra = Object.assign({}, msgObj.extra || {});
+        if (Array.isArray(res.choices) && res.choices.length) extra.mariChoices = res.choices.slice(0, 8);
+        else delete extra.mariChoices;
+        extra.mariProcessed = true;
+        delete extra.mariProcessError;
+        delete extra.mariRawText;
+        delete extra.mariRepairCount;
+        msgObj.extra = extra;
+    }
+    if (res.state) state = res.state;
+    try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+    const cards = (res.cards || []).filter(c => c && c.type !== 'whisper');
+    recentEvents = recentEvents.concat(cards).slice(-40);
+    if (settings.writeCardsToChat && res.cards && res.cards.length) {
+        try {
             const cardsText = res.cards.map(c => `[${c.title}] ${c.text}`).join('\n');
             ctx.sendSystemMessage('generic', cardsText);
-            ctx.saveChat();
-        }
-        // 「下一步」选项挂在消息上逐条保存（对齐原版 CYOA 把选项存进消息 extra）；刷新/切聊天后还能点。
-        const msgObj = ctx.chat && ctx.chat[messageId];
-        if (msgObj) {
-            const hasNew = Array.isArray(res.choices) && res.choices.length;
-            const hadOld = !!(msgObj.extra && msgObj.extra.mariChoices);
-            if (hasNew) {
-                msgObj.extra = Object.assign({}, msgObj.extra || {}, { mariChoices: res.choices.slice(0, 8) });
-                ctx.saveChat();
-            } else if (hadOld) {
-                delete msgObj.extra.mariChoices;
-                ctx.saveChat();
-            }
-        }
-        // Apply scene cues to the stage overlay if configured.
-        if (res.scene && res.scene.bg && settings.showStage) {
+            try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+        } catch (_) { /* ignore */ }
+    }
+    // Apply scene cues to the stage overlay if configured.
+    if (res.scene && res.scene.bg && settings.showStage) {
+        try {
             await api.setStage(chatId, { background: res.scene.bg });
-            state = (await api.state(chatId)).state;
+            const stRes = await api.state(chatId);
+            if (stRes && stRes.state) state = stRes.state;
+        } catch (err) { console.warn('[marinara-engine] setStage after process', err); }
+    }
+    try { ui.render(state, recentEvents); } catch (err) { console.warn('[marinara-engine] ui render', err); }
+    try { refreshNextBar(); } catch (_) { /* ignore */ }
+    // 每回合后自动生成场景背景图 / 战斗场景图 / NPC 头像（不阻塞本轮回复，后台跑完再刷新画面）
+    try { maybeAutoAssets(chatId, res); } catch (_) { /* ignore */ }
+    // 全屏游戏界面：新回合解析完 → 从头逐段播放这条旁白（打字机），读完末段才出选项
+    try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (err) { console.warn('[marinara-engine] gameUI play', err); }
+}
+
+// 解析失败时不要留下卡死的原始标签：剥掉标签后存回去，并让界面继续可用（之后用户可以继续玩；旧回合会由自动修复重试）
+async function cleanupFailedReply(chatId, messageId, text, err) {
+    const msgObj = ctx.chat && ctx.chat[messageId];
+    if (!msgObj) return;
+    const cleaned = stripKnownTagsFallback(text) || '（这一轮的指令标签解析失败，已移除标签；点「重新生成这一轮」可重试）';
+    if (String(msgObj.mes || '') !== cleaned) {
+        msgObj.mes = cleaned;
+        if (Array.isArray(msgObj.swipes) && msgObj.swipes.length) {
+            const sid = Math.max(0, Math.min(msgObj.swipes.length - 1, Number(msgObj.swipe_id) || 0));
+            msgObj.swipes[sid] = cleaned;
+        } else {
+            msgObj.swipes = [cleaned];
         }
-        ui.render(state, recentEvents);
-        refreshNextBar();
-        // 每回合后自动生成场景背景图 / 战斗场景图 / NPC 头像（不阻塞本轮回复，后台跑完再刷新画面）
-        maybeAutoAssets(chatId, res);
-        // 全屏游戏界面：新回合解析完 → 从头逐段播放这条旁白（打字机），读完末段才出选项
-        try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (err) { console.warn('[marinara-engine] gameUI play', err); }
+        try { updateMessageBlock(messageId, msgObj); } catch (_) { /* ignore */ }
+    }
+    const fallbackChoices = extractFallbackChoices(text);
+    const extra = Object.assign({}, msgObj.extra || {});
+    extra.mariProcessed = false;
+    extra.mariProcessError = String((err && err.message) || err || '处理失败');
+    extra.mariRawText = text;
+    extra.mariRepairCount = Number(extra.mariRepairCount) || 0;
+    if (fallbackChoices.length) extra.mariChoices = fallbackChoices; else delete extra.mariChoices;
+    msgObj.extra = extra;
+    try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+    try { ui.render(state, recentEvents); } catch (_) { /* ignore */ }
+    try { refreshNextBar(); } catch (_) { /* ignore */ }
+    try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (_) { /* ignore */ }
+}
+
+const processedReply = new Map();
+let pendingReply = null;
+let repairingReplies = false;
+
+// 解析一条回复：opts.force 跳过 autoProcess（插件自己生成的回合必须解析）；opts.retry 允许同一文本重试
+async function processReply(messageId, opts = {}) {
+    const chatId = currentChatId();
+    if (!chatId || !settings.enabled) return;
+    const force = !!(opts && opts.force);
+    if (!force && !settings.autoProcess) return;
+    const msg = ctx.chat && ctx.chat[messageId];
+    if (!msg || msg.is_user || msg.is_system) return;
+    // 已经解析完的回合（我们写入时就带了干净正文和选项）不再重复执行标签，避免数值 / 回合数被加两次
+    if (!(opts && opts.retry) && msg.extra && msg.extra.mariProcessed === true) return;
+    const text = String(msg.mes || '');
+    if (!text.trim()) return;
+    if (busy) {
+        // 上一条还在解析：不丢弃，排队等它结束再处理最新一条（手机上网络/IndexedDB慢时尤其重要）
+        pendingReply = { chatId, messageId, force, retry: !!(opts && opts.retry) };
+        return;
+    }
+    const dedupeKey = `${chatId}#${messageId}`;
+    if (!(opts && opts.retry) && processedReply.get(dedupeKey) === text) return;
+    busy = true;
+    try {
+        const res = await preProcessGeneratedText(chatId, text);
+        await applyProcessedResult(chatId, messageId, text, res);
+        processedReply.set(dedupeKey, String((ctx.chat[messageId] && ctx.chat[messageId].mes) || res.text));
+        if (processedReply.size > 300) processedReply.delete(processedReply.keys().next().value);
+        const msgObj = ctx.chat && ctx.chat[messageId];
+        if (msgObj && msgObj.extra) {
+            delete msgObj.extra.mariProcessError;
+            msgObj.extra.mariProcessed = true;
+            try { await ctx.saveChat(); } catch (_) { /* ignore */ }
+        }
     } catch (err) {
-        showToast(`标签处理失败：${err.message}`);
+        console.error('[marinara-engine] processReply failed', err);
+        showToast(`标签处理失败：${(err && err.message) || err}`);
+        try { await cleanupFailedReply(chatId, messageId, text, err); } catch (_) { /* ignore */ }
     } finally {
         busy = false;
+        const next = pendingReply;
+        pendingReply = null;
+        if (next && currentChatId() === next.chatId && next.messageId !== messageId) {
+            setTimeout(() => { processReply(next.messageId, { force: next.force, retry: next.retry }); }, 0);
+        }
     }
+}
+
+// 自动修复旧记录里「有原始标签、但没解析成功」的插件回合：按轮次回退快照 → 重新解析，用户刷新后可以恢复被卡住的回合
+async function repairUnprocessedTurns() {
+    if (repairingReplies || busy || nextBusy || stGenerating || openingBusy) return;
+    if (!settings.enabled || !state || state.mode !== 'game') return;
+    const chatId = currentChatId();
+    if (!chatId) return;
+    const chat = ctx.chat || [];
+    const from = Math.max(0, chat.length - 20);
+    const targets = [];
+    for (let i = from; i < chat.length; i++) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        const ex = m.extra || {};
+        if (!(ex.marinara_continue || ex.marinara_opening)) continue;
+        if (ex.mariProcessed === true) continue;
+        if ((Number(ex.mariRepairCount) || 0) >= 2) continue;
+        const raw = typeof ex.mariRawText === 'string' && ex.mariRawText ? ex.mariRawText : String(m.mes || '');
+        if (!hasRawExecTags(raw)) continue;
+        targets.push({ idx: i, raw });
+    }
+    if (!targets.length) return;
+    repairingReplies = true;
+    try {
+        showToast(`检测到 ${targets.length} 条未解析的回合，正在自动修复…`);
+        for (const item of targets) {
+            const idx = item.idx;
+            if (currentChatId() !== chatId || busy) break;
+            const m = ctx.chat && ctx.chat[idx];
+            if (!m) continue;
+            // 保留原始模型输出，方便解析失败后下次刷新再重试
+            m.extra = Object.assign({}, m.extra || {}, {
+                mariRawText: item.raw,
+                mariRepairCount: (Number(m.extra && m.extra.mariRepairCount) || 0) + 1,
+            });
+            if (typeof m.extra.mariRawText === 'string') m.mes = item.raw;
+            try { updateMessageBlock(idx, m); } catch (_) { /* ignore */ }
+            // 不逐条回退旧快照：这些失败回合通常根本没写进 state；按顺序原地重放，避免后面的回合用到过期快照
+            await processReply(idx, { force: true, retry: true });
+            let guard = 0;
+            while (busy && guard++ < 120) await new Promise(r => setTimeout(r, 50));
+        }
+        try { ui.render(state, recentEvents); } catch (_) { /* ignore */ }
+        try { refreshNextBar(); } catch (_) { /* ignore */ }
+        try { if (gameUI) gameUI.syncFromChat({ static: true }); } catch (_) { /* ignore */ }
+    } finally {
+        repairingReplies = false;
+    }
+}
+
+let repairTimer = null;
+function scheduleRepairUnprocessed(delay = 350) {
+    if (repairTimer) clearTimeout(repairTimer);
+    repairTimer = setTimeout(() => {
+        repairTimer = null;
+        repairUnprocessedTurns().catch(err => console.warn('[marinara-engine] repair turns', err));
+    }, delay);
 }
 
 // 「一键总开关」：刷新酒馆扩展设置页里 Marinara 区块的按钮 / 勾选状态

@@ -15,23 +15,8 @@ export function renderWorldPanel(state) {
     const w = state.world || {};
     const heat = w.heat || 'adult';
     const heatOpts = HEATS.map(h => `<option value="${h.id}" ${h.id === heat ? 'selected' : ''}>${h.label}</option>`).join('');
-    const mapNodes = (state.active?.map?.nodes || []);
-    const widgets = (state.hud?.widgets || []);
-    const quests = (state.journal?.quests || []);
     const npcs = (w.npcs || []).map(n => `<div class="mari-row"><b>${n.avatarUrl ? `<img class="mari-npc-av" src="${esc(n.avatarUrl)}" alt="${esc(n.name)}" loading="lazy">` : ''}${esc(n.name)}</b><span>${esc(n.role || '')}${n.location ? ` · ${esc(n.location)}` : ''} · 声望 ${n.reputation ?? 0}</span></div>`).join('');
     const locs = (w.locations || []).map(l => `<div class="mari-row"><b>${esc(l.name)}</b><span>${esc(l.description || '')}</span></div>`).join('');
-    const clocks = (state.clocks || []);
-    const factions = (w.factions || []);
-    const partyArcs = (w.partyArcs || []);
-    const charCards = (w.characterCards || []);
-    const spoilerBits = [];
-    if (w.storyArc) spoilerBits.push(`<div class="mari-row"><b>主线暗线</b><span>${esc(w.storyArc)}</span></div>`);
-    if ((w.plotTwists || []).length) spoilerBits.push(`<div class="mari-row"><b>反转</b><span>${esc(w.plotTwists.join(' ｜ '))}</span></div>`);
-    if (factions.length) spoilerBits.push(`<div class="mari-row"><b>势力</b><span>${esc(factions.map(f => `${f.name}${f.description ? `：${f.description}` : ''}`).join(' ｜ '))}</span></div>`);
-    if (partyArcs.length) spoilerBits.push(`<div class="mari-row"><b>队伍个人弧线</b><span>${esc(partyArcs.map(a => `${a.name}：${a.arc}`).join(' ｜ '))}</span></div>`);
-    if (charCards.length) spoilerBits.push(`<div class="mari-row"><b>角色卡</b><span>${esc(charCards.map(c => `${c.name}${c.class ? `[${c.class}]` : ''}${c.shortDescription ? `：${c.shortDescription}` : ''}`).join(' ｜ '))}</span></div>`);
-    if (w.artStylePrompt) spoilerBits.push(`<div class="mari-row"><b>美术风格</b><span>${esc(w.artStylePrompt)}</span></div>`);
-    if (w.openingSituation) spoilerBits.push(`<div class="mari-row"><b>开场引子</b><span>${esc(w.openingSituation)}</span></div>`);
     return `
         <div class="mari-section">
             <h4>世界概览</h4>
@@ -46,19 +31,6 @@ export function renderWorldPanel(state) {
             <button data-mari-action="save-heat">保存尺度</button>
             <textarea id="mari-world-overview" rows="5" placeholder="世界设定（永久有效，每轮都会带给 AI）">${esc(w.overview || '')}</textarea>
             <button data-mari-action="save-world">保存概览</button>
-        </div>
-        <div class="mari-section">
-            <h4>地图 / HUD / 任务（Marinara 原版世界生成）</h4>
-            <div class="mari-hint">按 Marinara 原版世界生成流程（原版提示词 + 原版 JSON 结构）补全：世界概述、地图地点、开局 NPC、角色卡、队伍个人弧线、势力、压力时钟、HUD 控件（左下 / 右侧数值、风险仪表盘、倒计时等）、任务种子。已写好的世界概述会保留。</div>
-            <button data-mari-action="generate-world">✨ 生成 / 重生成世界蓝图（地图 · NPC · HUD · 任务 · 时钟）</button>
-            <div class="mari-grid" style="margin-top:8px">
-                <div>地图</div><div>${mapNodes.length ? esc(mapNodes.map(n => n.name).join('、')) : '—'}</div>
-                <div>HUD</div><div>${widgets.length ? esc(widgets.map(x => x.label).join('、')) : '—'}</div>
-                <div>任务</div><div>${quests.length ? esc(quests.map(q => (q.done ? '✓' : '') + q.title).join('、')) : '—'}</div>
-                <div>压力时钟</div><div>${clocks.length ? esc(clocks.map(c => `${c.name} ${c.now}/${c.size}`).join('、')) : '—'}</div>
-                <div>人物 / 势力</div><div>${npcs ? `${(w.npcs || []).length} 人` : '0 人'} · ${factions.length} 个势力</div>
-            </div>
-            ${spoilerBits.length ? `<details class="mari-spoiler"><summary>隐藏设定与蓝图明细（剧透，点开看）</summary>${spoilerBits.join('')}</details>` : ''}
         </div>
         <div class="mari-section">
             <h4>地点（${(w.locations || []).length}）</h4>${locs || '<div class="mari-empty">暂无</div>'}

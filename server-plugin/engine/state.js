@@ -288,7 +288,7 @@ function ensureChar(state, name) {
     if (!entry) {
         entry = {
             name: clean, present: true, mood: '', look: '', outfit: '', thinks: '',
-            stage: '', affection: 0, desire: 0, note: '', updatedAt: new Date().toISOString(),
+            stage: '', affection: 0, desire: 0, note: '', location: '', updatedAt: new Date().toISOString(),
         };
         state.hud.chars.push(entry);
     }
