@@ -470,7 +470,7 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                             <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="hud-template">按已选角色生成一份模板</button>
                         </div>
                         <textarea rows="10" class="mari-wiz-hud-json" data-wiz-field="customHudText" spellcheck="false" placeholder='[{"id":"bond","type":"stat_block","label":"默契值","icon":"💗","position":"hud_left","config":{"stats":[{"name":"你","value":50}]}}]'>${esc(state.customHudText)}</textarea>
-                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。生成后还能在 HUD 上点 ✎ 直接改。</div>
+                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。生成后还能在 HUD 上点 ✎ 直接改。创建后也可以随时在面板「设置 → HUD 控件」里勾选要显示哪些、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
                     ` : ''}
                 </div>`;
         }

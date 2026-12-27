@@ -364,6 +364,20 @@ export function createUI(handlers) {
         if (!chatId) return;
         try { localStorage.setItem(`mari.widgetCollapsed.${chatId}`, JSON.stringify(Array.from(widgetCollapsed))); } catch (_) { /* ignore */ }
     }
+    // ── HUD 控件显示选择：勾选留在界面上，取消勾选只隐藏（控件数据和服务端存档保留）──
+    const hiddenWidgets = new Set();
+    function loadHiddenWidgets(chatId) {
+        hiddenWidgets.clear();
+        if (!chatId) return;
+        try {
+            const raw = localStorage.getItem(`mari.hiddenWidgets.${chatId}`);
+            if (raw) JSON.parse(raw).forEach(id => hiddenWidgets.add(String(id)));
+        } catch (_) { /* ignore */ }
+    }
+    function saveHiddenWidgets(chatId) {
+        if (!chatId) return;
+        try { localStorage.setItem(`mari.hiddenWidgets.${chatId}`, JSON.stringify(Array.from(hiddenWidgets))); } catch (_) { /* ignore */ }
+    }
 
     // ── 倒计时：本地每秒走字，归零后写回服务端并提醒主持人演后果（Marinara 原版做法）──
     function syncTimers(widgets) {
@@ -410,7 +424,45 @@ export function createUI(handlers) {
         catch (err) { showToast('Marinara: 倒计时写回失败 ' + (err && err.message ? err.message : '')); }
     }
 
-    // ── ✎ 控件手动编辑弹窗（对应 Marinara 的铅笔编辑器）──
+    // ── ✎ 控件手动编辑弹窗（对应 Marinara 的铅笔编辑器），新增控件也走这里 ──
+    const WIDGET_TYPE_OPTIONS = [
+        ['stat_block', '📊 数值块（一行行名字 + 数值，如 好感 50 / 欲望 30）'],
+        ['progress_bar', '▰ 进度条（当前值 / 上限）'],
+        ['gauge', '⚠️ 仪表（带危险线，如 风险值）'],
+        ['relationship_meter', '💗 关系条（带阶段里程碑）'],
+        ['counter', '🔢 计数器（单个数字）'],
+        ['timer', '⏳ 倒计时（可每秒自动走）'],
+        ['list', '📝 清单（多行条目）'],
+        ['inventory_grid', '🎒 背包（格子 + 分类 + 物品）'],
+    ];
+    function blankWidget(type = 'stat_block') {
+        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {} };
+        if (type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter') {
+            w.value = type === 'gauge' ? 10 : 50;
+            w.max = 100;
+            w.dangerBelow = type === 'gauge' ? 20 : null;
+            w.milestones = type === 'relationship_meter' ? [{ at: 0, label: '陌生' }, { at: 30, label: '暧昧' }, { at: 70, label: '亲近' }] : [];
+        } else if (type === 'counter') {
+            w.count = 0;
+        } else if (type === 'timer') {
+            w.seconds = 60;
+            w.running = false;
+        } else if (type === 'list') {
+            w.items = [];
+        } else if (type === 'inventory_grid') {
+            w.slots = 8;
+            w.categories = [];
+            w.contents = [];
+        } else {
+            w.stats = [{ name: '数值', value: 50 }];
+            w.valueHints = {};
+        }
+        return w;
+    }
+    function newWidgetId(type) {
+        const base = String(type || 'widget').replace(/[^\w-]+/g, '_');
+        return `${base}_${Date.now().toString(36)}${Math.floor(Math.random() * 90 + 10)}`;
+    }
     function ensureEditor() {
         if (editorEl) return editorEl;
         editorEl = document.createElement('div');
@@ -440,6 +492,18 @@ export function createUI(handlers) {
             const del = e.target.closest('[data-wg-ed-delstat]');
             if (del) { const row = del.closest('.mari-wg-ed-stat'); if (row) row.remove(); }
         });
+        editorEl.addEventListener('change', e => {
+            const sel = e.target.closest('[data-wg-type]');
+            if (!sel || editorEl.dataset.isNew !== '1') return;
+            const body = editorEl.querySelector('#mari-wg-editor-body');
+            const keep = {};
+            ['label', 'icon', 'position', 'accent'].forEach(k => {
+                const inp = body.querySelector(`[data-wg-field="${k}"]`);
+                if (inp) keep[k] = inp.value;
+            });
+            const draft = Object.assign(blankWidget(sel.value), keep);
+            body.innerHTML = widgetEditorHtml(draft, true);
+        });
         return editorEl;
     }
     function statRowHtml(name, value) {
@@ -449,7 +513,8 @@ export function createUI(handlers) {
             <button type="button" data-wg-ed-delstat="1" title="删掉这一行">✕</button>
         </div>`;
     }
-    function widgetEditorHtml(w) {
+    function widgetEditorHtml(w, isNew = false) {
+        const typeOpts = WIDGET_TYPE_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === w.type ? 'selected' : ''}>${label}</option>`).join('');
         const posOpts = `<option value="hud_left" ${w.position === 'hud_right' ? '' : 'selected'}>左下角</option><option value="hud_right" ${w.position === 'hud_right' ? 'selected' : ''}>右侧</option>`;
         let extra = '';
         if (w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') {
@@ -477,7 +542,8 @@ export function createUI(handlers) {
                 <label>物品（每行：名称 | 数量 | 分类）<textarea rows="5" data-wg-field="contents">${esc(contents)}</textarea></label>`;
         }
         return `<div class="mari-wg-ed-grid">
-                <label>标题<input type="text" data-wg-field="label" value="${esc(w.label || '')}"></label>
+                ${isNew ? `<label>控件类型<select data-wg-type>${typeOpts}</select></label>` : ''}
+                <label>标题<input type="text" data-wg-field="label" value="${esc(w.label || '')}" placeholder="${isNew ? '例如：好感 / 风险值 / 倒计时' : ''}"></label>
                 <label>图标（一个 emoji）<input type="text" data-wg-field="icon" value="${esc(w.icon || '')}"></label>
                 <label>位置<select data-wg-field="position">${posOpts}</select></label>
                 <label>主题色（#hex，可留空）<input type="text" data-wg-field="accent" value="${esc(w.accent || '')}" placeholder="#e05a8a"></label>
@@ -491,14 +557,31 @@ export function createUI(handlers) {
         if (!w) return;
         const ed = ensureEditor();
         ed.dataset.wid = id;
+        ed.dataset.isNew = '0';
+        ed.dataset.wtype = w.type;
         ed.hidden = false;
+        const delBtn = ed.querySelector('[data-wg-ed-del]');
+        if (delBtn) delBtn.style.display = '';
         ed.querySelector('#mari-wg-editor-title').textContent = `编辑控件 · ${w.label || w.id}`;
-        ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(w);
+        ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(w, false);
+    }
+    function openNewWidgetEditor(type = 'stat_block') {
+        if (!settings.enabled || !lastState) return;
+        const ed = ensureEditor();
+        ed.dataset.wid = '';
+        ed.dataset.isNew = '1';
+        ed.dataset.wtype = type;
+        ed.hidden = false;
+        const delBtn = ed.querySelector('[data-wg-ed-del]');
+        if (delBtn) delBtn.style.display = 'none';
+        ed.querySelector('#mari-wg-editor-title').textContent = '新增 HUD 控件';
+        ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(blankWidget(type), true);
     }
     function closeWidgetEditor() {
         if (!editorEl) return;
         editorEl.hidden = true;
         editorEl.dataset.wid = '';
+        editorEl.dataset.isNew = '0';
     }
     async function deleteWidgetEditor() {
         const id = editorEl && editorEl.dataset.wid;
@@ -510,22 +593,52 @@ export function createUI(handlers) {
             showToast('控件已删除');
         } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
     }
+    async function addPresetWidget(kind) {
+        if (!settings.enabled || !lastState) { showToast('先进入一个 Marinara 会话，再添加 HUD 控件'); return; }
+        const presets = {
+            bond: { type: 'stat_block', label: '好感 / 欲望', icon: '💗', position: 'hud_left', accent: '#e05a8a', stats: [{ name: '好感', value: 50 }, { name: '欲望', value: 30 }], valueHints: {} },
+            risk: { type: 'gauge', label: '暴露风险值', icon: '⚠️', position: 'hud_right', accent: '#ef4444', value: 10, max: 100, dangerBelow: 20 },
+            timer: { type: 'timer', label: '倒计时', icon: '⏳', position: 'hud_left', accent: '#f59e0b', seconds: 60, running: false },
+            notes: { type: 'list', label: '线索清单', icon: '📝', position: 'hud_right', accent: '#60a5fa', items: ['（示例）这里记线索'] },
+            bag: { type: 'inventory_grid', label: '背包', icon: '🎒', position: 'hud_left', accent: '#a78bfa', slots: 8, categories: ['随身'], contents: [] },
+        };
+        const def = presets[kind];
+        if (!def) return;
+        const widgets = (lastState.hud && lastState.hud.widgets) || [];
+        if (widgets.length >= 12) { showToast('HUD 控件最多 12 个，先删掉不用的'); return; }
+        const w = Object.assign(blankWidget(def.type), def);
+        w.id = newWidgetId(def.type);
+        w.config = {};
+        try {
+            if (handlers.saveWidgets) await handlers.saveWidgets(widgets.concat(w));
+            showToast(`已添加控件：${w.label}`);
+        } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
+    }
     async function saveWidgetEditor() {
         const ed = editorEl;
         if (!ed || !lastState) return;
         const id = ed.dataset.wid;
         const widgets = (lastState.hud && lastState.hud.widgets) || [];
-        const idx = widgets.findIndex(x => x.id === id);
-        if (idx < 0) { closeWidgetEditor(); return; }
-        const orig = widgets[idx];
+        const isNew = ed.dataset.isNew === '1';
+        const idx = isNew ? -1 : widgets.findIndex(x => x.id === id);
+        if (!isNew && idx < 0) { closeWidgetEditor(); return; }
         const body = ed.querySelector('#mari-wg-editor-body');
+        const bodyType = body.querySelector('[data-wg-type]');
+        const orig = isNew ? blankWidget(bodyType ? bodyType.value : (ed.dataset.wtype || 'counter')) : widgets[idx];
         const val = k => {
             const el = body.querySelector(`[data-wg-field="${k}"]`);
             return el ? String(el.value || '').trim() : '';
         };
         const next = JSON.parse(JSON.stringify(orig));
-        next.label = val('label') || next.label;
-        next.icon = val('icon');
+        if (isNew) {
+            next.id = newWidgetId(next.type);
+            next.label = val('label') || '新控件';
+            next.icon = val('icon') || '📊';
+            if (widgets.some(w => w.id === next.id)) next.id = newWidgetId(next.type);
+        } else {
+            next.label = val('label') || next.label;
+            next.icon = val('icon');
+        }
         next.position = val('position') === 'hud_right' ? 'hud_right' : 'hud_left';
         next.accent = val('accent');
         next.config = Object.assign({}, next.config || {});
@@ -585,11 +698,11 @@ export function createUI(handlers) {
             }).filter(Boolean).slice(0, 30);
             Object.assign(next.config, { slots: next.slots, categories: next.categories, contents: next.contents });
         }
-        const nextWidgets = widgets.map((x, i) => i === idx ? next : x);
+        const nextWidgets = idx < 0 ? widgets.concat(next) : widgets.map((x, i) => i === idx ? next : x);
         closeWidgetEditor();
         try {
             if (handlers.saveWidgets) await handlers.saveWidgets(nextWidgets);
-            showToast('控件已保存');
+            showToast(idx < 0 ? `已新增控件：${next.label}` : '控件已保存');
         } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
     }
 
@@ -927,6 +1040,10 @@ export function createUI(handlers) {
                         await handlers.roll(expr);
                     } else if (action === 'reset-all-presets') {
                         if (handlers.resetAllPromptPresets) await handlers.resetAllPromptPresets();
+                    } else if (action === 'add-widget') {
+                        openNewWidgetEditor('stat_block');
+                    } else if (action === 'add-widget-preset') {
+                        await addPresetWidget(el.dataset.preset);
                     } else if (action === 'reset') await handlers.reset();
                 } catch (err) {
                     showToast(`Marinara: ${err.message}`);
@@ -991,6 +1108,27 @@ export function createUI(handlers) {
                         ? (String(el.value || '').trim() ? '台词行格式说明已保存（只作用于当前聊天）' : '已清空覆盖文本，改回内置台词行格式说明')
                         : '已保存');
                 } catch (err) { showToast(err.message); }
+            });
+        });
+        // HUD 控件管理：勾选显示 / 取消隐藏；✎ 编辑
+        body.querySelectorAll('[data-hud-widget]').forEach(cb => {
+            cb.addEventListener('change', () => {
+                const chatId = lastState && lastState.chatId;
+                if (!chatId) return;
+                loadHiddenWidgets(chatId);
+                const id = String(cb.dataset.hudWidget);
+                if (cb.checked) hiddenWidgets.delete(id);
+                else hiddenWidgets.add(id);
+                saveHiddenWidgets(chatId);
+                if (lastState) applyHud(lastState);
+                showToast(cb.checked ? '已显示该 HUD 控件' : '已隐藏该 HUD 控件（数据保留）');
+            });
+        });
+        body.querySelectorAll('[data-hud-edit]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                openWidgetEditor(btn.dataset.hudEdit);
             });
         });
         const rs = body.querySelector('#mari-ruleset-select');
@@ -1097,8 +1235,10 @@ export function createUI(handlers) {
             hudEls.pills.innerHTML += `<span class="mari-hud-pill mari-hud-combat">⚔ 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
         }
         hudEls.map.innerHTML = renderMap(a.map);
-        const widgets = (state.hud && state.hud.widgets) || [];
+        const allWidgets = (state.hud && state.hud.widgets) || [];
         loadCollapsed(state.chatId);
+        loadHiddenWidgets(state.chatId);
+        const widgets = allWidgets.filter(w => w && !hiddenWidgets.has(String(w.id)));
         const left = widgets.filter(w => w.position !== 'hud_right');
         const right = widgets.filter(w => w.position === 'hud_right');
         hudEls.bl.innerHTML = left.map(renderWidget).join('') + renderClocks(state);
@@ -1191,7 +1331,9 @@ function renderHud(state, events) {
     const chars = ((state.hud && state.hud.chars) || []).filter(c => c.present !== false).map(c =>
         `<div class="mari-row"><b>${esc(c.name)}${c.stage ? ` · ${esc(c.stage)}` : ''}</b><span>好感 ${clamp100(c.affection)} · 欲望 ${clamp100(c.desire)}${c.mood ? ` · ${esc(c.mood)}` : ''}${c.outfit ? ` · ${esc(c.outfit)}` : ''}</span></div>`
     ).join('');
-    const widgets = ((state.hud && state.hud.widgets) || []).map(w => `<div class="mari-row"><b>${esc((w.icon || '') + ' ' + w.label)}</b><span>${esc(w.type === 'stat_block' ? (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') : w.type === 'list' ? (w.items || []).join(' / ') || '（空）' : w.type === 'timer' ? fmtTimer(w.seconds) : w.type === 'counter' ? String(w.count ?? 0) : `${w.value ?? '—'}/${w.max ?? ''}`)}</span></div>`).join('');
+    let __hidden = new Set();
+    if (state && state.chatId) { try { JSON.parse(localStorage.getItem(`mari.hiddenWidgets.${state.chatId}`) || '[]').forEach(id => __hidden.add(String(id))); } catch (_) { /* ignore */ } }
+    const widgets = ((state.hud && state.hud.widgets) || []).filter(w => !__hidden.has(String(w.id))).map(w => `<div class="mari-row"><b>${esc((w.icon || '') + ' ' + w.label)}</b><span>${esc(w.type === 'stat_block' ? (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') : w.type === 'list' ? (w.items || []).join(' / ') || '（空）' : w.type === 'timer' ? fmtTimer(w.seconds) : w.type === 'counter' ? String(w.count ?? 0) : `${w.value ?? '—'}/${w.max ?? ''}`)}</span></div>`).join('');
     const party = state.diceEnabled ? ((state.party || []).map(p => {
         const pools = Object.entries(p.sheet?.pools || {}).map(([k, v]) => `${zhPool(k)} ${v.value}/${v.max}`).join(' · ');
         const cond = (p.sheet?.conditions || []).length ? ` <em>${esc(p.sheet.conditions.map(zhCondition).join('、'))}</em>` : '';
@@ -1237,12 +1379,43 @@ function renderSettings(s, rulesets, state) {
     const gmPromptValue = (state && state.gmPrompt) || '';
     const diceOn = !!(state && state.diceEnabled === true);
     const options = rulesets.map(r => `<option value="${esc(r.id)}" ${s.rulesetId === r.id ? 'selected' : ''}>${esc(r.name)}${r.builtin ? '（内置）' : ''}</option>`).join('');
+    const allWidgets = (state && state.hud && state.hud.widgets) || [];
+    const hiddenSet = new Set();
+    if (state && state.chatId) {
+        try { JSON.parse(localStorage.getItem(`mari.hiddenWidgets.${state.chatId}`) || '[]').forEach(id => hiddenSet.add(String(id))); } catch (_) { /* ignore */ }
+    }
+    const widgetTypeZh = { progress_bar: '进度条', gauge: '仪表', relationship_meter: '关系条', counter: '计数器', stat_block: '数值块', list: '清单', inventory_grid: '背包', timer: '倒计时' };
+    const widgetRows = allWidgets.map(w => `
+        <div class="mari-hud-item">
+            <label class="mari-hud-item-main">
+                <input type="checkbox" data-hud-widget="${esc(w.id)}" ${hiddenSet.has(String(w.id)) ? '' : 'checked'}>
+                <span>${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
+                <em>${esc(widgetTypeZh[w.type] || w.type || '')} · ${w.position === 'hud_right' ? '右侧' : '左下角'}</em>
+            </label>
+            <button type="button" class="mari-hud-edit-btn" data-hud-edit="${esc(w.id)}" title="编辑这个控件">✎</button>
+        </div>`).join('');
     return `
         <div class="mari-settings">
             <label><input type="checkbox" data-setting="enabled" ${s.enabled ? 'checked' : ''}> 🔌 总开关：启用 Marinara 全部功能（取消勾选 = 一键停用插件的一切界面与自动行为，酒馆扩展设置页里也有同一个开关）</label>
             <label><input type="checkbox" data-setting="autoInject" ${s.autoInject ? 'checked' : ''}> 自动注入分层提示词</label>
             <label><input type="checkbox" data-setting="autoProcess" ${s.autoProcess ? 'checked' : ''}> 自动解析并执行回包标签</label>
             <label><input type="checkbox" data-setting="showHud" ${s.showHud !== false ? 'checked' : ''}> 显示游戏 HUD（地图 / 数值 / 任务 / 角色卡片）</label>
+            <div class="mari-hud-manager">
+                <div class="mari-presets-head">
+                    <b>HUD 控件（选显示哪些 / 自定义）</b>
+                    <button type="button" data-mari-action="add-widget">＋ 新增控件</button>
+                </div>
+                <div class="mari-hint">勾选 = 显示在 HUD 和全屏游戏界面；取消勾选 = 只是隐藏，控件数据和存档都保留。点 ✎ 可以改标题、图标、数值、位置和内容。</div>
+                <div class="mari-hud-list">${widgetRows || '<div class="mari-hint">当前会话还没有 HUD 控件。点「＋ 新增控件」自己做一个，或在向导里让 AI 生成一套。</div>'}</div>
+                <div class="mari-hud-presets">
+                    <span>快捷添加：</span>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="bond">💗 好感 / 欲望</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="risk">⚠️ 风险值</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="timer">⏳ 倒计时</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="notes">📝 线索清单</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="bag">🎒 背包</button>
+                </div>
+            </div>
             <label><input type="checkbox" data-setting="showPanel" ${s.showPanel ? 'checked' : ''}> 显示状态面板</label>
             <label><input type="checkbox" data-setting="showStage" ${s.showStage ? 'checked' : ''}> 显示舞台层（背景 / 立绘）</label>
             <label><input type="checkbox" data-setting="autoAssets" ${s.autoAssets !== false ? 'checked' : ''}> 每回合自动生成场景图 / 战斗场景 / 人物头像（免费文生图）</label>

@@ -24,6 +24,18 @@ export function createGameUI(handlers) {
     const getSettings = () => (handlers.getSettings ? handlers.getSettings() : {}) || {};
     const getState = () => (handlers.getState ? handlers.getState() : null);
     const getChat = () => (handlers.getChat ? handlers.getChat() : []) || [];
+    // 与 ui.js 共用同一份「隐藏控件」选择（localStorage: mari.hiddenWidgets.<chatId>）
+    function hiddenSet(state) {
+        const set = new Set();
+        const chatId = state && state.chatId;
+        if (!chatId) return set;
+        try { JSON.parse(localStorage.getItem(`mari.hiddenWidgets.${chatId}`) || '[]').forEach(id => set.add(String(id))); } catch (_) { /* ignore */ }
+        return set;
+    }
+    function visibleWidgets(state) {
+        const hidden = hiddenSet(state);
+        return (((state && state.hud && state.hud.widgets) || [])).filter(w => w && !hidden.has(String(w.id)));
+    }
     const R = {
         renderWidget: handlers.renderWidget,
         renderWidgetBody: handlers.renderWidgetBody,
@@ -555,7 +567,7 @@ export function createGameUI(handlers) {
     }
 
     function cornerGroups(state) {
-        const widgets = (state && state.hud && state.hud.widgets) || [];
+        const widgets = visibleWidgets(state);
         const groups = { bond: [], foot: [], heat: [], timer: [] };
         for (const w of widgets) {
             if (!w) continue;
@@ -650,7 +662,7 @@ export function createGameUI(handlers) {
     }
 
     function syncTimers(state) {
-        const widgets = (state && state.hud && state.hud.widgets) || [];
+        const widgets = visibleWidgets(state);
         const timers = widgets.filter(w => w && w.type === 'timer');
         const ids = new Set(timers.map(w => w.id));
         for (const id of Array.from(timerRuntime.keys())) if (!ids.has(id)) timerRuntime.delete(id);
@@ -798,7 +810,7 @@ export function createGameUI(handlers) {
             }).join('') : '<div class="mari-game-pop-empty">还没有历史记录</div>';
         } else if (kind === 'bag') {
             title = '🎒 背包与物品';
-            const widgets = (state && state.hud && state.hud.widgets) || [];
+            const widgets = visibleWidgets(state);
             const bagWidgets = widgets.filter(w => w && (w.type === 'inventory_grid' || w.type === 'list'));
             if (bagWidgets.length && R.renderWidget) html += bagWidgets.map(w => R.renderWidget(w)).join('');
             const inv = (state && state.inventory) || null;

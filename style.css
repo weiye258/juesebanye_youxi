@@ -922,3 +922,18 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-master-btn.mari-master-on { background: linear-gradient(90deg, rgba(34,197,94,.38), rgba(16,185,129,.26)) !important; border: 1px solid rgba(74,222,128,.7) !important; color: #dcfce7 !important; }
 .mari-master-btn.mari-master-off { background: linear-gradient(90deg, rgba(239,68,68,.36), rgba(127,29,29,.28)) !important; border: 1px solid rgba(248,113,113,.7) !important; color: #fee2e2 !important; }
 .mari-settings-inline input:disabled { opacity: .4; }
+
+/* ─── HUD 控件管理（设置页：选择显示哪些 / 自定义） ─── */
+.mari-hud-manager { margin: 10px 0; padding: 10px; border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 10px; background: var(--white10a, rgba(255,255,255,.05)); }
+.mari-hud-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.mari-hud-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--black30a, rgba(0,0,0,.25)); border: 1px solid var(--white10a, rgba(255,255,255,.12)); }
+.mari-hud-item-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
+.mari-hud-item-main span { font-size: 0.86em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mari-hud-item-main em { font-style: normal; font-size: 0.72em; opacity: .65; margin-left: auto; white-space: nowrap; }
+.mari-hud-edit-btn { flex: none; background: var(--grey20, #2a2a2e); color: inherit; border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 0.82em; }
+.mari-hud-edit-btn:hover { background: var(--white20a, rgba(255,255,255,.2)); }
+.mari-hud-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.78em; }
+.mari-hud-presets button { background: var(--grey20, #2a2a2e); color: inherit; border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 1em; }
+.mari-hud-presets button:hover { border-color: var(--mainAccent, #7aa2f7); }
+.mari-hud-manager .mari-presets-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.mari-hud-manager .mari-presets-head button { background: #4a72b0; color: #fff; border: 0; border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 0.8em; }
