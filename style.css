@@ -4,11 +4,10 @@
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     z-index: 2147483000;
 }
-/* 手机端：避开酒馆底部输入栏 / 主题底栏，浮在它们上面 */
-@media (max-width: 760px) {
-    #mari-toolbar { left: 10px; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); }
-}
-@media (max-width: 760px) {
+/* 手机/平板：统一放到左上方（顶部图标栏下方），彻底避开底部输入栏、手机手势条和键盘 */
+@media (max-width: 1000px) {
+    #mari-toolbar { left: 10px; top: calc(68px + env(safe-area-inset-top, 0px)); bottom: auto; }
+    #mari-toolbar .mari-mode-menu { top: 38px; bottom: auto; }
     #mari-mode-btn { padding: 8px 14px; font-size: 13px; }
 }
 #mari-mode-btn {
