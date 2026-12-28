@@ -1,0 +1,276 @@
+// 全屏游戏界面 · 消息/分段播放（P3 从 src/gameui.js 拆出）
+// 负责：与酒馆聊天历史对齐当前 AI 消息 → parseGameSegments 分段 → 逐段打字机播放
+// （下一步 / 自动播放 / 选项按钮 / 生成态 / 输入框发送），以及新回复完成后的界面同步入口。
+import { esc } from '../core/dom.js';
+import { parseGameSegments, exprZh } from '../segments.js';
+import { nl2br } from './util.js';
+
+export function createPlayback(gs, deps = {}) {
+    const { handlers, getSettings, getState, getChat } = gs;
+    const { closePop, setOpen } = deps;
+
+    // ── 消息/分段播放 ──
+    function lastAiIndex() {
+        const chat = getChat();
+        for (let i = chat.length - 1; i >= 0; i--) {
+            const m = chat[i];
+            if (!m || m.is_system) continue;
+            if (m.is_user) return -1;
+            return i;
+        }
+        return -1;
+    }
+
+    function segContentLen() {
+        const seg = gs.segments[gs.activeIndex];
+        if (!seg) return 0;
+        return String(seg.content || '').length;
+    }
+
+    function segHtml(seg, limit) {
+        if (!seg) return '';
+        if (seg.type === 'narration') {
+            const c = limit == null ? seg.content : String(seg.content || '').slice(0, limit);
+            return `<div class="mari-seg narr">${nl2br(c)}</div>`;
+        }
+        if (seg.type === 'dice') {
+            return `<div class="mari-seg dice">${nl2br(seg.content)}</div>`;
+        }
+        if (seg.type === 'dialogue') {
+            const p = seg.partyType || 'main';
+            const c = limit == null ? seg.content : String(seg.content || '').slice(0, limit);
+            const expr = seg.expression ? `<em class="expr">${esc(exprZh(seg.expression))}</em>` : '';
+            const who = `<b class="who">${esc(seg.speaker)}</b>`;
+            const to = p === 'whisper' ? `<span class="to">低声对 ${esc(seg.whisperTarget || '对方')}：</span>` : '';
+            let body = '';
+            if (p === 'thought') body = `<span class="line thought">${nl2br(c)}</span>`;
+            else if (p === 'action') body = `<span class="line action">${nl2br(c)}</span>`;
+            else if (p === 'whisper') body = `<span class="line whisper">“${nl2br(c)}”</span>`;
+            else if (p === 'side') body = `<span class="line side">“${nl2br(c)}”</span>`;
+            else body = `<span class="line main">“${nl2br(c)}”</span>`;
+            return `<div class="mari-seg dlg ${esc(p)}">${who}${expr}${to}${body}</div>`;
+        }
+        return `<div class="mari-seg narr">${esc(seg.content || '')}</div>`;
+    }
+
+    function renderNarr() {
+        if (!gs.els.body) return;
+        if (gs.generating && !gs.segments.length) {
+            gs.els.body.innerHTML = `<div class="mari-seg narr mari-seg-wait">${isRoleplayMode() ? '角色正在组织回应……' : '主持人正在构思这一段……'}</div>`;
+        } else if (!gs.segments.length) {
+            gs.els.body.innerHTML = `<div class="mari-seg narr mari-seg-wait">${isRoleplayMode() ? '还没有内容 —— 直接输入你要做的事 / 要说的话，角色会立刻回应。' : '还没有内容 —— 点「下一步」让主持人开场，或直接输入你的行动。'}</div>`;
+        } else {
+            const limit = gs.typing ? gs.typedLen : null;
+            gs.els.body.innerHTML = segHtml(gs.segments[gs.activeIndex], limit);
+        }
+        gs.els.narr.classList.toggle('typing', !!gs.typing);
+        try { gs.els.body.scrollTop = gs.els.body.scrollHeight; } catch (_) { /* ignore */ }
+    }
+
+    function renderProgress() {
+        if (!gs.els.progress) return;
+        if (!gs.segments.length) { gs.els.progress.textContent = ''; return; }
+        gs.els.progress.textContent = `第 ${Math.min(gs.activeIndex + 1, gs.segments.length)} / ${gs.segments.length} 段`;
+    }
+
+    function renderChoices() {
+        if (!gs.els.choices) return;
+        if (!gs.showChoices || gs.generating) { gs.els.choices.innerHTML = ''; gs.els.choices.hidden = true; return; }
+        const chat = getChat();
+        const msg = gs.chatIdx >= 0 ? chat[gs.chatIdx] : null;
+        const choices = (msg && msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
+        let html = choices.map(c => `<button class="mari-gchoice" data-choice="${esc(c)}">${esc(c)}</button>`).join('');
+        html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? (isRoleplayMode() ? '🔄 不选，让角色继续' : '🔄 不选，让主持人继续') : (isRoleplayMode() ? '▶ 让角色继续' : '▶ 让主持人继续')}</button>`;
+        gs.els.choices.innerHTML = html;
+        gs.els.choices.hidden = false;
+    }
+
+    function stopTyping() {
+        if (gs.typeTimer) { clearInterval(gs.typeTimer); gs.typeTimer = null; }
+        gs.typing = false;
+    }
+
+    function startTyping() {
+        stopTyping();
+        if (!gs.segments.length) return;
+        gs.typing = true;
+        gs.typedLen = 0;
+        gs.showChoices = false;
+        renderNarr(); renderProgress(); renderChoices();
+        const speed = Math.max(1, Math.min(12, Math.round(Number(getSettings().typeSpeed) || 1)));
+        gs.typeTimer = setInterval(() => {
+            if (!gs.typing) return;
+            const total = segContentLen();
+            gs.typedLen += speed;
+            if (gs.typedLen >= total) { finishTyping(); return; }
+            renderNarr();
+        }, 28);
+    }
+
+    function finishTyping() {
+        stopTyping();
+        gs.typedLen = segContentLen();
+        renderNarr();
+        renderProgress();
+        if (gs.activeIndex >= gs.segments.length - 1) {
+            gs.showChoices = true;
+            renderChoices();
+            setAutoPlay(false);
+        } else if (gs.autoPlay) {
+            scheduleAutoNext();
+        }
+    }
+
+    function nextSegment() {
+        if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+        if (!gs.segments.length) {
+            if (handlers.onContinue) handlers.onContinue();
+            return;
+        }
+        if (gs.typing) { finishTyping(); return; }
+        if (gs.activeIndex < gs.segments.length - 1) {
+            gs.activeIndex += 1;
+            gs.typedLen = 0;
+            gs.showChoices = false;
+            gs.els.narr.classList.remove('collapsed');
+            const cbtn = gs.root.querySelector('[data-g="collapse"]');
+            if (cbtn) cbtn.textContent = '收起叙述';
+            startTyping();
+            return;
+        }
+        gs.showChoices = true;
+        renderChoices();
+    }
+
+    function setAutoPlay(on) {
+        gs.autoPlay = !!on;
+        if (gs.autoTimer) { clearTimeout(gs.autoTimer); gs.autoTimer = null; }
+        const btn = gs.root && gs.root.querySelector('[data-g="autoplay"]');
+        if (btn) {
+            btn.classList.toggle('on', gs.autoPlay);
+            btn.textContent = gs.autoPlay ? '⏸ 自动播放中' : '自动播放段落 ▶';
+        }
+    }
+
+    function toggleAutoPlay() {
+        if (gs.autoPlay) { setAutoPlay(false); return; }
+        setAutoPlay(true);
+        if (gs.typing) { finishTyping(); return; }
+        if (gs.activeIndex < gs.segments.length - 1) scheduleAutoNext(120);
+        else finishTyping();
+    }
+
+    function scheduleAutoNext(delay0) {
+        if (gs.autoTimer) clearTimeout(gs.autoTimer);
+        const delay = Math.max(0, Number(delay0 != null ? delay0 : getSettings().autoPlayDelay) || 900);
+        gs.autoTimer = setTimeout(() => {
+            gs.autoTimer = null;
+            if (!gs.autoPlay || !gs.opened || gs.generating) return;
+            if (gs.typing) { finishTyping(); return; }
+            if (gs.activeIndex < gs.segments.length - 1) nextSegment();
+            else setAutoPlay(false);
+        }, delay);
+    }
+
+    /**
+     * 与当前聊天对齐：
+     *  opts.playLatest=true → 载入最新一条主持人消息并从第 1 段开始打字（新回合/开场）；
+     *  否则：同一条消息只做增量刷新（标签被剥离 / 选项变化 / 资产更新），不打断正在播的段。
+     */
+    function syncFromChat(opts = {}) {
+        if (!gs.opened) return;
+        const chat = getChat();
+        const idx = lastAiIndex();
+        if (idx < 0) {
+            gs.chatIdx = -1; gs.segments = []; gs.activeIndex = 0; gs.typedLen = 0;
+            stopTyping(); gs.showChoices = false;
+            renderNarr(); renderProgress(); renderChoices();
+            return;
+        }
+        const srcMsg = chat[idx];
+        // 普通聊天正文是干净的（不含 [main]/[smug]）；全屏叙述界面优先用保存下来的标准台词标签源文本分段
+        const mes = String((srcMsg && srcMsg.extra && srcMsg.extra.mariStageText) || (srcMsg && srcMsg.mes) || '');
+        // 静态载入（刚打开界面 / 重新打开）：直接显示最后一段并把选项亮出来，不重播打字机
+        if (opts.static === true && (gs.chatIdx !== idx || opts.playLatest !== true)) {
+            gs.chatIdx = idx;
+            gs.segments = parseGameSegments(mes);
+            gs.activeIndex = Math.max(0, gs.segments.length - 1);
+            while (gs.activeIndex > 0 && gs.segments[gs.activeIndex] && gs.segments[gs.activeIndex].type === 'dice') gs.activeIndex -= 1; // 静态载入不把末尾骰子段当唯一内容
+            gs.typedLen = segContentLen();
+            stopTyping();
+            setAutoPlay(false);
+            gs.showChoices = gs.segments.length > 0;
+            renderNarr(); renderProgress(); renderChoices();
+            return;
+        }
+        const fresh = opts.playLatest === true || gs.chatIdx !== idx;
+        if (!fresh) {
+            const nextSegs = parseGameSegments(mes);
+            const changed = nextSegs.length !== gs.segments.length || nextSegs.some((s, i) => !gs.segments[i] || s.type !== gs.segments[i].type || s.content !== gs.segments[i].content || s.speaker !== gs.segments[i].speaker || s.partyType !== gs.segments[i].partyType || s.expression !== gs.segments[i].expression);
+            if (changed) {
+                gs.segments = nextSegs;
+                if (gs.activeIndex >= gs.segments.length) gs.activeIndex = Math.max(0, gs.segments.length - 1);
+                if (!gs.typing) renderNarr();
+                renderProgress();
+            }
+            renderChoices();
+            return;
+        }
+        gs.chatIdx = idx;
+        gs.segments = parseGameSegments(mes);
+        gs.activeIndex = 0;
+        gs.typedLen = 0;
+        gs.showChoices = false;
+        setAutoPlay(false);
+        closePop();
+        if (gs.segments.length) startTyping();
+        else { stopTyping(); renderNarr(); renderProgress(); renderChoices(); }
+    }
+
+    /** 新回复解析完成后调用（index.js processReply 末尾） */
+    function onMessageProcessed(chatId) {
+        const st = getState();
+        if (!st || (st.mode !== 'game' && st.mode !== 'roleplay') || !st.chatId || st.chatId !== chatId) return;
+        const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
+        if (wantOpen && !gs.opened) setOpen(true);
+        if (gs.opened) syncFromChat({ playLatest: true });
+    }
+
+    function isRoleplayMode() {
+        const st = getState();
+        return !!(st && st.mode === 'roleplay');
+    }
+
+    function setGenerating(on) {
+        gs.generating = !!on;
+        if (gs.els.gen) {
+            gs.els.gen.hidden = !gs.generating;
+            gs.els.gen.textContent = isRoleplayMode() ? '角色正在回应…' : '主持人正在写…';
+        }
+        const ib = gs.root && gs.root.querySelector('[data-g="interrupt"]');
+        if (ib) ib.hidden = !gs.generating;
+        const nb = gs.root && gs.root.querySelector('[data-g="next"]');
+        if (nb) nb.disabled = gs.generating;
+        if (gs.generating) {
+            gs.showChoices = false;
+            setAutoPlay(false);
+            renderChoices();
+        }
+        renderNarr();
+        renderProgress();
+    }
+
+    function submitInput() {
+        if (!gs.els.input) return;
+        const t = String(gs.els.input.value || '').trim();
+        if (!t || gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+        gs.els.input.value = '';
+        if (handlers.onPlayerText) handlers.onPlayerText(t);
+    }
+
+    return {
+        lastAiIndex, segContentLen, segHtml, renderNarr, renderProgress, renderChoices, stopTyping, startTyping,
+        finishTyping, nextSegment, setAutoPlay, toggleAutoPlay, scheduleAutoNext, syncFromChat, onMessageProcessed,
+        isRoleplayMode, setGenerating, submitInput,
+    };
+}

@@ -1,4 +1,3 @@
-import { esc } from './core/dom.js';
 // 原版 Marinara 风格的全屏游戏界面（对齐 7860 原版「我和秀兰的隐奸之旅」的布局与交互）：
 //   左上：天数·时段·地点 pills + 节点地图（锁定 / 再生成 / 缩小 / 放大）
 //   右上/右侧：角色资料气泡 + 退出；四角 HUD 图标 ❤️📍🔥⏱️（点开看对应控件）
@@ -6,23 +5,29 @@ import { esc } from './core/dom.js';
 //   按钮行：[记录][背包][战斗][收起叙述][⋯ 设置]  |  [打断(生成中)] [自动播放段落 ▶] [下一步]
 //   最底：可直接输入行动 / 台词的输入框
 // 数据来源：同一套 state（服务端 /state、/turn/process 返回），历史仍由酒馆群聊 jsonl 记录。
-import { parseGameSegments, exprZh } from './segments.js';
 import { createDefaultScheduleWidget } from './schedule.js';
 import { makeDraggable } from './draggable.js';
 import { createGameState } from './gameui/state.js';
 import { createHudView } from './gameui/hud-view.js';
+import { createPlayback } from './gameui/playback.js';
+import { createModals } from './gameui/modals.js';
 
-import { nl2br } from './gameui/util.js';
 
 export function createGameUI(handlers) {
     // 运行态（root/els/opened/lastState/播放状态/计时器等）集中在 src/gameui/state.js 的 gs 对象里，
     // 子模块 hud-view / playback / modals 与主闭包共用同一个 gs。
     const gs = createGameState(handlers);
-    const { getSettings, getState, getChat, visibleWidgets, R } = gs;
+    const { getState } = gs;
 
     // HUD 数据渲染 + 角落弹层已拆到 src/gameui/hud-view.js（P3）
     const hudView = createHudView(gs);
     const { applyMapZoom, cornerGroups, renderPills, renderMapBox, renderCorners, renderBubble, renderStage, syncTimers, tickTimers, openPop, closePop, renderPop } = hudView;
+
+    // 分段播放与弹窗已拆到 src/gameui/{playback,modals}.js（P3）
+    const playback = createPlayback(gs, { closePop, setOpen: (...a) => setOpen(...a) });
+    const { renderNarr, renderProgress, renderChoices, stopTyping, finishTyping, setAutoPlay, nextSegment, toggleAutoPlay, syncFromChat, onMessageProcessed, isRoleplayMode, setGenerating, submitInput } = playback;
+    const modals = createModals(gs, { segHtml: playback.segHtml });
+    const { openModal, closeModal } = modals;
 
     // 当前会话还没有作息调度台时：点 🕒 直接自动建一个（套好当前角色与默认作息），不用先手配 JSON
     function addScheduleForCurrentChat() {
@@ -289,368 +294,8 @@ export function createGameUI(handlers) {
 
     function isOpen() { return gs.opened; }
 
-    // ── 消息/分段播放 ──
-    function lastAiIndex() {
-        const chat = getChat();
-        for (let i = chat.length - 1; i >= 0; i--) {
-            const m = chat[i];
-            if (!m || m.is_system) continue;
-            if (m.is_user) return -1;
-            return i;
-        }
-        return -1;
-    }
-
-    function segContentLen() {
-        const seg = gs.segments[gs.activeIndex];
-        if (!seg) return 0;
-        return String(seg.content || '').length;
-    }
-
-    function segHtml(seg, limit) {
-        if (!seg) return '';
-        if (seg.type === 'narration') {
-            const c = limit == null ? seg.content : String(seg.content || '').slice(0, limit);
-            return `<div class="mari-seg narr">${nl2br(c)}</div>`;
-        }
-        if (seg.type === 'dice') {
-            return `<div class="mari-seg dice">${nl2br(seg.content)}</div>`;
-        }
-        if (seg.type === 'dialogue') {
-            const p = seg.partyType || 'main';
-            const c = limit == null ? seg.content : String(seg.content || '').slice(0, limit);
-            const expr = seg.expression ? `<em class="expr">${esc(exprZh(seg.expression))}</em>` : '';
-            const who = `<b class="who">${esc(seg.speaker)}</b>`;
-            const to = p === 'whisper' ? `<span class="to">低声对 ${esc(seg.whisperTarget || '对方')}：</span>` : '';
-            let body = '';
-            if (p === 'thought') body = `<span class="line thought">${nl2br(c)}</span>`;
-            else if (p === 'action') body = `<span class="line action">${nl2br(c)}</span>`;
-            else if (p === 'whisper') body = `<span class="line whisper">“${nl2br(c)}”</span>`;
-            else if (p === 'side') body = `<span class="line side">“${nl2br(c)}”</span>`;
-            else body = `<span class="line main">“${nl2br(c)}”</span>`;
-            return `<div class="mari-seg dlg ${esc(p)}">${who}${expr}${to}${body}</div>`;
-        }
-        return `<div class="mari-seg narr">${esc(seg.content || '')}</div>`;
-    }
-
-    function renderNarr() {
-        if (!gs.els.body) return;
-        if (gs.generating && !gs.segments.length) {
-            gs.els.body.innerHTML = `<div class="mari-seg narr mari-seg-wait">${isRoleplayMode() ? '角色正在组织回应……' : '主持人正在构思这一段……'}</div>`;
-        } else if (!gs.segments.length) {
-            gs.els.body.innerHTML = `<div class="mari-seg narr mari-seg-wait">${isRoleplayMode() ? '还没有内容 —— 直接输入你要做的事 / 要说的话，角色会立刻回应。' : '还没有内容 —— 点「下一步」让主持人开场，或直接输入你的行动。'}</div>`;
-        } else {
-            const limit = gs.typing ? gs.typedLen : null;
-            gs.els.body.innerHTML = segHtml(gs.segments[gs.activeIndex], limit);
-        }
-        gs.els.narr.classList.toggle('typing', !!gs.typing);
-        try { gs.els.body.scrollTop = gs.els.body.scrollHeight; } catch (_) { /* ignore */ }
-    }
-
-    function renderProgress() {
-        if (!gs.els.progress) return;
-        if (!gs.segments.length) { gs.els.progress.textContent = ''; return; }
-        gs.els.progress.textContent = `第 ${Math.min(gs.activeIndex + 1, gs.segments.length)} / ${gs.segments.length} 段`;
-    }
-
-    function renderChoices() {
-        if (!gs.els.choices) return;
-        if (!gs.showChoices || gs.generating) { gs.els.choices.innerHTML = ''; gs.els.choices.hidden = true; return; }
-        const chat = getChat();
-        const msg = gs.chatIdx >= 0 ? chat[gs.chatIdx] : null;
-        const choices = (msg && msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
-        let html = choices.map(c => `<button class="mari-gchoice" data-choice="${esc(c)}">${esc(c)}</button>`).join('');
-        html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? (isRoleplayMode() ? '🔄 不选，让角色继续' : '🔄 不选，让主持人继续') : (isRoleplayMode() ? '▶ 让角色继续' : '▶ 让主持人继续')}</button>`;
-        gs.els.choices.innerHTML = html;
-        gs.els.choices.hidden = false;
-    }
-
-    function stopTyping() {
-        if (gs.typeTimer) { clearInterval(gs.typeTimer); gs.typeTimer = null; }
-        gs.typing = false;
-    }
-
-    function startTyping() {
-        stopTyping();
-        if (!gs.segments.length) return;
-        gs.typing = true;
-        gs.typedLen = 0;
-        gs.showChoices = false;
-        renderNarr(); renderProgress(); renderChoices();
-        const speed = Math.max(1, Math.min(12, Math.round(Number(getSettings().typeSpeed) || 1)));
-        gs.typeTimer = setInterval(() => {
-            if (!gs.typing) return;
-            const total = segContentLen();
-            gs.typedLen += speed;
-            if (gs.typedLen >= total) { finishTyping(); return; }
-            renderNarr();
-        }, 28);
-    }
-
-    function finishTyping() {
-        stopTyping();
-        gs.typedLen = segContentLen();
-        renderNarr();
-        renderProgress();
-        if (gs.activeIndex >= gs.segments.length - 1) {
-            gs.showChoices = true;
-            renderChoices();
-            setAutoPlay(false);
-        } else if (gs.autoPlay) {
-            scheduleAutoNext();
-        }
-    }
-
-    function nextSegment() {
-        if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
-        if (!gs.segments.length) {
-            if (handlers.onContinue) handlers.onContinue();
-            return;
-        }
-        if (gs.typing) { finishTyping(); return; }
-        if (gs.activeIndex < gs.segments.length - 1) {
-            gs.activeIndex += 1;
-            gs.typedLen = 0;
-            gs.showChoices = false;
-            gs.els.narr.classList.remove('collapsed');
-            const cbtn = gs.root.querySelector('[data-g="collapse"]');
-            if (cbtn) cbtn.textContent = '收起叙述';
-            startTyping();
-            return;
-        }
-        gs.showChoices = true;
-        renderChoices();
-    }
-
-    function setAutoPlay(on) {
-        gs.autoPlay = !!on;
-        if (gs.autoTimer) { clearTimeout(gs.autoTimer); gs.autoTimer = null; }
-        const btn = gs.root && gs.root.querySelector('[data-g="autoplay"]');
-        if (btn) {
-            btn.classList.toggle('on', gs.autoPlay);
-            btn.textContent = gs.autoPlay ? '⏸ 自动播放中' : '自动播放段落 ▶';
-        }
-    }
-
-    function toggleAutoPlay() {
-        if (gs.autoPlay) { setAutoPlay(false); return; }
-        setAutoPlay(true);
-        if (gs.typing) { finishTyping(); return; }
-        if (gs.activeIndex < gs.segments.length - 1) scheduleAutoNext(120);
-        else finishTyping();
-    }
-
-    function scheduleAutoNext(delay0) {
-        if (gs.autoTimer) clearTimeout(gs.autoTimer);
-        const delay = Math.max(0, Number(delay0 != null ? delay0 : getSettings().autoPlayDelay) || 900);
-        gs.autoTimer = setTimeout(() => {
-            gs.autoTimer = null;
-            if (!gs.autoPlay || !gs.opened || gs.generating) return;
-            if (gs.typing) { finishTyping(); return; }
-            if (gs.activeIndex < gs.segments.length - 1) nextSegment();
-            else setAutoPlay(false);
-        }, delay);
-    }
-
-    /**
-     * 与当前聊天对齐：
-     *  opts.playLatest=true → 载入最新一条主持人消息并从第 1 段开始打字（新回合/开场）；
-     *  否则：同一条消息只做增量刷新（标签被剥离 / 选项变化 / 资产更新），不打断正在播的段。
-     */
-    function syncFromChat(opts = {}) {
-        if (!gs.opened) return;
-        const chat = getChat();
-        const idx = lastAiIndex();
-        if (idx < 0) {
-            gs.chatIdx = -1; gs.segments = []; gs.activeIndex = 0; gs.typedLen = 0;
-            stopTyping(); gs.showChoices = false;
-            renderNarr(); renderProgress(); renderChoices();
-            return;
-        }
-        const srcMsg = chat[idx];
-        // 普通聊天正文是干净的（不含 [main]/[smug]）；全屏叙述界面优先用保存下来的标准台词标签源文本分段
-        const mes = String((srcMsg && srcMsg.extra && srcMsg.extra.mariStageText) || (srcMsg && srcMsg.mes) || '');
-        // 静态载入（刚打开界面 / 重新打开）：直接显示最后一段并把选项亮出来，不重播打字机
-        if (opts.static === true && (gs.chatIdx !== idx || opts.playLatest !== true)) {
-            gs.chatIdx = idx;
-            gs.segments = parseGameSegments(mes);
-            gs.activeIndex = Math.max(0, gs.segments.length - 1);
-            while (gs.activeIndex > 0 && gs.segments[gs.activeIndex] && gs.segments[gs.activeIndex].type === 'dice') gs.activeIndex -= 1; // 静态载入不把末尾骰子段当唯一内容
-            gs.typedLen = segContentLen();
-            stopTyping();
-            setAutoPlay(false);
-            gs.showChoices = gs.segments.length > 0;
-            renderNarr(); renderProgress(); renderChoices();
-            return;
-        }
-        const fresh = opts.playLatest === true || gs.chatIdx !== idx;
-        if (!fresh) {
-            const nextSegs = parseGameSegments(mes);
-            const changed = nextSegs.length !== gs.segments.length || nextSegs.some((s, i) => !gs.segments[i] || s.type !== gs.segments[i].type || s.content !== gs.segments[i].content || s.speaker !== gs.segments[i].speaker || s.partyType !== gs.segments[i].partyType || s.expression !== gs.segments[i].expression);
-            if (changed) {
-                gs.segments = nextSegs;
-                if (gs.activeIndex >= gs.segments.length) gs.activeIndex = Math.max(0, gs.segments.length - 1);
-                if (!gs.typing) renderNarr();
-                renderProgress();
-            }
-            renderChoices();
-            return;
-        }
-        gs.chatIdx = idx;
-        gs.segments = parseGameSegments(mes);
-        gs.activeIndex = 0;
-        gs.typedLen = 0;
-        gs.showChoices = false;
-        setAutoPlay(false);
-        closePop();
-        if (gs.segments.length) startTyping();
-        else { stopTyping(); renderNarr(); renderProgress(); renderChoices(); }
-    }
-
-    /** 新回复解析完成后调用（index.js processReply 末尾） */
-    function onMessageProcessed(chatId) {
-        const st = getState();
-        if (!st || (st.mode !== 'game' && st.mode !== 'roleplay') || !st.chatId || st.chatId !== chatId) return;
-        const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
-        if (wantOpen && !gs.opened) setOpen(true);
-        if (gs.opened) syncFromChat({ playLatest: true });
-    }
-
-    function isRoleplayMode() {
-        const st = getState();
-        return !!(st && st.mode === 'roleplay');
-    }
-
-    function setGenerating(on) {
-        gs.generating = !!on;
-        if (gs.els.gen) {
-            gs.els.gen.hidden = !gs.generating;
-            gs.els.gen.textContent = isRoleplayMode() ? '角色正在回应…' : '主持人正在写…';
-        }
-        const ib = gs.root && gs.root.querySelector('[data-g="interrupt"]');
-        if (ib) ib.hidden = !gs.generating;
-        const nb = gs.root && gs.root.querySelector('[data-g="next"]');
-        if (nb) nb.disabled = gs.generating;
-        if (gs.generating) {
-            gs.showChoices = false;
-            setAutoPlay(false);
-            renderChoices();
-        }
-        renderNarr();
-        renderProgress();
-    }
-
-    function submitInput() {
-        if (!gs.els.input) return;
-        const t = String(gs.els.input.value || '').trim();
-        if (!t || gs.generating || (handlers.isBusy && handlers.isBusy())) return;
-        gs.els.input.value = '';
-        if (handlers.onPlayerText) handlers.onPlayerText(t);
-    }
 
 
-    // ── 弹窗：记录 / 背包 / 角色 ──
-    function openModal(kind) {
-        gs.modalKind = kind;
-        const state = gs.lastState || getState();
-        let title = '';
-        let html = '';
-        if (kind === 'log') {
-            title = '📜 记录（每一轮都可以重新生成 / 删除）';
-            if (gs.histConfirm) { clearTimeout(gs.histConfirm.timer); gs.histConfirm = null; }
-            // 先向服务端问哪些消息序号存过数值快照（异步，拿到后刷新弹窗内容）
-            if (gs.histSnapKeys === null) {
-                gs.histSnapKeys = [];
-                if (handlers.onSnapKeys) {
-                    Promise.resolve(handlers.onSnapKeys()).then(keys => {
-                        gs.histSnapKeys = (Array.isArray(keys) ? keys : []).map(Number);
-                        if (gs.modalKind === 'log' && gs.els.modal && !gs.els.modal.hidden) openModal('log');
-                    }).catch(() => { /* ignore */ });
-                }
-            }
-            const chat = getChat();
-            // 按「一轮」整理：玩家消息（可选）+ 主持人的旁白 = 一轮
-            const rounds = [];
-            let pendingUser = null;
-            chat.forEach((m, i) => {
-                if (!m || m.is_system) return;
-                const text = String(m.mes || '').trim();
-                if (!text) return;
-                if (m.is_user) {
-                    if (pendingUser) rounds.push({ user: pendingUser, aiIndex: -1, startIndex: pendingUser.index });
-                    pendingUser = { index: i, content: text };
-                    return;
-                }
-                rounds.push({ user: pendingUser, aiIndex: i, startIndex: pendingUser ? pendingUser.index : i });
-                pendingUser = null;
-            });
-            if (pendingUser) rounds.push({ user: pendingUser, aiIndex: -1, startIndex: pendingUser.index });
-            html = '<div class="mari-hist-tip">「🔄 重新生成这一轮」= 删掉这一轮及之后、把好感 / 欲望 / 时间 / 地图等数值退回这一轮之前，再用同样的输入让主持人重写；「🗑 删除这一轮及之后」只删不写。两个按钮都要再点一次确认。旧记录（没存过数值快照的）只删文字、不回退数值。</div>';
-            html += rounds.length ? rounds.map((r, ri) => {
-                const num = ri + 1;
-                const chatMsg = r.aiIndex >= 0 ? chat[r.aiIndex] : null;
-                const segs = chatMsg ? parseGameSegments(String(chatMsg.mes || '')) : [];
-                let body = '';
-                if (r.user) {
-                    const ch = /^\[choice\s*[:：]\s*([\s\S]*?)\]\s*$/i.exec(r.user.content);
-                    body += `<div class="mari-hist user"><b>${ch ? '你的选择' : '你的行动'}</b><p>${nl2br(ch ? ch[1].trim() : r.user.content)}</p></div>`;
-                }
-                if (chatMsg) body += `<div class="mari-hist ai"><b>旁白 / 主持人</b>${segs.length ? segs.map(s => segHtml(s, null)).join('') : `<p>${nl2br(String(chatMsg.mes || ''))}</p>`}</div>`;
-                const snapKey = r.aiIndex >= 0 ? r.aiIndex : r.startIndex;
-                const hasSnap = Array.isArray(gs.histSnapKeys) && gs.histSnapKeys.indexOf(snapKey) >= 0;
-                const badge = hasSnap ? '' : '<span class="mari-hist-nosnap" title="这一轮是在加数值快照之前玩的：删除 / 重新生成只改聊天记录，好感、欲望、时间、地图等数值不会回退">旧记录·无快照</span>';
-                const regen = r.aiIndex >= 0
-                    ? `<button type="button" class="mari-hist-btn regen" data-hist-act="regen" data-has-snap="${hasSnap ? 1 : 0}" data-ai-index="${r.aiIndex}" data-start-index="${r.startIndex}" title="删掉这一轮及之后、把数值退回这一轮之前，再用同样的输入让主持人重写">🔄 重新生成这一轮</button>`
-                    : '';
-                const del = `<button type="button" class="mari-hist-btn del" data-hist-act="delete" data-has-snap="${hasSnap ? 1 : 0}" data-ai-index="${r.aiIndex}" data-start-index="${r.startIndex}" title="删除这一轮及之后的所有记录（数值回退到这一轮之前）">🗑 删除这一轮及之后</button>`;
-                return `<div class="mari-hist-round" data-start="${r.startIndex}" data-ai="${r.aiIndex}"><div class="mari-hist-round-head"><span>第 ${num} 轮${badge}</span><span class="mari-hist-round-acts">${regen}${del}</span></div>${body}</div>`;
-            }).join('') : '<div class="mari-game-pop-empty">还没有历史记录</div>';
-        } else if (kind === 'bag') {
-            title = '🎒 背包与物品';
-            const widgets = visibleWidgets(state);
-            const bagWidgets = widgets.filter(w => w && (w.type === 'inventory_grid' || w.type === 'list'));
-            if (bagWidgets.length && R.renderWidget) html += bagWidgets.map(w => R.renderWidget(w, state)).join('');
-            const inv = (state && state.inventory) || null;
-            if (Array.isArray(inv) && inv.length) {
-                html += `<div class="mari-game-pop-list">${inv.map(it => `<div class="mari-game-pop-row"><b>${esc(typeof it === 'string' ? it : (it.name || it.item || JSON.stringify(it)))}</b>${it && it.qty != null ? `<span>×${esc(it.qty)}</span>` : ''}</div>`).join('')}</div>`;
-            }
-            const coins = (state && state.coins) || {};
-            if (coins && typeof coins === 'object' && Object.keys(coins).length) {
-                html += `<div class="mari-game-pop-list">${Object.entries(coins).map(([k, v]) => `<div class="mari-game-pop-row"><b>💰 ${esc(k)}</b><span>${esc(v)}</span></div>`).join('')}</div>`;
-            }
-            if (!html) html = '<div class="mari-game-pop-empty">背包是空的（主持人用 [widget: id, add: "物品"] 更新列表类控件，或开启完整骰子模式后有正式背包）</div>';
-        } else if (kind === 'chars') {
-            title = '👤 角色资料 · 任务 · 时钟';
-            html += '<div style="margin:0 0 8px"><button type="button" class="mari-game-char-edit" data-g="edit-chars" style="padding:6px 12px;border-radius:8px;border:1px solid #6b5638;background:#2b2418;color:#ffd58a;cursor:pointer">✎ 手动改角色资料（关系 / 好感 / 心情 / 衣着 / 内心）</button></div>';
-            if (R.renderCharCards) html += R.renderCharCards(state) || '';
-            if (R.renderQuestCard) html += R.renderQuestCard(state) || '';
-            if (R.renderClocks) html += R.renderClocks(state) || '';
-            const whispers = ((state && state.journal && state.journal.whispers) || []).slice(-8).reverse();
-            if (whispers.length) {
-                html += `<div class="mari-game-pop-list">${whispers.map(w => `<div class="mari-game-pop-row"><b>🤫 → ${esc(w.target)}</b><span>${esc(w.text)}</span></div>`).join('')}</div>`;
-            }
-            if (!html) html = '<div class="mari-game-pop-empty">还没有角色资料（主持人用 [char: …] / [bond: …] 更新后会出现）</div>';
-            // 世界里的 NPC 与自动生成的头像（没进「在场角色追踪」也能在这里看到）
-            const worldNpcs = ((state && state.world && state.world.npcs) || []).filter(n => n && n.name);
-            if (worldNpcs.length) {
-                const ROLE_ZH = { merchant: '商人', quest_giver: '委托人', ally: '盟友', antagonist: '对手', neutral: '中立', other: '其他' };
-                html += `<div class="mari-game-npc-list"><div class="mari-hud-card-title">🧑‍🤝‍🧑 登场 / 已知人物（${worldNpcs.length}）</div>${worldNpcs.map(n => `
-                    <div class="mari-game-npc">
-                        ${n.avatarUrl ? `<span class="mari-game-npc-face" style="background-image:url('${esc(n.avatarUrl).replace(/'/g, '%27')}')"></span>` : `<span class="mari-game-npc-face empty">${esc(String(n.name).slice(0, 1))}</span>`}
-                        <span class="mari-game-npc-info"><b>${esc(n.name)}</b>${n.role ? `<i>${esc(ROLE_ZH[n.role] || n.role)}</i>` : ''}${n.description ? `<span>${esc(String(n.description).slice(0, 60))}</span>` : ''}</span>
-                    </div>`).join('')}</div>`;
-            }
-        }
-        gs.els.mtitle.textContent = title;
-        gs.els.mbody.innerHTML = html;
-        gs.els.modal.hidden = false;
-        if (gs.modalDrag) gs.modalDrag.restore();
-    }
-    function closeModal() {
-        gs.modalKind = '';
-        gs.histSnapKeys = null;
-        if (gs.els.modal) gs.els.modal.hidden = true;
-    }
 
     // ── 数据更新入口（ui.render 被调用时同步触发）──
     function update(state) {
