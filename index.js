@@ -82,6 +82,11 @@ import { applyTheme } from './src/ui/theme.js';
 import { esc } from './src/core/dom.js';
 import { disableLegacyAndEnableCopy, hasDuplicateInstances } from './src/core/conflict.js';
 import { rt } from './src/state/store.js';
+import { showDuoConflictModal } from './src/core/conflict-modal.js';
+import { applySettingsMigrations } from './src/core/settings-migrate.js';
+import { nextTurnPrompt, playerTurnPrompt, roleplayTurnPrompt, roleplayContinuePrompt, mapRegenPrompt, combatPrompt } from './src/domains/prompts.js';
+import { stripInjected, messageText, gmGroupNudge, stripKnownTagsFallback, hasRawExecTags, extractFallbackChoices } from './src/domains/tags.js';
+import { createLlmLog } from './src/domains/llm-log.js';
 
 const ctx = getContext();
 if (!extension_settings || typeof extension_settings !== 'object') extension_settings = {};
@@ -110,66 +115,15 @@ if (!eventSource || !event_types) {
     throw new Error('eventSource missing');
 }
 // ─── 双实例冲突（原版 marinara-engine 没停用，和副本同时在跑）───────────────────────────
-// 两个扩展都会往 body 挂 #mari-toolbar / #mari-panel / #mari-game / #mari-game-toggle 这批同名 id，
-// 浏览器 getElementById 只认先挂载的那个：典型症状就是退出全屏游戏界面后，点「🎮 游戏界面」没反应。
-// 处理方式：副本发现原版已经挂载（或启动后数到两套 DOM）时，不再挂自己的界面，只弹一个「一键停用原版」的提示。
-let yyConflictShown = false;
-function showDuoConflictModal() {
-    if (yyConflictShown) return;
-    yyConflictShown = true;
-    console.warn('[yanyuantai] 检测到原版 marinara-engine 与副本同时启用（两套同名 DOM 会互相干扰），已暂停副本界面挂载');
-    const paint = () => {
-        if (document.getElementById('yanyuantai-conflict')) return;
-        const box = document.createElement('div');
-        box.id = 'yanyuantai-conflict';
-        box.style.cssText = 'position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(4,6,16,.74);backdrop-filter:blur(8px);font-family:system-ui,"Microsoft YaHei","PingFang SC",sans-serif;';
-        box.innerHTML = `<div style="width:min(520px,100%);padding:22px 24px;border-radius:18px;background:linear-gradient(165deg,rgba(26,30,64,.98),rgba(9,11,26,.99));border:1px solid rgba(140,160,255,.35);box-shadow:0 24px 80px rgba(0,0,0,.6),0 0 60px -20px #6d8bff;color:#eef1ff;">
-            <div style="font-size:12px;letter-spacing:.18em;color:#8fa2ff;font-weight:700;">YANYUANTAI · 冲突提示</div>
-            <div style="margin:8px 0 10px;font-size:19px;font-weight:800;">检测到两个 Marinara 在同时运行</div>
-            <div style="font-size:13px;line-height:1.75;color:#c3cbe8;">
-                原版 <b style="color:#fff;">Marinara Engine (RP + GM)</b> 和副本 <b style="color:#fff;">言渊台 · Marinara 重构版</b> 都处于启用状态。<br>
-                两套界面会抢占同一个悬浮按钮和全屏游戏窗口，所以会出现「退出游戏界面后，点 🎮 游戏界面进不去」。<br><br>
-                推荐只保留<b style="color:#fff;">言渊台副本</b>（新皮肤与后续重构都在它这边）。点下面按钮后，原版会被放进「已停用」列表（不会删除，随时可在扩展管理里重新勾选），页面自动刷新。
-            </div>
-            <div id="yanyuantai-conflict-note" style="display:none;margin-top:10px;font-size:12px;line-height:1.6;color:#ffb4c0;"></div>
-            <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap;">
-                <button type="button" id="yanyuantai-conflict-later" style="padding:8px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:#c3cbe8;font-size:13px;cursor:pointer;">暂不处理，继续用原版</button>
-                <button type="button" id="yanyuantai-conflict-fix" style="padding:8px 16px;border-radius:10px;border:1px solid transparent;background:linear-gradient(135deg,#5b7cff,#9a6bff 55%,#35e0c2);color:#080b18;font-size:13px;font-weight:800;cursor:pointer;">停用原版 · 启用言渊台（刷新页面）</button>
-            </div>
-        </div>`;
-        document.body.appendChild(box);
-        const note = box.querySelector('#yanyuantai-conflict-note');
-        box.querySelector('#yanyuantai-conflict-later').addEventListener('click', () => box.remove());
-        const fixBtn = box.querySelector('#yanyuantai-conflict-fix');
-        fixBtn.addEventListener('click', async () => {
-            fixBtn.disabled = true;
-            fixBtn.style.opacity = '.7';
-            fixBtn.textContent = '正在保存设置…';
-            try {
-                disableLegacyAndEnableCopy(extension_settings);
-                if (typeof saveSettingsNow === 'function') await saveSettingsNow();
-                if (typeof saveSettingsDebounced === 'function') saveSettingsDebounced();
-            } catch (err) {
-                console.warn('[yanyuantai] 保存冲突修复设置失败', err);
-                note.style.display = '';
-                note.textContent = '保存设置失败：' + (err && err.message ? err.message : err) + '。也可以手动到酒馆「扩展 → 管理扩展」里取消勾选 Marinara Engine (RP + GM)，再刷新页面。';
-                fixBtn.disabled = false;
-                fixBtn.style.opacity = '';
-                fixBtn.textContent = '停用原版 · 启用言渊台（刷新页面）';
-                return;
-            }
-            fixBtn.textContent = '已保存，正在刷新…';
-            // 留一点时间让 debounced 保存也落盘（若 saveSettings 当时还没 ready，会走防抖路径）
-            setTimeout(() => location.reload(), 1600);
-        });
-    };
-    if (document.body) paint(); else document.addEventListener('DOMContentLoaded', paint, { once: true });
+// 弹框与一键停用逻辑在 src/core/conflict-modal.js；这里绑定本文件的酒馆依赖
+function openDuoConflictModal() {
+    showDuoConflictModal({ extension_settings, saveSettingsNow, saveSettingsDebounced });
 }
 
 // 副本加载时如果原版已经先挂载了界面（原版 loading_order 更小，正常都会先到），直接停在这里：
 // 后续的 createUI / gameUI.mount / 事件注册全部不执行，避免产生第二套同名 DOM。
 if (document.getElementById('mari-toolbar') || document.getElementById('mari-game')) {
-    showDuoConflictModal();
+    openDuoConflictModal();
     throw new Error('yanyuantai: 原版 marinara-engine 正在运行，已暂停本副本挂载（请停用原版后刷新）');
 }
 
@@ -183,68 +137,12 @@ if (!extension_settings[MODULE] || typeof extension_settings[MODULE] !== 'object
 }
 const savedExtSettings = extension_settings[MODULE] || {};
 const settings = extension_settings[MODULE] = Object.assign({}, DEFAULT_SETTINGS, savedExtSettings);
+rt.settings = settings;
 // 应用界面皮肤（在挂载任何 UI 之前先写 <html data-yy-theme>，避免首屏闪烁）
 try { applyTheme(settings.uiTheme); } catch (_) { /* ignore */ }
 settings.presetWidgets = Array.isArray(savedExtSettings.presetWidgets) ? savedExtSettings.presetWidgets.slice() : [];
-// 扮演模式不再硬编码字数上限：旧版默认的 600 tokens 迁成 0（不限制，跟随酒馆 / 模型自己的回复长度；篇幅交给提示词控制）。
-if (!settings.roleplayReplyUnlimitedMigrated) {
-    if (Number(settings.roleplayReplyTokens) === 600 || settings.roleplayReplyTokens == null) settings.roleplayReplyTokens = 0;
-    settings.roleplayReplyUnlimitedMigrated = true;
-    try { if (typeof saveSettingsDebounced === 'function') saveSettingsDebounced(); } catch (_) { /* ignore */ }
-}
-// 预置控件库首次迁移：把插件内置的通用控件（风险值 / 背包 / 好感欲望 / 倒计时 / 线索 / 家庭户型图 / 节点地图）放进库，不等聊天记录。
-if (!settings.presetWidgetsSeeded) {
-    const seenKeys = new Set(settings.presetWidgets.map(w => `${String((w && w.type) || '')}|${String((w && (w.label || w.id)) || '').trim()}`));
-    const seenIds = new Set(settings.presetWidgets.map(w => String((w && w.id) || '')));
-    for (const w of defaultPresetWidgets()) {
-        const key = `${String(w.type || '')}|${String(w.label || w.id || '').trim()}`;
-        if (seenKeys.has(key)) continue;
-        let id = w.id;
-        let n = 2;
-        while (seenIds.has(id)) id = `${w.id}_${n++}`;
-        w.id = id;
-        seenKeys.add(key);
-        seenIds.add(id);
-        settings.presetWidgets.push(w);
-    }
-    settings.presetWidgetsSeeded = true;
-    try { saveSettings(); } catch (_) { /* ignore */ }
-}
-// 一次性清理：早期版本会自动把会话/世界生成的无提示词控件同步进预置库，导致库里混入不属于当前游戏、也没有生成逻辑的脏控件。
-// 只清一次；之后预置库只通过设置页/控件库手动增删改，不再自动从会话导入。
-if (!settings.presetWidgetsJunkCleaned) {
-    settings.presetWidgets = settings.presetWidgets.filter(w => w && String(w.prompt || '').trim());
-    settings.presetWidgetsJunkCleaned = true;
-    try { saveSettings(); } catch (_) { /* ignore */ }
-}
-// 事件规则插件作为新增预置控件补进已有用户的预置库（只补一次；之后用户自己删了就不再塞回来）
-if (!settings.presetWidgetsRulesSeeded) {
-    const ruleDef = defaultPresetWidgets().find(w => w && w.type === 'rules');
-    if (ruleDef && !settings.presetWidgets.some(w => w && w.type === 'rules')) {
-        let id = ruleDef.id;
-        let n = 2;
-        const ids = new Set(settings.presetWidgets.map(w => String((w && w.id) || '')));
-        while (ids.has(id)) id = `${ruleDef.id}_${n++}`;
-        ruleDef.id = id;
-        settings.presetWidgets.push(ruleDef);
-    }
-    settings.presetWidgetsRulesSeeded = true;
-    try { saveSettings(); } catch (_) { /* ignore */ }
-}
-// 作息调度台预置控件补进已有用户的预置库（只补一次；之后用户自己删了就不再塞回来）
-if (!settings.presetWidgetsScheduleSeeded) {
-    const schedDef = defaultPresetWidgets().find(w => w && w.type === 'schedule');
-    if (schedDef && !settings.presetWidgets.some(w => w && w.type === 'schedule')) {
-        let id = schedDef.id;
-        let n = 2;
-        const ids = new Set(settings.presetWidgets.map(w => String((w && w.id) || '')));
-        while (ids.has(id)) id = `${schedDef.id}_${n++}`;
-        schedDef.id = id;
-        settings.presetWidgets.push(schedDef);
-    }
-    settings.presetWidgetsScheduleSeeded = true;
-    try { saveSettings(); } catch (_) { /* ignore */ }
-}
+// 一次性数据迁移改走版本化迁移链（src/core/settings-migrate.js）；老标记位仍被识别，不会重复执行。
+applySettingsMigrations(settings, { persist: saveSettings });
 
 function presetTpl(key, vars = {}) {
     const raw = rt.cachedPresets && typeof rt.cachedPresets[key] === 'string' ? rt.cachedPresets[key] : '';
@@ -333,166 +231,15 @@ function showToast(msg) {
     rt.ui ? rt.ui.showToast(msg) : console.warn('[yanyuantai]', msg);
 }
 
-// 我们在后台调用的静默生成（世界生成 / 开场 / 润色）：期间不让 GENERATION_ENDED / MESSAGE_RECEIVED 把旧消息当新回复解析。
+// 大模型日志与静默生成已搬到 src/domains/llm-log.js；这里把酒馆依赖注入进去
+const llm = createLlmLog({
+    getChatId: () => currentChatId(),
+    getSettings: () => settings,
+    getUi: () => rt.ui,
+    getTokenCountAsync: (t) => getTokenCountAsync(t),
+    runQuiet: (opts) => generateQuietPrompt(opts),
+});
 
-// 把「最终发给模型的消息」存进 quietCaptured（只在插件自己的静默生成期间记录；Chat Completion 接口给 messages 数组，Text Completion 给整段 prompt）
-function captureFinalRequest(role, text) {
-    if (rt.quietDepth <= 0) return;
-    if (role === 'chat') {
-        if (!Array.isArray(text)) return;
-        rt.quietCaptured = text.map(m => ({
-            role: String((m && m.role) || ''),
-            content: typeof (m && m.content) === 'string' ? m.content : JSON.stringify(m && m.content != null ? m.content : ''),
-        }));
-    } else if (role === 'prompt') {
-        if (typeof text !== 'string') return;
-        rt.quietCaptured = [{ role: 'text', content: text }];
-    }
-}
-
-// 给「日志」页里的一次模型调用起个中文名
-function llmLogKind(quietName) {
-    const n = String(quietName || '');
-    if (n.includes('开场')) return '开场场景';
-    if (n.includes('玩家回合')) return '玩家回合';
-    if (n.includes('下一步')) return '让主持人继续';
-    if (n.includes('重绘地图')) return '重绘地图';
-    if (n.includes('战斗')) return '战斗遭遇';
-    if (n.includes('世界蓝图')) return '世界生成';
-    if (n.includes('润色')) return '世界观润色';
-    if (n.includes('导演')) return '导演指令';
-    return '语言模型调用';
-}
-
-// 估算一条消息 / 一段文本的 tokens（用酒馆自带分词器；不同模型分词有差异，界面上会标「估算」）
-async function estimateTokens(text) {
-    const s = String(text == null ? '' : text);
-    if (!s) return 0;
-    try {
-        const n = await getTokenCountAsync(s);
-        return Number.isFinite(n) ? Math.round(n) : null;
-    } catch (_) { return null; }
-}
-
-// 估算「缓存命中」的输入 tokens：和同一聊天的上一次请求相比，开头完全相同的消息 / 文字前缀算命中（平台的上下文缓存按前缀命中）
-// 说明：这是按我们发给模型的内容估的，平台实际缓存命中量以账单为准
-const lastLlmRequest = new Map(); // chatId -> messages[]
-async function estimateCachedTokens(cur, prev) {
-    if (!Array.isArray(cur) || !Array.isArray(prev) || !prev.length) return null;
-    let sum = 0;
-    const n = Math.min(cur.length, prev.length);
-    for (let i = 0; i < n; i++) {
-        const a = cur[i] || {}, b = prev[i] || {};
-        if (String(a.role || '') !== String(b.role || '')) break;
-        const sa = String(a.content == null ? '' : a.content);
-        const sb = String(b.content == null ? '' : b.content);
-        if (sa === sb) {
-            const t = await estimateTokens(sa);
-            if (t == null) return null;
-            sum += t + 4; // 和 promptTokens 一样加上每条消息的格式开销
-            continue;
-        }
-        // 这条开始不一样了：只算开头相同的半截文字（比如同一个系统提示前缀 / 同一段历史）
-        let k = 0;
-        const m = Math.min(sa.length, sb.length);
-        while (k < m && sa.charCodeAt(k) === sb.charCodeAt(k)) k++;
-        if (k > 0) {
-            const t = await estimateTokens(sa.slice(0, k));
-            if (t == null) return null;
-            sum += t;
-        }
-        break;
-    }
-    return sum;
-}
-
-// 每次静默生成结束后把「发给模型的消息 + 模型返回 + tokens」记进服务端日志（data/llm-logs/<chatId>.json）
-async function recordLlmLog(opts, text, captured, durationMs, failure) {
-    if (settings.llmLogEnabled === false) return;
-    const chatId = currentChatId();
-    if (!chatId) return;
-    const hasCaptured = Array.isArray(captured) && captured.length > 0;
-    let messages = hasCaptured ? captured : null;
-    if (!messages) {
-        // 没捕获到（比如酒馆不是 Chat Completion 接口）→ 至少记下插件传给酒馆的提示词
-        messages = [{ role: 'quietPrompt', content: String(opts.quietPrompt || '') || '（这次没有捕获到发往模型的内容）' }];
-    }
-    let promptTokens = null;
-    try {
-        let sum = 0;
-        for (const m of messages) {
-            const c = await estimateTokens(m.content);
-            if (c == null) { sum = null; break; }
-            sum += c + 4; // 每条消息的格式开销近似
-        }
-        promptTokens = sum;
-    } catch (_) { promptTokens = null; }
-    // 缓存命中估算：和同一聊天上一次请求比开头（页面刷新后从服务端日志里拿上一次的请求）
-    let cachedTokens = null;
-    try {
-        if (hasCaptured) {
-            let prev = lastLlmRequest.get(chatId) || null;
-            if (!prev && api.llmLogList) {
-                try {
-                    const res = await api.llmLogList(chatId);
-                    const ents = (res && res.entries) || [];
-                    const last = ents[ents.length - 1];
-                    if (last && last.request && Array.isArray(last.request.messages)) prev = last.request.messages;
-                } catch (_) { /* ignore */ }
-            }
-            if (prev) cachedTokens = await estimateCachedTokens(messages, prev);
-        }
-        lastLlmRequest.set(chatId, messages);
-    } catch (_) { cachedTokens = null; }
-    const completionTokens = await estimateTokens(text);
-    const totalTokens = (promptTokens != null && completionTokens != null) ? promptTokens + completionTokens : null;
-    const entry = {
-        kind: llmLogKind(opts.quietName),
-        name: String(opts.quietName || '静默生成'),
-        ts: new Date().toISOString(),
-        durationMs: Number(durationMs) || 0,
-        ok: !failure,
-        error: failure ? String((failure && failure.message) || failure).slice(0, 500) : '',
-        captured: hasCaptured,
-        responseLength: Number(opts.responseLength) || null,
-        promptChars: messages.reduce((n, m) => n + String(m.content || '').length, 0),
-        promptTokens,
-        cachedTokens,
-        completionTokens,
-        totalTokens,
-        request: { messages },
-        responseText: String(text == null ? '' : text),
-    };
-    try { await api.llmLogAppend(chatId, entry); try { if (rt.ui && typeof rt.ui.refreshLlmLog === 'function' && rt.ui.activeTab === 'log') rt.ui.refreshLlmLog(); } catch (_) { /* ignore */ } } catch (err) { console.warn('[yanyuantai] llm log append', err); }
-}
-
-function nowMs() {
-    try { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); } catch (_) { return Date.now(); }
-}
-
-async function quietGenerate(opts) {
-    rt.quietDepth += 1;
-    rt.quietCaptured = null;
-    const t0 = nowMs();
-    let out = '';
-    let failure = null;
-    try {
-        out = await generateQuietPrompt(opts);
-        return out;
-    } catch (err) {
-        failure = err;
-        throw err;
-    } finally {
-        rt.quietDepth = Math.max(0, rt.quietDepth - 1);
-        const ms = Math.round(nowMs() - t0);
-        const captured = rt.quietCaptured;
-        rt.quietCaptured = null;
-        try { recordLlmLog(opts || {}, String(out == null ? '' : out), captured, ms, failure); } catch (err) { console.warn('[yanyuantai] llm log record', err); }
-    }
-}
-
-// 旧聊天记录清理：把已经存进消息里的 [main] [smug] 等说话人标签收进 extra.mariStageText，
-// 正文改成普通可读格式，并把原消息的标签源文本留给全屏叙述界面分段。
 async function sanitizeChatSpeakerTags() {
     const chat = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : [];
     if (!chat.length) return;
@@ -602,7 +349,7 @@ async function generateOpeningMessage(chatId) {
         if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
     } catch (err) { console.warn('[yanyuantai] turn snapshot', err); }
     // 用酒馆的静默生成写开场（不依赖聊天里有没有消息），拿到文本后作为主持人消息写入群聊记录。
-    const rawText = String(await quietGenerate({
+    const rawText = String(await llm.quietGenerate({
         quietPrompt: presetTpl('openingQuietPrompt', {}) || '现在请写本游戏的开场场景（第 0 回合的第一段主持人叙事）：严格按 <opening_scene>、世界观与在场角色设定直接开写，不要询问玩家，不要写玩家的台词或行动，结尾留出让玩家行动的时机。只输出正文与主持人标签。',
         quietName: 'Marinara 开场场景',
         responseLength: 4096,
@@ -664,45 +411,6 @@ async function generateOpeningMessage(chatId) {
 // ─── 「▶ 下一步」剧情流（对齐 Marinara 原版：点击选项/继续 → 故事一直往下走）──
 // 两条路：① 主持人每回合结尾给 [choices: "A"|"B"|"C"] → 渲染成可点按钮，点一下 = 把这句当成玩家行动发出去；
 // ② 「让主持人继续（不用输入）」→ 静默生成一段主持人叙事（署名旁白）写进群聊并解析，玩家不输入剧情也继续走。
-const DEFAULT_NEXT_TURN_PROMPT = '【下一步】玩家这一回合没有输入行动。请主持人按当前场景、在场角色的动机和进行中的任务，把剧情自然往下推进一步：让角色自己行动、让局势发生变化或抛出新的波澜，写出这一段叙事；照常输出追踪标签（包括需要时的掷骰），结尾用 [choices: ...] 给出玩家的下一步选项。不要替玩家写台词或决定，也不要复述上一段。';
-
-const DEFAULT_PLAYER_TURN_PROMPT = '【玩家行动】玩家本回合的行动：「{{action}}」。请主持人（GM）接着写这一回合：先写玩家行动带来的场景变化与后果，再写在场角色的反应、动作和神态（该参演的角色自然参演）；照常输出追踪标签（有风险 / 不确定就主动掷骰），结尾用 [choices: ...] 给出玩家的下一步选项。不要替玩家决定额外的行动或台词，不要复述上一段。';
-
-const DEFAULT_ROLEPLAY_TURN_PROMPT = '【扮演模式 · 即时回应】玩家刚才：「{{action}}」。只写此刻能感知到玩家这一举动的角色（严格按 <perception_map> 里各自的感知判断：没看见也没听见的角色不要反应、不要知道）。如果玩家提到某个角色在某房间（例如“爸爸在客厅”），必须先用 [char: who="角色名" location="房间名"] 把他放对位置，不要默认带进玩家房间。按当前提示词设定的篇幅与风格，立刻给出反应：优先写 [角色名] [main] [表情]: 台词，需要时加一行 [角色名] [action]: 动作。不要替玩家行动或说话，不要总结前情；有位置 / 心情 / 控件变化时照常输出追踪标签。';
-
-const DEFAULT_ROLEPLAY_CONTINUE_PROMPT = '【扮演模式 · 推进】玩家没有输入新动作。按当前提示词设定的篇幅与风格，挑一个离玩家最近、或当前最紧张的角色做一个自主动作 / 反应，推进一小步（[角色名] 台词行，必要时加一行动作）。只能使用 <perception_map> 里该角色能感知到的信息；不要替玩家行动。';
-
-function nextTurnPrompt() {
-    const custom = String(settings.nextTurnPrompt || '').trim();
-    return custom || DEFAULT_NEXT_TURN_PROMPT;
-}
-
-function playerTurnPrompt(action) {
-    const custom = String(settings.playerTurnPrompt || '').trim();
-    const tpl = custom || DEFAULT_PLAYER_TURN_PROMPT;
-    return tpl.replace(/\{\{action\}\}/g, String(action || ''));
-}
-
-function roleplayTurnPrompt(action) {
-    const custom = String(settings.roleplayTurnPrompt || '').trim();
-    const tpl = custom || DEFAULT_ROLEPLAY_TURN_PROMPT;
-    return tpl.replace(/\{\{action\}\}/g, String(action || ''));
-}
-
-function roleplayContinuePrompt() {
-    const custom = String(settings.roleplayContinuePrompt || '').trim();
-    return custom || DEFAULT_ROLEPLAY_CONTINUE_PROMPT;
-}
-
-const DEFAULT_MAP_REGEN_PROMPT = '【重绘地图】请根据当前世界设定与剧情进度，为当前区域重新规划地点节点地图：先用一句简短旁白带过（不要替玩家行动），然后输出若干 [map_update: new_location="地点名" connected_to="已连接的地点名" node_emoji="🏠"] 标签，把当前区域该有的地点（家、各个房间、周边街道、常去的场所等）补全并连成一张合理的地图（已存在的地点直接连接，不要重复创建）；结尾照常用 [choices: ...] 给出玩家的下一步选项。';
-const DEFAULT_COMBAT_PROMPT = '【战斗 / 冲突遭遇】不要等待玩家行动：立刻在当前场景引入一场符合本游戏题材、尺度与热度的紧张遭遇（可以是对峙、逼问、冲突，或情欲上的强势突进，按世界观与尺度来写）。先写叙事铺垫在场角色的反应，再用 [state: combat] 标记进入战斗 / 对抗状态，并在开头或结尾用 [choices: ...] 让玩家选择如何应对；照常输出追踪标签与需要时的掷骰，不要替玩家决定行动。';
-
-function mapRegenPrompt() {
-    return String(settings.mapRegenPrompt || '').trim() || DEFAULT_MAP_REGEN_PROMPT;
-}
-function combatPrompt() {
-    return String(settings.combatPrompt || '').trim() || DEFAULT_COMBAT_PROMPT;
-}
 
 // 主持模式统一走这一条：① 玩家没输入（「让主持人继续」）→ 推动剧情；② 玩家点了选项 / 打了字（playerAction）→ 写这一回合的后果；③ 导演指令（directive：重绘地图 / 战斗遭遇）。
 // 都是：静默生成一段主持人叙事（4096 tokens，不受酒馆全局「回复长度」300 的限制）→ 写成群聊里署名「旁白」的一条消息 → 解析标签/骰子/选项。
@@ -722,7 +430,7 @@ async function generateContinueMessage(chatId, opts = {}) {
         const snapKey = Array.isArray(c0.chat) ? c0.chat.length : -1;
         if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
     } catch (err) { console.warn('[yanyuantai] turn snapshot', err); }
-    const text = String(await quietGenerate({
+    const text = String(await llm.quietGenerate({
         quietPrompt: prompt,
         quietName: directive ? (opts.directiveName || 'Marinara 导演') : (action ? (isRoleplay ? 'Marinara 扮演回应' : 'Marinara 玩家回合') : (isRoleplay ? 'Marinara 扮演推进' : 'Marinara 下一步')),
         responseLength: isRoleplay ? (roleplayTokens > 0 ? roleplayTokens : null) : Math.max(512, Number(settings.gameReplyTokens) || 4096),
@@ -1638,7 +1346,7 @@ async function polishWorld(input = {}) {
     const quietPrompt = buildWorldPolishPrompt(input);
     let out = '';
     try {
-        out = await quietGenerate({
+        out = await llm.quietGenerate({
             quietPrompt,
             quietName: 'Marinara 世界观润色',
             responseLength: 800,
@@ -1957,7 +1665,7 @@ async function generateWorldData(input = {}) {
         if (attempt > 1) showToast(`世界 JSON 校验没过，自动重试第 ${attempt} 次…`);
         let out = '';
         try {
-            out = await quietGenerate({
+            out = await llm.quietGenerate({
                 quietPrompt,
                 quietName: 'Marinara 世界蓝图生成',
                 responseLength: 16384, // 对齐原版 GAME_SETUP_DEFAULT_OUTPUT_TOKENS
@@ -2395,7 +2103,7 @@ const handlers = {
         if (typeof generateQuietPrompt !== 'function') throw new Error('当前酒馆版本不支持静默生成（generateQuietPrompt）');
         let out = '';
         try {
-            out = await quietGenerate({
+            out = await llm.quietGenerate({
                 quietPrompt: text,
                 quietName: 'Marinara 作息生成',
                 responseLength: 8192,
@@ -2491,38 +2199,6 @@ try { rt.gameUI.mount(); } catch (err) { console.warn('[yanyuantai] gameUI mount
     };
 }
 
-function stripInjected(chat) {
-    if (!Array.isArray(chat)) return chat;
-    // 酒馆在组装 messages 时可能把上一轮注入的系统消息也留在 chat 里（_mari 标记不一定保留），
-    // 这里按内容特征再清一次，避免上一轮的全知感知卡 / 上下文隔离说明混进历史。
-    const isOldMariInjection = m => {
-        if (!m || String(m.role || '').toLowerCase() !== 'system') return false;
-        const c = messageText(m);
-        return /<perception_map>|<context_isolation>|【真实位置 · 仅叙述者知道|【你的位置】|^登场的群聊角色：/m.test(c);
-    };
-    return chat.filter(m => !(m && m._mari) && !isOldMariInjection(m));
-}
-
-function messageText(msg) {
-    if (!msg) return '';
-    if (typeof msg.content === 'string') return msg.content;
-    if (Array.isArray(msg.content)) return msg.content.map(p => (p && typeof p.text === 'string' ? p.text : '')).join(' ');
-    return '';
-}
-
-// 群聊里酒馆会给最后加一条 [Write the next reply only as 某某.] 的群推提示——它会让模型只写那一个角色、
-// 忽略我们的 GM 指令。主持模式下把它改写成「以主持人身份继续、该角色参演」的指令。
-const GROUP_NUDGE_RE = /^\s*\[Write the next reply only as (.+?)\]\.?\s*$/;
-
-function gmGroupNudge(who, st) {
-    const whoText = String(who || '').trim().replace(/[.。]+\s*$/, '') || '在场角色';
-    const custom = String(settings.groupGmNudge || '').trim();
-    if (custom) {
-        return custom.replace(/\{\{char\}\}/g, whoText).replace(/\{\{world\}\}/g, (st && st.world && st.world.name) || '');
-    }
-    return `[本回合以主持人（GM）身份继续，不要只扮演 ${whoText} 一个人：按上面的 GM 指令与 <scene_state> 先写主持人叙事（场景、在场其他角色的反应、行动后果），让 ${whoText} 用动作、神态、对话自然参演；照常输出追踪标签（该掷骰就主动掷骰），结尾用 [choices: ...] 给出玩家的下一步选项。]`;
-}
-
 async function injectPrompt(chat) {
     const chatId = currentChatId();
     if (!chatId || !settings.enabled || !settings.autoInject) return chat;
@@ -2569,30 +2245,6 @@ async function injectPrompt(chat) {
     clean.splice(insertAt, 0, turnMsg);
     clean.unshift(stableMsg);
     return clean;
-}
-
-const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest';
-const RAW_EXEC_TAG_TEST = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：]`, 'i');
-const RAW_EXEC_TAG_STRIP = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：][^\\]］】]*[\\]］】]`, 'gi');
-
-// 引擎解析失败时的兜底：至少把指令标签从可见正文里去掉，避免原始 [choices]/[skill_check] 直接露在故事里
-function stripKnownTagsFallback(text) {
-    return String(text || '')
-        .replace(RAW_EXEC_TAG_STRIP, '')
-        .replace(/\[emote\s+([^\]]+)\]/gi, '')
-        .replace(/[ \t]+\n/g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-}
-
-function hasRawExecTags(text) {
-    return RAW_EXEC_TAG_TEST.test(String(text || ''));
-}
-
-function extractFallbackChoices(text) {
-    const m = /[[【]choices\s*[:：]\s*([^\]］】]*)[\]］】]/i.exec(String(text || ''));
-    if (!m) return [];
-    return m[1].split(/[|｜]/).map(s => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()).filter(Boolean).slice(0, 8);
 }
 
 // 先让引擎解析本轮模型输出（不依赖酒馆 DOM / 聊天写入）：返回 { text, state, choices, ... }
@@ -2944,16 +2596,28 @@ document.addEventListener('click', e => {
     }
 });
 
-ctx.eventSource.on(ctx.eventTypes.APP_READY, async () => {
-    if (hasDuplicateInstances(document)) { showDuoConflictModal(); return; }
-    setupSettingsBlock();
-    setupGameToggle();
-    await refreshPresetCache();
-    try { rt.availableRulesets = (await api.rulesets()).rulesets; rt.ui.setRulesets(rt.availableRulesets); } catch (_) { /* plugin offline */ }
-    try { await refreshPresetCache(); } catch (_) { /* ignore */ }
-    await refresh();
-    applyEnabledState();
-});
+// 启动流程：EXTENSION_SETTINGS_LOADED 与 APP_READY 两个事件都会到达（通常前者先到），
+// 原来两份回调各自执行一整遍 setupSettingsBlock / refresh……靠幂等硬扛。现在合并成 bootOnce 只跑一次，
+// 中途失败会把 booted 复位，让下一个事件还能重试。
+let booted = false;
+async function bootOnce() {
+    if (booted) return;
+    if (hasDuplicateInstances(document)) { openDuoConflictModal(); return; }
+    booted = true;
+    try {
+        setupSettingsBlock();
+        setupGameToggle();
+        await refreshPresetCache();
+        try { rt.availableRulesets = (await api.rulesets()).rulesets; rt.ui.setRulesets(rt.availableRulesets); } catch (_) { /* plugin offline */ }
+        await refresh();
+        applyEnabledState();
+    } catch (err) {
+        booted = false;
+        console.warn('[yanyuantai] 启动失败，等待重试', err);
+    }
+}
+ctx.eventSource.on(ctx.eventTypes.APP_READY, () => { bootOnce(); });
+ctx.eventSource.on(ctx.eventTypes.EXTENSION_SETTINGS_LOADED, () => { bootOnce(); });
 ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, async () => {
     rt.recentEvents = []; hideStartScreen(); hideNextBar();
     rt.gameScreenDismissed = false;
@@ -2963,15 +2627,6 @@ ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, async () => {
 ctx.eventSource.on(ctx.eventTypes.CHAT_LOADED, async () => { await refresh(); });
 if (ctx.eventTypes.GENERATION_STARTED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STARTED, () => { rt.stGenerating = true; refreshNextBar(); });
 if (ctx.eventTypes.GENERATION_STOPPED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STOPPED, () => { rt.stGenerating = false; setTimeout(refreshNextBar, 150); });
-ctx.eventSource.on(ctx.eventTypes.EXTENSION_SETTINGS_LOADED, async () => {
-    if (hasDuplicateInstances(document)) { showDuoConflictModal(); return; }
-    setupSettingsBlock();
-    setupGameToggle();
-    try { rt.availableRulesets = (await api.rulesets()).rulesets; rt.ui.setRulesets(rt.availableRulesets); } catch (_) { /* plugin offline */ }
-    try { await refreshPresetCache(); } catch (_) { /* ignore */ }
-    await refresh();
-    applyEnabledState();
-});
 ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, async data => {
     try {
         const next = await injectPrompt(data.chat);
@@ -2983,7 +2638,7 @@ ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, async data => {
         }
     } catch (err) { showToast('提示注入失败：' + err.message); }
     // 「大模型日志」：注入完成后的 data.chat 就是真正发给模型的消息（静默生成期间才记）
-    try { captureFinalRequest('chat', data.chat); } catch (_) { /* ignore */ }
+    try { llm.captureFinalRequest('chat', data.chat); } catch (_) { /* ignore */ }
 });
 ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_COMBINE_PROMPTS, async data => {
     // 仅纯文本补全后端（kobold / novel / textgen 等）走这里。
@@ -3000,7 +2655,7 @@ ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_COMBINE_PROMPTS, async data => 
         const prep = await api.prepare(currentChatId(), extra);
         data.prompt = `${prep.stable}\n\n${prep.turn}\n\n${data.prompt}`;
     } catch (_) { /* ignore */ }
-    try { captureFinalRequest('prompt', data.prompt); } catch (_) { /* ignore */ }
+    try { llm.captureFinalRequest('prompt', data.prompt); } catch (_) { /* ignore */ }
 });
 // 酒馆全局「回复长度（tokens）」默认只有 300——推理型模型会把额度全花在思考里，正文变空（空回复）。
 // 主持模式下把请求的 max_tokens 兜底提升到「主持回合回复长度」（设置项 gameReplyTokens，默认 4096）。
