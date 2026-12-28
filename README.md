@@ -35,11 +35,19 @@ src/
     prompts.js             回合提示词模板 + 默认提示词（nextTurnPrompt 等 6 个）
     tags.js                消息 / 标签兜底工具（stripInjected / messageText / gmGroupNudge /
                            stripKnownTagsFallback / hasRawExecTags / extractFallbackChoices）
-    world.js               createWorld：润色 / 世界生成 / 控件库导入 / 创建会话
+    world.js               createWorld 装配根：润色 / 世界生成 / 控件库导入 / 创建会话
+      world-polish.js      润色提示词与 polishWorld、updateChar、saveWidgets（顶层导出 HEAT_GUIDE）
+      world-gen.js         世界生成提示词 / JSON 解析 / generateWorldData / generateWorldForChat（顶层导出 HEAT_EXTRA）
+      world-preset-import.js  预置控件库导入与去重清洗（sanitizePresetWidgets 等）
+      world-session.js     createMarinaraSession（酒馆新建聊天 / 群聊并挂上世界状态）
     preset-lib.js          createPresetLib：预置控件库与提示词预设弹窗、持久化
     session-ops.js         createSessionOps：模式切换 / 检查点与回退 / 世界与面板写回 / 掷骰 / 清空
-    turns.js               createTurns：开局流程 / 剧情流（下一步·选项·玩家行动·导演指令）/
-                           记录管理 / 下一步栏 / 场景资源自动生成
+    turns.js               createTurns 装配根：开局流程 / 剧情流 / 记录管理 / 下一步栏 / 场景资源
+      turns-start.js       开局画面与开场 / 继续生成（dismissedStart / generateOpeningMessage / generateContinueMessage）
+      turns-flow.js        剧情流（打断 / 导演指令 / 继续 / 玩家回合 / 选项 / 下一步栏 / 位置推断）
+      turns-hud-inject.js  HUD 户型图「随时插入剧情」弹窗与全局点击委托
+      turns-game-turn.js   主持模式输入拦截 + 记录弹窗的重新生成 / 删除这一轮
+      turns-assets.js      场景资源自动生成（队列 / 重试）
     postprocess.js         createPostprocess：提示注入 / 引擎结果回写 / 回复清理 / 失败重试
     settings-panel.js      createSettingsPanel：总开关 / 启用状态应用 / 设置块绑定
   widgets/                 ★ 控件插件机制（P2）
@@ -52,8 +60,14 @@ src/
     widgets-view.js        renderWidget / renderMap / renderCharCards / renderQuestCard / renderClocks / widgetCollapsed / SPRITE_ALIASES
     hud-view.js            renderHud（面板「HUD」页）
     settings-view.js       renderSettings（面板「设置」页）+ openSettingsGroups
-    widget-editor.js       createWidgetEditor(deps)：✎ 控件编辑 / 新建弹窗、阈值与地图事件行编辑器、
+    widget-editor.js       createWidgetEditor 装配根：✎ 控件编辑 / 新建弹窗、阈值与地图事件行编辑器、
                            预置控件增删改、HUD 控件提示词列表（openWidgetList）
+      widget-editor-state.js  弹窗运行态 wes（editorEl / editorDrag / widgetListModal / widgetListDrag）
+      widget-form.js       表单 HTML 与触发行读写（THR_OP_OPTIONS / mapTriggerRowHtml / sendTriggerRowHtml / widgetEditorHtml）
+      widget-editor-core.js  弹窗骨架 ensureEditor、打开 / 关闭 / 删除、blankWidget / newWidgetId / presetWidgetList
+      widget-save.js       保存 saveWidgetEditor（表单 → 控件对象 + 校验 + 落盘）
+      widget-list-modal.js HUD 控件提示词列表弹窗
+      widget-preset-add.js 按预置库添加控件 addPresetWidget
     stage.js               createStageLayer(deps)：面板舞台层（背景 + 立绘 + 表情立绘解析）
     hud-layer.js           createHudLayer(deps)：倒计时运行时、地图控件迁移、HUD 卡片拖拽、双人姿势舞台、
                            作息控件修复、applyHud / stopTimers / migrateHudState
@@ -80,7 +94,20 @@ src/
     gen.js                 AI 生成作息（提示词 + 解析校验 + 修复报告）
     runtime.js             scheduleSnapshot / readScheduleField / 提示词渲染 / HUD 卡片
     mapinfo.js             房间来源解析（家庭户型图 / 节点地图 / 自定义）
-    panel.js               全屏可拖拽编辑面板（时间轴 / 检查器 / AI / 提示词 / JSON）
+    panel.js               全屏可拖拽编辑面板（装配根，只导出 openSchedulePanel / closeSchedulePanel）
+      panel-state.js       运行态 ps（panelEl / panelCtx / panelDraft / panelDragWindow）
+      panel-view.js        HTML 渲染（时间轴 / 检查器 / AI / 提示词 / JSON / 整窗骨架）
+      panel-actions.js     草稿与数据动作（保存 / 服务端 action / 拖动计算 / AI 生成）
+      panel-wire.js        DOM 交互绑定 + 面板开关
+  wizard/                  ★ wizard.js 拆出的子模块（P3；wizard.js 为装配根，仍导出 createWizard）
+    constants.js           模式 / 题材 / 基调 / 尺度表 + opts / genParts / parseCustomHud / buildCustomHudTemplate
+    state.js               向导运行态 wz（overlay / el / state / chars / busy 等 13 个字段）
+    presets.js             预置 HUD 控件读取 / 勾选 / 归一化 / 防抖保存
+    drag.js                向导卡片标题栏拖动（bindWizardDrag / restoreWizOffset）
+    build.js               overlay 骨架构建 + 全部点击 / 输入 / 勾选事件
+    render.js              步骤条、各步骤表单、HUD 控件清单 / 预置勾选、确认页摘要
+    worldgen.js            一键生成完整世界 / AI 润色世界观
+    flow.js                open / close / toggleChar / next / buildPayload
   styles/tokens.css        ★ 设计变量（三层：基础 / 语义 / 主题）
   styles/legacy.css        旧样式（待 P4 按组件迁出）
   styles/skin.css          ★ 幻夜皮肤层（只覆盖外观属性，不改布局）
@@ -111,7 +138,7 @@ style.css                  ★ 构建产物，请勿直接编辑
 npm run build     # 合并样式 → style.css（纯 node 内置模块，无需依赖）
 npm run watch     # 监听 src/styles/*.css 自动重建
 npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置；含导入导出静态校验）
-npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 12 warning 基线）
+npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
 改样式的规矩：**只改 `src/styles/*.css`，再 `npm run build`**；颜色一律用 `var(--yy-*)`，不要在业务样式里写死色值。
