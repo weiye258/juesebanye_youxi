@@ -9,7 +9,7 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 |---|---|---|
 | P0 | 独立命名空间（`yanyuantai`）、旧设置一次性迁移、删冗余产物、git 基线 `pre-refactor`、工程化脚手架 | ✅ |
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
-| P2 | HUD 控件插件化（registry + 声明式表单，拆分 `widgetEditorHtml`） | ⏳ 下一步 |
+| P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端同源定义并入 P5） | ✅ 前端完成 |
 | P3 | 巨文件拆分（`index.js` / `ui.js` / `schedule.js` / `gameui.js`）+ 状态收敛 | ⏳ |
 | P4 | 全界面按新组件库重排（图标、面板分组、移动端抽屉、可访问性） | ⏳ |
 | P5 | 后端路由拆分 / 原子写 / 共享引擎同源构建 | ⏳ |
@@ -21,6 +21,11 @@ manifest.json              扩展清单（display_name: 言渊台 · Marinara �
 index.js                   入口：酒馆桥接 + 生命周期 + 回合编排（P3 将拆为引导层）
 src/
   core/dom.js              DOM 工具（esc / clamp100）
+  widgets/                 ★ 控件插件机制（P2）
+    registry.js            控件类型注册表（纯函数，可单测）
+    builtin.js             13 个内置类型的声明（默认值 / renderBody / editorFields）
+    render-body.js         内置控件的 HUD 正文渲染（按类型独立函数）
+    editor-fields.js       编辑弹窗的类型专属字段 + 户型图窥视点编辑器 DOM 辅助
   ui/theme.js              主题控制（<html data-yy-theme>）
   styles/tokens.css        ★ 设计变量（三层：基础 / 语义 / 主题）
   styles/legacy.css        旧样式（待 P4 按组件迁出）
@@ -44,8 +49,8 @@ style.css                  ★ 构建产物，请勿直接编辑
 ```bash
 npm run build     # 合并样式 → style.css（纯 node 内置模块，无需依赖）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置）
-npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 19 warning 基线）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置；含导入导出静态校验）
+npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 18 warning 基线）
 ```
 
 改样式的规矩：**只改 `src/styles/*.css`，再 `npm run build`**；颜色一律用 `var(--yy-*)`，不要在业务样式里写死色值。
@@ -61,6 +66,28 @@ npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 19 warnin
 | `ember` | 熔金余烬 | 琥珀 → 红 → 金 |
 
 主题只覆盖 `--yy-accent* / --yy-bg* / --yy-aurora*` 等语义变量，组件与布局不随主题变化。
+
+## 控件插件机制（P2）
+
+新增一种 HUD 控件，只需给类型注册一份声明，不用改 `ui.js`：
+
+```js
+window.YanyuantaiWidgets.register({
+    type: 'my_meter',            // 类型键（必填，唯一）
+    label: '🧪 我的仪表',         // 编辑器下拉文案
+    icon: '🧪',                  // 新建时的默认图标
+    prompt: '……',               // 新建时的默认提示词
+    pinned: false,               // true = 常驻左上角地图区（编辑器不显示「位置」）
+    order: 200,                  // 下拉排序
+    defaults: () => ({ value: 0, max: 100 }),   // 新建时的初始字段
+    renderBody: ({ widget, accent }) => `<b>${widget.value}/${widget.max}</b>`,  // HUD 正文 HTML（可选，缺省显示 widget.value）
+    editorFields: (w, ctx) => `<label>当前值<input type="number" data-wg-field="value" value="${w.value ?? 0}"></label>`, // 编辑弹窗专属字段（可选）
+});
+```
+
+- 编辑器外壳字段（标题 / 图标 / 位置 / 主题色 / 绑定角色 / 阈值触发 / 提示词）由 `widgetEditorHtml` 统一提供。
+- `ctx` 含水合上下文：`{ settings, state, scope, isNew }` 供 `defaults` / `editorFields` 使用。
+- `src/widgets/*` 为纯数据 + 纯函数（不碰 DOM 事件），`tests/widgets*.test.mjs` 直接覆盖；`tests/imports.test.mjs` 静态校验所有本地 import 的命名导出存在（防「漏 export 导致整页不加载」）。
 
 ## 数据与兼容
 
