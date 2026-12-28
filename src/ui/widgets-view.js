@@ -1,6 +1,7 @@
 // 面板 HUD 控件渲染（P3 从 ui.js 拆出）
 // renderWidget / renderWidgetBody / renderMap / renderCharCards / renderQuestCard / renderClocks + 折叠状态集合。
 import { esc } from '../core/dom.js';
+import { icon } from './icons.js';
 import { isThresholdWidgetType, ruleWidgetStatus, widgetTriggerStatus } from '../rules.js';
 import { clamp100, renderWidgetBodyFromRegistry } from '../widgets/render-body.js';
 export const widgetCollapsed = new Set();
@@ -11,18 +12,18 @@ export function renderWidgetBody(w, accent, icon, state) {
 
 export function renderWidget(w, state) {
     const accent = w.accent || '#e05a8a';
-    const icon = w.icon ? `${esc(w.icon)} ` : '';
+    const iconHtml = w.icon ? `${esc(w.icon)} ` : '';
     const collapsed = widgetCollapsed.has(w.id);
     const meterMeta = (w.type === 'progress_bar' || w.type === 'relationship_meter')
         ? `<b>${esc(w.value ?? 0)}/${esc(w.max ?? 100)}</b>` : '';
     const ruleSt = w.type === 'rules' ? ruleWidgetStatus(state, w) : null;
     return `<div class="mari-wg ${collapsed ? 'collapsed' : ''} ${w.type === 'gauge' ? 'mari-wg-gauge' : ''} ${w.type === 'timer' ? 'mari-wg-timer' : ''} ${w.type === 'rules' ? 'mari-wg-rule-widget' : ''} ${ruleSt && ruleSt.active ? 'triggered' : ''}" data-wg-id="${esc(w.id)}" data-wg-type="${esc(w.type)}">
         <div class="mari-wg-head">
-            <div class="mari-wg-label"><span>${icon}${esc(w.label || w.id)}</span>${meterMeta}</div>
+            <div class="mari-wg-label"><span>${iconHtml}${esc(w.label || w.id)}</span>${meterMeta}</div>
             <button class="mari-wg-btn" data-wg-toggle="${esc(w.id)}" title="折叠 / 展开">${collapsed ? '▸' : '▾'}</button>
-            <button class="mari-wg-btn" data-wg-edit="${esc(w.id)}" title="手动修改这个控件">✎</button>
+            <button class="mari-wg-btn" data-wg-edit="${esc(w.id)}" title="手动修改这个控件">${icon('pencil')}</button>
         </div>
-        ${collapsed ? '' : `<div class="mari-wg-body">${renderWidgetBody(w, accent, icon, state)}${renderWidgetThresholdLine(w, state)}</div>`}
+        ${collapsed ? '' : `<div class="mari-wg-body">${renderWidgetBody(w, accent, iconHtml, state)}${renderWidgetThresholdLine(w, state)}</div>`}
     </div>`;
 }
 
@@ -33,7 +34,7 @@ export function renderWidgetThresholdLine(w, state) {
     if (!st || !st.configured) return '';
     const row = st.rows.find(r => r.active) || st.primary;
     const kind = row && row.kind === 'map' ? 'map' : 'send';
-    const label = kind === 'map' ? '👁 地图事件' : '📨 发送触发';
+    const label = kind === 'map' ? '地图事件' : '发送触发';
     const activeText = kind === 'map'
         ? `${label}已触发：${row.name || ''}${row.peekWho ? ' · ' + row.peekWho : ''}`
         : `${label}已触发：${row.name || ''}（等待发给模型）`;
@@ -82,7 +83,7 @@ export function renderMap(map) {
         </g>`;
     }).join('');
     return `<div class="mari-map-card" title="${esc(map.description || '')}">
-        <div class="mari-map-name">🗺 ${esc(map.name || '地图')}</div>
+        <div class="mari-map-name">${icon('map')} ${esc(map.name || '地图')}</div>
         <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${lines.join('')}${nodeHtml}</svg>
     </div>`;
 }
@@ -106,8 +107,8 @@ export function renderCharCards(state) {
             <div class="mari-hud-char-head"><b>${esc(c.name)}</b>${c.stage ? `<span class="mari-hud-chip">${esc(c.stage)}</span>` : ''}${c.mood ? `<span class="mari-hud-mood">${esc(c.mood)}</span>` : ''}</div>
             <div class="mari-hud-bar"><span>好感</span><div><i style="width:${aff}%;background:#ff8ab5"></i></div><em>${aff}</em></div>
             <div class="mari-hud-bar"><span>欲望</span><div><i style="width:${des}%;background:#ff5d5d"></i></div><em>${des}</em></div>
-            ${c.outfit ? `<div class="mari-hud-char-line">👗 ${esc(c.outfit)}</div>` : ''}
-            ${c.thinks ? `<div class="mari-hud-char-think">💭 ${esc(String(c.thinks).slice(0, 60))}</div>` : ''}
+            ${c.outfit ? `<div class="mari-hud-char-line">${icon('shirt')} ${esc(c.outfit)}</div>` : ''}
+            ${c.thinks ? `<div class="mari-hud-char-think">${icon('message-circle')} ${esc(String(c.thinks).slice(0, 60))}</div>` : ''}
             </div>
         </div>`;
     }).join('')}</div>`;
@@ -116,11 +117,11 @@ export function renderCharCards(state) {
 export function renderQuestCard(state) {
     const quests = Array.isArray(state.journal && state.journal.quests) ? state.journal.quests : [];
     if (!quests.length) return '';
-    return `<div class="mari-hud-card mari-hud-quests"><div class="mari-hud-card-title">📜 任务清单</div>${quests.map(q => {
+    return `<div class="mari-hud-card mari-hud-quests"><div class="mari-hud-card-title">${icon('scroll-text')} 任务清单</div>${quests.map(q => {
         if (typeof q === 'string') return `<div class="mari-hud-quest">• ${esc(q)}</div>`;
-        const objs = (q.objectives || []).map(o => `<div class="mari-hud-obj ${o.done ? 'done' : ''}">${o.done ? '✓' : '○'} ${esc(o.text || o)}</div>`).join('');
+        const objs = (q.objectives || []).map(o => `<div class="mari-hud-obj ${o.done ? 'done' : ''}">${o.done ? icon('check', { size: 13 }) : '○'} ${esc(o.text || o)}</div>`).join('');
         return `<div class="mari-hud-quest ${q.done ? 'done' : ''}">
-            <div class="mari-hud-quest-title">${q.done ? '✓' : '•'} ${esc(q.title || q.text || '')}</div>
+            <div class="mari-hud-quest-title">${q.done ? icon('check', { size: 13 }) : '•'} ${esc(q.title || q.text || '')}</div>
             ${q.text && q.text !== q.title ? `<div class="mari-hud-quest-text">${esc(q.text)}</div>` : ''}
             ${objs}
         </div>`;

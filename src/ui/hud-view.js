@@ -1,5 +1,6 @@
 // 面板 HUD 页渲染（P3 从 ui.js 拆出）
 import { esc } from '../core/dom.js';
+import { icon } from './icons.js';
 import { zhState, zhDifficulty, zhWeather, zhPool, zhCondition, zhRulesetName } from '../zh.js';
 import { clamp100, fmtTimer } from '../widgets/render-body.js';
 import { ruleWidgetStatus } from '../rules.js';
@@ -35,7 +36,7 @@ export function renderHud(state, events) {
         return `<div class="mari-row"><b>${esc(p.name)}</b><span>${esc(pools)}${cond}</span></div>`;
     }).join('') || '<div class="mari-empty">队伍为空</div>') : '';
     const clocks = (state.clocks || []).map(c => `<div class="mari-row"><b>${esc(c.name)}</b><span>${c.now}/${c.size}</span></div>`).join('');
-    const quests = (state.journal?.quests || []).map(q => `<div class="mari-row"><b>${q.done ? '✓ ' : ''}${esc(q.title || q)}</b><span>${esc(q.text || '')}</span></div>`).join('');
+    const quests = (state.journal?.quests || []).map(q => `<div class="mari-row"><b>${q.done ? icon('check', { size: 13 }) + ' ' : ''}${esc(q.title || q)}</b><span>${esc(q.text || '')}</span></div>`).join('');
     const eventsHtml = (events || []).slice(-12).reverse().map(c => `
         <div class="mari-card ${esc(c.type)}">
             <div class="mari-card-title">${esc(c.title)}</div>

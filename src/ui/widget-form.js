@@ -1,5 +1,6 @@
 // 控件编辑弹窗 · 表单 HTML 与触发行读写（地图事件行 / 发送触发行的渲染与解析、整张表单 widgetEditorHtml）
 import { esc } from '../core/dom.js';
+import { icon } from './icons.js';
 import { isThresholdWidgetType } from '../rules.js';
 import { getWidgetType, widgetTypeOptions } from '../widgets/registry.js';
 
@@ -33,9 +34,9 @@ export function createWidgetForm({ getLastState, settings }) {
                 <select data-map-field="op">${opOpts}</select>
                 <input type="number" step="any" data-map-field="value" value="${t.value == null ? '' : esc(t.value)}" placeholder="阈值">
                 <select data-map-field="action" title="条件满足时在地图上执行什么（不调用模型）">
-                    <option value="move_to_peep" ${action === 'move_to_peep' ? 'selected' : ''}>👁 到窥视点偷看</option>
-                    <option value="move_to_room" ${action === 'move_to_room' ? 'selected' : ''}>🚶 移动到房间</option>
-                    <option value="set_widget" ${action === 'set_widget' ? 'selected' : ''}>🎚 修改另一个控件</option>
+                    <option value="move_to_peep" ${action === 'move_to_peep' ? 'selected' : ''}>到窥视点偷看</option>
+                    <option value="move_to_room" ${action === 'move_to_room' ? 'selected' : ''}>移动到房间</option>
+                    <option value="set_widget" ${action === 'set_widget' ? 'selected' : ''}>修改另一个控件</option>
                 </select>
                 <select data-map-field="whoMode" title="谁执行这个地图动作">
                     <option value="nearest" ${whoMode === 'nearest' ? 'selected' : ''}>最近 / 最近的合适角色</option>
@@ -52,7 +53,7 @@ export function createWidgetForm({ getLastState, settings }) {
                     <option value="set" ${setOp === 'set' ? 'selected' : ''}>设为</option>
                 </select>
                 <input type="number" step="any" data-map-field="setValue" value="${t.setValue == null ? '' : esc(t.setValue)}" placeholder="数值" ${action === 'set_widget' ? '' : 'hidden'}>
-                <button type="button" data-wg-ed-delmap="1" title="删掉这条地图事件">✕</button>
+                <button type="button" data-wg-ed-delmap="1" title="删掉这条地图事件">${icon('x')}</button>
             </div>
         </div>`;
     }
@@ -105,7 +106,7 @@ export function createWidgetForm({ getLastState, settings }) {
                 <select data-send-field="op">${opOpts}</select>
                 <input type="number" step="any" data-send-field="value" value="${t.value == null ? '' : esc(t.value)}" placeholder="阈值">
                 <label class="mari-wg-ed-check"><input type="checkbox" data-send-field="auto" ${t.auto === false ? '' : 'checked'}> 满足后自动续写（仅扮演模式）</label>
-                <button type="button" data-wg-ed-delsend="1" title="删掉这条发送触发">✕</button>
+                <button type="button" data-wg-ed-delsend="1" title="删掉这条发送触发">${icon('x')}</button>
             </div>
             <textarea rows="2" data-send-field="prompt" placeholder="条件为 true 时即将发给大模型的提示词；可用 {{value}} {{threshold}} {{opLabel}} {{widgetLabel}} {{boundChar}} 占位符">${esc(t.prompt || '')}</textarea>
         </div>`;
@@ -152,12 +153,12 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
         const sendList = (Array.isArray(w.sendTriggers) && w.sendTriggers.length) ? w.sendTriggers : (Array.isArray(w.thresholds) ? w.thresholds : []);
         const thrSection = showThr
             ? `<div class="mari-wg-ed-thr-wrap map">
-                <div class="mari-wg-ed-thr-head"><b>👁 地图事件触发（条件满足只改地图，不发给模型）</b><button type="button" data-wg-ed-addmap="1">+ 新增地图事件</button></div>
+                <div class="mari-wg-ed-thr-head"><b>${icon('eye')} 地图事件触发（条件满足只改地图，不发给模型）</b><button type="button" data-wg-ed-addmap="1">+ 新增地图事件</button></div>
                 <div class="mari-wg-ed-thrs mari-wg-ed-thrs-map">${mapList.length ? mapList.map(t => mapTriggerRowHtml(w, t)).join('') : '<div class="mari-hint">还没有地图事件。例：暴露风险 ≥ 70 → 最近角色到窥视点偷看；或怀疑值 ≥ 60 → 王建国移动到走廊；或危险值 ≥ 80 → 把另一个控件加 10。只改变地图 / 控件状态，不调用模型。</div>'}</div>
                 <div class="mari-hint">条件满足时程序立刻在地图上执行：角色移动到房间 / 到窥视点偷看（自动把对方房间设为玩家所在房间，留空即可）/ 改另一个控件。提示词或角色回复请写进下面的「发送触发」。</div>
             </div>
             <div class="mari-wg-ed-thr-wrap send">
-                <div class="mari-wg-ed-thr-head"><b>📨 发送触发（条件满足才把提示词发给大模型）</b><button type="button" data-wg-ed-addsend="1">+ 新增发送触发</button></div>
+                <div class="mari-wg-ed-thr-head"><b>${icon('send')} 发送触发（条件满足才把提示词发给大模型）</b><button type="button" data-wg-ed-addsend="1">+ 新增发送触发</button></div>
                 <div class="mari-wg-ed-thrs mari-wg-ed-thrs-send">${sendList.length ? sendList.map(t => sendTriggerRowHtml(w, t)).join('') : '<div class="mari-hint">还没有发送触发。条件为 true 时才会把文本框里的提示词发给模型（扮演模式可按勾选自动续写；主持模式在主持人下一轮注入）。提示词可用 {{value}} 当前值、{{threshold}} 阈值、{{opLabel}} 比较符、{{widgetLabel}} 控件名、{{boundChar}} 绑定角色 占位符。</div>'}</div>
                 <div class="mari-hint">条件变回不满足后才会再次触发。${scope === 'preset' ? '预置库会保存两类触发模板；绑定角色等会话信息创建后再填。' : ''}</div>
             </div>`
@@ -181,7 +182,7 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
                 ? '天气 / 作息模板：支持 {{time}} 当前时间、{{step}} 推进、{{noise}} 动静、{{present}} 在场、{{char_schedules}} 角色快照、{{upcoming_events}} 即将触发、{{deviations}} 偏差；留空 = 使用内置默认模板'
                 : isNode
                 ? '留空 = 仅用内置说明：用 [map_update: new_location="地点名", connected_to="相邻地点", node_emoji="📍"] 补全并连接地点'
-                : '写给主持人 / 模型看的说明：这个控件代表什么、什么时候更新、归零 / 危险 / 达到阈值会触发什么剧情。开局前可在开始画面「🧩 HUD 控件提示词」里看和改，开局后每回合都会随控件发给主持人。留空 = 只用上面的内置更新规则';
+                : '写给主持人 / 模型看的说明：这个控件代表什么、什么时候更新、归零 / 危险 / 达到阈值会触发什么剧情。开局前可在开始画面「HUD 控件提示词」里看和改，开局后每回合都会随控件发给主持人。留空 = 只用上面的内置更新规则';
         return `<div class="mari-wg-ed-grid">
                 ${isNew ? `<label>控件类型<select data-wg-type>${typeOpts}</select></label>` : ''}
                 <label>标题<input type="text" data-wg-field="label" value="${esc(w.label || '')}" placeholder="${isNew ? '例如：好感 / 风险值 / 家庭户型图' : ''}"></label>
@@ -194,7 +195,7 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
             ${thrSection}
             ${isSchedule ? `<datalist id="mari-wg-thr-sched-fields"><option value="noise"><option value="maxNoise"><option value="totalNoise"><option value="deviations"><option value="conflicts"><option value="minutesToNext"><option value="events"></datalist>` : ''}
             ${isRule ? '' : `<div class="mari-wg-ed-grid">
-                <label>提示词（这个控件的生成 / 运行逻辑；预置控件在「管理预置控件」和创建向导里看和改，会话控件在开始画面「🧩 HUD 控件提示词」里看和改；开局和之后每回合都会随控件发给主持人；删除控件时一起移除）
+                <label>提示词（这个控件的生成 / 运行逻辑；预置控件在「管理预置控件」和创建向导里看和改，会话控件在开始画面「${icon('puzzle')} HUD 控件提示词」里看和改；开局和之后每回合都会随控件发给主持人；删除控件时一起移除）
                     <textarea rows="${isSchedule ? 9 : 4}" data-wg-field="prompt" placeholder="${esc(promptPlaceholder)}">${esc(w.prompt || '')}</textarea></label>
             </div>`}`;
     }

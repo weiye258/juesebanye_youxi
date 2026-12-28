@@ -1,6 +1,7 @@
 // 向导流程：打开 / 关闭 / 选角色 / 下一步（校验 → 按需自动生成世界 → 提交创建）/ 组装创建 payload
 import { parseScheduleConfig, resolveScheduleCharactersForState } from '../schedule.js';
 import { parseCustomHud } from './constants.js';
+import { trapDialog } from '../ui/a11y.js';
 
 export function createWizardFlow(deps) {
     const {
@@ -33,6 +34,8 @@ export function createWizardFlow(deps) {
         wz.generating = false;
         wz.overlay.hidden = false;
         render();
+        if (wz.untrap) { try { wz.untrap(false); } catch (_) { /* ignore */ } }
+        wz.untrap = trapDialog(wz.overlay, { onClose: () => close(), initial: wz.overlay.querySelector('.mari-wiz-card') });
         requestAnimationFrame(() => { try { restoreWizOffset(); } catch (_) { /* ignore */ } });
         // 角色卡可能是异步加载的（刚进酒馆时），拿到后再补渲染一次
         Promise.resolve()
@@ -51,6 +54,7 @@ export function createWizardFlow(deps) {
 
     function close() {
         if (wz.busy || wz.polishing || wz.generating) return;
+        if (wz.untrap) { try { wz.untrap(); } catch (_) { /* ignore */ } wz.untrap = null; }
         if (wz.overlay) wz.overlay.hidden = true;
     }
 
@@ -91,6 +95,7 @@ export function createWizardFlow(deps) {
             const payload = buildPayload();
             await onCreate(payload);
             wz.busy = false;
+            if (wz.untrap) { try { wz.untrap(); } catch (_) { /* ignore */ } wz.untrap = null; }
             if (wz.overlay) wz.overlay.hidden = true;
             toast && toast('Marinara 会话已创建');
         } catch (err) {

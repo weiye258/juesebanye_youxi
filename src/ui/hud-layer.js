@@ -2,6 +2,7 @@
 // 负责：倒计时本地运行时（每秒走字 / 归零写回）、旧版地图开关→控件迁移、HUD 卡片拖拽、
 // 双人姿势舞台、作息控件修复、主渲染 applyHud（pills / 地图 / 户型图 / 左右栏控件 / 角色卡 / 时钟）。
 import { esc } from '../core/dom.js';
+import { icon } from './icons.js';
 import { zhWeather } from '../zh.js';
 import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from '../hudmap.js';
 import { rulesWidget } from '../rules.js';
@@ -170,7 +171,7 @@ export function createHudLayer(deps) {
                 <div class="mari-pair-head">
                     <b data-pair-title></b>
                     <span data-pair-sub></span>
-                    <button class="mari-hm-fullbtn" data-pair-full="1" title="放大 / 还原双人姿势舞台">⛶</button>
+                    <button class="mari-hm-fullbtn" data-pair-full="1" title="放大 / 还原双人姿势舞台">${icon('maximize')}</button>
                 </div>
                 <div class="mari-pair-stage"><canvas class="mari-pair-canvas" data-pair-canvas></canvas></div>
                 <div class="mari-pair-foot">
@@ -186,7 +187,7 @@ export function createHudLayer(deps) {
             if (full) {
                 full.addEventListener('click', () => {
                     host.dataset.pairFullscreen = host.dataset.pairFullscreen === '1' ? '0' : '1';
-                    full.textContent = host.dataset.pairFullscreen === '1' ? '⤢' : '⛶';
+                    full.innerHTML = host.dataset.pairFullscreen === '1' ? icon('minimize') : icon('maximize');
                 });
             }
             const sel = host.querySelector('[data-pair-pose]');
@@ -264,14 +265,14 @@ export function createHudLayer(deps) {
         const mm = String(Number(t.minute) || 0).padStart(2, '0');
         const period = hour < 6 ? '凌晨' : hour < 12 ? '上午' : hour < 14 ? '中午' : hour < 18 ? '下午' : hour < 21 ? '傍晚' : '深夜';
         hudEls.pills.innerHTML = `
-            <span class="mari-hud-pill">🌙 第 ${esc(t.day || 1)} 天</span>
-            <span class="mari-hud-pill">🕐 ${hh}:${mm} ${period}</span>
-            <span class="mari-hud-pill">📍 ${esc(a.location || a.whereYouAre || '未知地点')}</span>
+            <span class="mari-hud-pill">${icon('moon')} 第 ${esc(t.day || 1)} 天</span>
+            <span class="mari-hud-pill">${icon('clock')} ${hh}:${mm} ${period}</span>
+            <span class="mari-hud-pill">${icon('map-pin')} ${esc(a.location || a.whereYouAre || '未知地点')}</span>
             ${a.weather ? `<span class="mari-hud-pill">${esc(zhWeather(a.weather))}</span>` : ''}
         `;
         if (a.state === 'combat' && a.combat) {
             const enemies = (a.combat.enemies || []).slice(0, 3).join('、');
-            hudEls.pills.innerHTML += `<span class="mari-hud-pill mari-hud-combat">⚔ 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
+            hudEls.pills.innerHTML += `<span class="mari-hud-pill mari-hud-combat">${icon('swords')} 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
         }
         // 主持模式 + 开了全屏游戏界面时，地图类控件只归属全屏游戏界面，退出后普通页面不残留；
         // 扮演模式没有全屏游戏界面，地图由普通 HUD 直接显示。

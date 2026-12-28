@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { rt } from '../state/store.js';
 import { esc } from '../core/dom.js';
 import { makeDraggable } from '../draggable.js';
+import { trapDialog } from '../ui/a11y.js';
 
 export function createPresetLib(deps = {}) {
     const {
@@ -42,7 +43,9 @@ function openPresetWidgetsModal() {
             <div class="mari-presets-card-body" id="mari-pm-list"></div>
         </div>`;
         document.body.appendChild(modal);
+        let untrap = null;
         try { makeDraggable(modal.querySelector('.mari-presets-card-head'), modal.querySelector('.mari-presets-card'), 'mari.winpos.presetwidgets').restore(); } catch (_) { /* ignore */ }
+        untrap = trapDialog(modal, { onClose: () => { finish(); } });
         const listBox = modal.querySelector('#mari-pm-list');
         const renderList = () => {
             try {
@@ -74,6 +77,7 @@ function openPresetWidgetsModal() {
             if (closed) return;
             closed = true;
             presetWidgetListeners.delete(renderList);
+            if (untrap) { try { untrap(); } catch (_) { /* ignore */ } }
             modal.remove();
             resolve();
         };
@@ -86,10 +90,6 @@ function openPresetWidgetsModal() {
             const ed = e.target.closest && e.target.closest('[data-pw-edit]');
             if (ed) { if (rt.ui) rt.ui.openWidgetEditor(ed.dataset.pwEdit, 'preset'); return; }
         });
-        const onKey = e => {
-            if (e.key === 'Escape') { document.removeEventListener('keydown', onKey); finish(); }
-        };
-        document.addEventListener('keydown', onKey);
         renderList();
     });
 }
@@ -113,15 +113,15 @@ function openPromptPresetsModal(focusHudGroup = false) {
     </div>`;
     document.body.appendChild(modal);
     makeDraggable(modal.querySelector('.mari-presets-card-head'), modal.querySelector('.mari-presets-card'), 'mari.winpos.presets').restore();
-    const close = () => modal.remove();
+    let untrap = null;
+    const close = () => { if (untrap) untrap(); modal.remove(); };
+    untrap = trapDialog(modal, { onClose: close });
     modal.addEventListener('click', async (e) => {
         if (e.target === modal || e.target.closest('[data-presets-close]')) { close(); return; }
         if (e.target.closest('[data-presets-reset-all]')) {
             try { await resetAllPromptPresets(); } catch (err) { showToast('恢复失败：' + err.message); }
         }
     });
-    const onKey = (e) => { if (e.key === 'Escape') { document.removeEventListener('keydown', onKey, true); close(); } };
-    document.addEventListener('keydown', onKey, true);
     loadPromptPresets(modal.querySelector('#mari-prompt-presets')).then(() => {
         if (!focusHudGroup) return;
         const groups = [...modal.querySelectorAll('.mari-preset-group')];

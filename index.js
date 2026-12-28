@@ -174,7 +174,7 @@ function setupGameToggle() {
     const b = document.createElement('button');
     b.id = 'mari-game-toggle';
     b.type = 'button';
-    b.textContent = '🎮 游戏界面';
+    b.textContent = '游戏界面';
     b.title = '打开 / 回到原版风格全屏游戏界面（主持模式 / 扮演模式）';
     b.addEventListener('click', () => {
         if (!hasGameScreenMode(rt.state)) { showToast('只有主持模式 / 扮演模式才有全屏游戏界面'); return; }
@@ -464,7 +464,7 @@ rt.gameUI = createGameUI({
     onExit: () => {
         rt.gameScreenDismissed = true;
         rt.gameUI.setOpen(false);
-        showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「🎮 游戏界面」可重新打开');
+        showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「游戏界面」可重新打开');
     },
 });
 try { rt.gameUI.mount(); } catch (err) { console.warn('[yanyuantai] gameUI mount', err); }

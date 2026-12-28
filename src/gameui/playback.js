@@ -2,6 +2,7 @@
 // 负责：与酒馆聊天历史对齐当前 AI 消息 → parseGameSegments 分段 → 逐段打字机播放
 // （下一步 / 自动播放 / 选项按钮 / 生成态 / 输入框发送），以及新回复完成后的界面同步入口。
 import { esc } from '../core/dom.js';
+import { icon } from '../ui/icons.js';
 import { parseGameSegments, exprZh } from '../segments.js';
 import { nl2br } from './util.js';
 
@@ -80,7 +81,7 @@ export function createPlayback(gs, deps = {}) {
         const msg = gs.chatIdx >= 0 ? chat[gs.chatIdx] : null;
         const choices = (msg && msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
         let html = choices.map(c => `<button class="mari-gchoice" data-choice="${esc(c)}">${esc(c)}</button>`).join('');
-        html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? (isRoleplayMode() ? '🔄 不选，让角色继续' : '🔄 不选，让主持人继续') : (isRoleplayMode() ? '▶ 让角色继续' : '▶ 让主持人继续')}</button>`;
+        html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? (isRoleplayMode() ? `${icon('refresh-cw')} 不选，让角色继续` : `${icon('refresh-cw')} 不选，让主持人继续`) : (isRoleplayMode() ? `${icon('play')} 让角色继续` : `${icon('play')} 让主持人继续`)}</button>`;
         gs.els.choices.innerHTML = html;
         gs.els.choices.hidden = false;
     }

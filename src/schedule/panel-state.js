@@ -4,4 +4,5 @@ export const ps = {
     panelCtx: null,
     panelDraft: null, // { widget, cfg, state, tab, selected:{charId, blockId}, dirty, genBusy, genReport, ... }
     panelDragWindow: null,
+    panelUntrap: null,
 };

@@ -1,5 +1,6 @@
 // 向导视图渲染：步骤条、各步骤表单（模式 / 角色 / 世界 / 规则 / 确认）、HUD 控件清单与预置勾选
 import { esc } from '../core/dom.js';
+import { icon } from '../ui/icons.js';
 import { parseScheduleConfig } from '../schedule.js';
 import {
     MODES, GENRES, TONES, DIFFICULTIES, LANGUAGES, HEAT_LABEL, opts, heatOpts, genParts, parseCustomHud,
@@ -85,11 +86,11 @@ export function createWizardRender(deps) {
 
     function widgetReviewHtml(opts = {}) {
         const gw = wizardWidgets();
-        const hdr = `<div class="mari-wiz-hud-review-title">🧩 本次会创建的 HUD 控件（内容 + 生成逻辑）</div>`;
+        const hdr = `<div class="mari-wiz-hud-review-title">${icon('puzzle')} 本次会创建的 HUD 控件（内容 + 生成逻辑）</div>`;
         if (gw.error) return `${hdr}<div class="mari-wiz-hint">自定义 HUD JSON 格式有误：${esc(gw.error)}</div>`;
         if (gw.source === 'preset' && opts.noPresetOnly) return '';
         if (!gw.list.length) {
-            return `${hdr}<div class="mari-wiz-hint">当前没有 HUD 控件：可以在上面「预置 HUD 控件」里勾选并修改要加入的控件，或点「✨ 一键生成完整世界」让 AI 按题材设计；生成后这里会列出每个控件的标题、当前值和提示词（生成 / 运行逻辑），可以直接改。</div>`;
+            return `${hdr}<div class="mari-wiz-hint">当前没有 HUD 控件：可以在上面「预置 HUD 控件」里勾选并修改要加入的控件，或点「${icon('sparkles')} 一键生成完整世界」让 AI 按题材设计；生成后这里会列出每个控件的标题、当前值和提示词（生成 / 运行逻辑），可以直接改。</div>`;
         }
         let sub;
         if (gw.source === 'custom') sub = '来自下面「我自己定 HUD 控件」JSON；改提示词会同步回 JSON。每个控件的提示词 = 它的生成 / 运行逻辑，创建后开局和每回合都会发给主持人。';
@@ -131,7 +132,7 @@ export function createWizardRender(deps) {
             </div>`;
         }).join('');
         return `<div class="mari-wiz-polish mari-wiz-preset-widgets">
-            <div class="mari-wiz-hud-review-title">🧩 预置 HUD 控件（在这里勾选这次创建要加入哪些 · 已勾选 ${selectedCount} / ${list.length}）</div>
+            <div class="mari-wiz-hud-review-title">${icon('puzzle')} 预置 HUD 控件（在这里勾选这次创建要加入哪些 · 已勾选 ${selectedCount} / ${list.length}）</div>
             <div class="mari-wiz-polish-row">
                 <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="preset-widgets-manage" title="打开预置控件管理器：新增 / 编辑 / 删除预置控件（和设置页是同一份）">＋ 新增 / 编辑 / 删除预置控件…</button>
             </div>
@@ -217,11 +218,11 @@ export function createWizardRender(deps) {
                             <select data-wiz-field="heat">${heatOpts(wz.state.heat)}</select>
                         </label>
                         <input type="text" class="mari-wiz-polish-extra" data-wiz-field="extra" value="${esc(wz.state.extra)}" placeholder="补充：想要的关系 / 氛围 / 癖好（可选）">
-                        <button type="button" class="mari-wiz-polish-btn" data-wiz="genworld" ${wz.generating ? 'disabled' : ''}>${wz.generating ? '✦ 生成中…' : '✨ 一键生成完整世界'}</button>
-                        <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="polish" ${wz.polishing ? 'disabled' : ''}>${wz.polishing ? '✦ 润色中…' : '润色概述'}</button>
+                        <button type="button" class="mari-wiz-polish-btn" data-wiz="genworld" ${wz.generating ? 'disabled' : ''}>${wz.generating ? icon('sparkles') + ' 生成中…' : icon('sparkles') + ' 一键生成完整世界'}</button>
+                        <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="polish" ${wz.polishing ? 'disabled' : ''}>${wz.polishing ? icon('sparkles') + ' 润色中…' : '润色概述'}</button>
                     </div>
                     <div class="mari-wiz-hint">「一键生成完整世界」用的是 Marinara 原版世界生成提示词 + 原版 JSON 结构：世界概述、主线暗线、反转、地图（3~6 个地点）、开局 NPC、角色卡、队伍个人弧线、势力 / 压力时钟 / 任务种子、HUD 控件（左下 / 右侧数值）一次生成好。主持模式下，点「创建并开局」时如果还没生成，会自动先跑这一步（可在确认页关掉）。</div>
-                    <div class="mari-wiz-hint">🎛 生成之前想改世界生成 / 主持规则 / 尺度准则 / 台词格式这些发给模型的大段提示词：点右上角「提示词预设」，随时可改、可恢复默认，改完立刻生效。</div>
+                    <div class="mari-wiz-hint">${icon('sliders-horizontal')} 生成之前想改世界生成 / 主持规则 / 尺度准则 / 台词格式这些发给模型的大段提示词：点右上角「提示词预设」，随时可改、可恢复默认，改完立刻生效。</div>
                     ${wz.state.genErr ? `<div class="mari-wiz-polish-err">${esc(wz.state.genErr)}</div>` : ''}
                     ${wz.state.genMsg ? `<div class="mari-wiz-polish-msg">${esc(wz.state.genMsg)}</div>` : ''}
                     ${wz.state.polishErr ? `<div class="mari-wiz-polish-err">${esc(wz.state.polishErr)}</div>` : ''}
@@ -237,7 +238,7 @@ export function createWizardRender(deps) {
                             <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="hud-template">按已选角色生成一份模板</button>
                         </div>
                         <textarea rows="10" class="mari-wiz-hud-json" data-wiz-field="customHudText" spellcheck="false" placeholder='[{"id":"widget_id","type":"timer","label":"控件标题","icon":"⏳","position":"hud_left","prompt":"这个控件的生成 / 运行逻辑：何时更新、归零会发生什么","config":{"seconds":0,"running":false}}]'>${esc(wz.state.customHudText)}</textarea>
-                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。每个控件里的 <b>prompt</b> 就是这个控件的生成 / 运行提示词：开局前可在开始画面点「🧩 HUD 控件提示词」查看和修改，开局后每回合也会随控件发给主持人。生成后还能在 HUD 上点 ✎ 改；创建后也可以随时在面板「设置 → HUD 控件」里勾选、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
+                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。每个控件里的 <b>prompt</b> 就是这个控件的生成 / 运行提示词：开局前可在开始画面点「${icon('puzzle')} HUD 控件提示词」查看和修改，开局后每回合也会随控件发给主持人。生成后还能在 HUD 上点 ${icon('pencil')} 改；创建后也可以随时在面板「设置 → HUD 控件」里勾选、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
                     ` : ''}
                 </div>`;
         }

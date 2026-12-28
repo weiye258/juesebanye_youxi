@@ -4,6 +4,11 @@
  * 加载顺序：tokens.css → legacy.css → skin.css（构建由 build/build.mjs 合并到 style.css）
  * ========================================================================== */
 
+/* ── 根包含块：酒馆 style.css 给 html 设了 translateZ(0)，窄屏下 body 又是 position:fixed，
+ *    html 没有文档流内容 → 高度塌成 0，所有 position:fixed 浮层（面板抽屉 / 遮罩 / HUD / 弹窗）
+ *    都会以高度 0 的 html 为包含块而错位。把 html 高度撑回视口（100%），桌面端等价于视口高度。 */
+html { height: 100%; }
+
 /* ── 全局字型与选区 ─────────────────────────────────────────────────────── */
 #mari-toolbar, #mari-panel, #mari-hud, #mari-stage, #mari-toast, #mari-wizard,
 .mari-start, #mari-next-bar, .mari-wg-editor, #mari-hud-list-modal, #mari-game, #mari-game-toggle {
@@ -284,15 +289,19 @@
 }
 #mari-game-toggle:hover { transform: translateY(-2px); box-shadow: var(--yy-shadow-1), 0 0 30px -6px var(--yy-accent-2) !important; border-color: var(--yy-border-glow) !important; }
 
-/* ── Toast ──────────────────────────────────────────────────────────────── */
-#mari-toast {
+/* ── Toast（右上角堆叠，P4 4.5） ───────────────────────────────────────── */
+#mari-toast .mari-toast-item {
   background: linear-gradient(150deg, rgba(22, 26, 58, .96), rgba(8, 10, 24, .97)) !important;
   border: 1px solid var(--yy-border-strong) !important;
   border-radius: 12px !important;
   color: var(--yy-text) !important;
   box-shadow: var(--yy-shadow-2), 0 0 26px -10px var(--yy-accent) !important;
   backdrop-filter: blur(12px);
+  animation: yyToastIn var(--yy-dur-2) var(--yy-ease-out) both;
 }
+#mari-toast .mari-toast-item.out { animation: none; opacity: 0; transform: translateY(-8px); transition: opacity var(--yy-dur-2), transform var(--yy-dur-2); }
+@keyframes yyToastIn { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #mari-toast .mari-toast-item { animation: none !important; } }
 
 /* ── 总开关块（酒馆扩展设置页） ─────────────────────────────────────────── */
 #yanyuantai-settings .mari-master-box { border-radius: 12px !important; }
@@ -320,6 +329,16 @@
   50% { box-shadow: 0 0 0 1px rgba(255, 93, 115, .8), 0 0 26px -2px rgba(255, 93, 115, .7); }
 }
 
+/* ── 键盘焦点环（P4：统一样式；:focus-visible 只在键盘 / 辅助技术操作时出现，表单控件沿用上面的光晕） ── */
+:is(#mari-toolbar, #mari-panel, #mari-hud, #mari-wizard, .mari-start, #mari-next-bar,
+    #mari-wg-editor, .mari-wg-editor, #mari-hud-list-modal, #mari-game, #mari-schedule-panel,
+    #mari-presets-modal, #mari-preset-widgets-modal, #mari-confirm-modal, .mari-hmi-mask)
+  :is(button, a[href], summary, [tabindex]:not([tabindex="-1"])):focus-visible,
+#mari-game-toggle:focus-visible, #mari-mode-btn:focus-visible {
+  outline: 2px solid var(--yy-accent) !important;
+  outline-offset: 2px !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #mari-panel, #mari-mode-btn, .mari-wg, .mari-mode-menu, .mari-wg-editor-card,
   #mari-hud-list-modal .mari-presets-card, .mari-wiz-card, .mari-start-card, #mari-next-bar, #mari-game-toggle {
@@ -327,4 +346,85 @@
     transition: none !important;
   }
   .mari-wg-bar:not(.rel)::after { display: none !important; }
+}
+
+/* ── 图标（P4：Lucide 内联 SVG，统一基线 / 随文字变色 / 不拦截点击） ───────── */
+.yy-ic {
+  display: inline-block;
+  flex: none;
+  vertical-align: -0.14em;
+  pointer-events: none;
+  overflow: visible;
+}
+button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
+.mari-ic-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+
+/* ── 面板标签分组（P4：8 tab 并 3 组：状态 / 剧情 / 系统） ─────────── */
+.mari-tabs { gap: 6px !important; align-items: center; }
+.mari-tab-group {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border-radius: var(--yy-radius-pill);
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid var(--yy-border);
+}
+.mari-tabs .mari-tab-group button { padding: 3px 9px !important; font-size: .76em !important; }
+.mari-tabs .mari-tab-group button.active {
+  box-shadow: 0 3px 12px -5px var(--yy-accent), inset 0 1px 0 rgba(255, 255, 255, .3) !important;
+}
+@media (max-width: 420px) {
+  .mari-tabs { gap: 4px !important; padding: 6px 8px !important; }
+  .mari-tab-group { padding: 1px; }
+  .mari-tabs .mari-tab-group button { padding: 3px 7px !important; }
+}
+
+/* ── 移动端底部抽屉（≤768px，P4） ─────────────────────────────────── */
+#mari-panel-backdrop {
+  position: fixed; inset: 0;
+  z-index: calc(var(--yy-z-panel) - 1);
+  background: rgba(4, 6, 16, .55);
+  backdrop-filter: blur(2px);
+  animation: yyFadeIn var(--yy-dur-2) var(--yy-ease);
+}
+#mari-panel-backdrop[hidden] { display: none !important; }
+@keyframes yyFadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+@media (max-width: 768px) {
+  #mari-panel:not(.collapsed) {
+    left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important;
+    width: 100vw !important; max-width: 100vw !important;
+    max-height: min(82vh, calc(100vh - 44px)) !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-bottom: none !important;
+    animation: yySheetIn var(--yy-dur-3) var(--yy-ease-out);
+  }
+  #mari-panel:not(.collapsed) .mari-panel-head { position: relative; padding-top: 16px !important; cursor: default; }
+  #mari-panel:not(.collapsed) .mari-panel-head::before {
+    content: ""; position: absolute; left: 50%; top: 6px; width: 40px; height: 4px; margin-left: -20px;
+    border-radius: 99px; background: rgba(255, 255, 255, .32); pointer-events: none;
+  }
+  #mari-panel:not(.collapsed) .mari-panel-body { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+
+  /* 抽屉打开时收起底层悬浮件，避免它们浮在抽屉之上 */
+  body.mari-sheet-open #mari-toolbar,
+  body.mari-sheet-open #mari-game-toggle,
+  body.mari-sheet-open #mari-next-bar { display: none !important; }
+
+  /* HUD 左 / 右两栏在窄屏收成两条可横向滑动的胶囊条，顶栏胶囊保持原位 */
+  .mari-hud-tl { top: 8px; left: 8px; max-width: calc(100vw - 16px); }
+  .mari-hud-bl, .mari-hud-r {
+    left: 8px; right: 8px; width: auto; max-width: none;
+    flex-direction: row; align-items: stretch; gap: 8px;
+    overflow-x: auto; overflow-y: hidden;
+    padding: 2px 0 4px;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .mari-hud-bl::-webkit-scrollbar, .mari-hud-r::-webkit-scrollbar { display: none; }
+  .mari-hud-bl { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+  .mari-hud-r { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); max-height: none; justify-content: flex-start; }
+  .mari-hud-bl > *, .mari-hud-r > * { flex: 0 0 auto; width: 172px; max-width: 72vw; }
+}
+@keyframes yySheetIn { from { opacity: .4; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #mari-panel:not(.collapsed) { animation: none !important; }
+  #mari-panel-backdrop { animation: none !important; }
 }

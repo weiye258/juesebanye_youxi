@@ -1,5 +1,6 @@
 // 向导界面骨架构建与事件委托：创建 overlay / 分支渲染 / 点击、输入、勾选处理（原 build()）
 import { buildCustomHudTemplate } from './constants.js';
+import { icon } from '../ui/icons.js';
 
 export function createWizardBuild(deps) {
     const {
@@ -20,9 +21,9 @@ export function createWizardBuild(deps) {
                         <div class="mari-wiz-sub" id="mari-wiz-sub"></div>
                     </div>
                     <div class="mari-wiz-head-btns">
-                        <button type="button" class="mari-wiz-presets-btn" data-wiz="preset-widgets-manage" title="预置 HUD 控件库（独立附加设置）：随时新增 / 编辑 / 删除 / 勾选；勾选的控件创建世界时原样加入并拼进生成提示词">🧩 预置控件</button>
-                        <button type="button" class="mari-wiz-presets-btn" data-wiz="presets" title="建世界之前就能改发给模型的大段提示词：世界生成、主持规则、尺度准则、台词格式等；默认中文，可改可恢复">🎛 提示词预设</button>
-                        <button type="button" class="mari-wiz-x" data-wiz="close" title="关闭">✕</button>
+                        <button type="button" class="mari-wiz-presets-btn" data-wiz="preset-widgets-manage" title="预置 HUD 控件库（独立附加设置）：随时新增 / 编辑 / 删除 / 勾选；勾选的控件创建世界时原样加入并拼进生成提示词">${icon('puzzle')} 预置控件</button>
+                        <button type="button" class="mari-wiz-presets-btn" data-wiz="presets" title="建世界之前就能改发给模型的大段提示词：世界生成、主持规则、尺度准则、台词格式等；默认中文，可改可恢复">${icon('sliders-horizontal')} 提示词预设</button>
+                        <button type="button" class="mari-wiz-x" data-wiz="close" title="关闭">${icon('x')}</button>
                     </div>
                 </div>
                 <div class="mari-wiz-steps" id="mari-wiz-steps"></div>
@@ -130,7 +131,7 @@ export function createWizardBuild(deps) {
                         const mapP = list.find(x => x && x.type === 'homemap');
                         if (!mapP) {
                             w.enabled = false;
-                            if (toast) toast('预置 HUD 控件库里缺少「🏠 HUD 家庭户型图」控件；事件规则需要地图才能加入');
+                            if (toast) toast('预置 HUD 控件库里缺少「HUD 家庭户型图」控件；事件规则需要地图才能加入');
                         } else if (mapP.enabled === false) {
                             mapP.enabled = true;
                             if (toast) toast('事件规则依赖家庭户型图，已同时勾选 HUD 家庭户型图');

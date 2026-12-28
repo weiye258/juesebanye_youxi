@@ -6,6 +6,7 @@
 //   最底：可直接输入行动 / 台词的输入框
 // 数据来源：同一套 state（服务端 /state、/turn/process 返回），历史仍由酒馆群聊 jsonl 记录。
 import { createDefaultScheduleWidget } from './schedule.js';
+import { icon } from './ui/icons.js';
 import { makeDraggable } from './draggable.js';
 import { createGameState } from './gameui/state.js';
 import { createHudView } from './gameui/hud-view.js';
@@ -38,7 +39,7 @@ export function createGameUI(handlers) {
         if (!handlers.saveWidgets) return Promise.resolve(null);
         const w = createDefaultScheduleWidget(state);
         const next = widgets.concat(w);
-        if (handlers.showToast) handlers.showToast('已为当前会话自动添加作息调度台（套用当前角色与默认作息），点 🕒 再点「展开调度台」可改时间轴');
+        if (handlers.showToast) handlers.showToast('已为当前会话自动添加作息调度台（套用当前角色与默认作息），点「作息」再点「展开调度台」可改时间轴');
         gs.popKind = 'schedule';
         return Promise.resolve(handlers.saveWidgets(next)).then(() => {
             const cur = gs.lastState || state;
@@ -65,8 +66,8 @@ export function createGameUI(handlers) {
                 <div class="mari-game-nodemap" data-el="nodemap">
                     <div class="mari-game-map" data-el="map"></div>
                     <div class="mari-game-mapctl">
-                        <button data-g="maplock" title="锁定地图面板（不再随新回合自动收起）">🔒 锁定地图</button>
-                        <button data-g="regenmap" title="让主持人重新规划当前区域的节点地图">🗺 再生成一张地图</button>
+                        <button data-g="maplock" title="锁定地图面板（不再随新回合自动收起）">${icon('lock')} 锁定地图</button>
+                        <button data-g="regenmap" title="让主持人重新规划当前区域的节点地图">${icon('map')} 再生成一张地图</button>
                         <button data-g="zoomout" title="缩小地图">－</button>
                         <button data-g="zoomin" title="放大地图">＋</button>
                     </div>
@@ -75,14 +76,14 @@ export function createGameUI(handlers) {
                 <div class="mari-game-pairstage" data-el="pairstage"></div>
             </div>
             <div class="mari-game-topright">
-                <button class="mari-game-bubble" data-g="chars" title="角色资料 / 任务 / 时钟">👤 角色</button>
-                <button class="mari-game-exit" data-g="exit" title="退出全屏游戏界面（酒馆聊天记录仍保留全部历史）">⛶ 退出</button>
+                <button class="mari-game-bubble" data-g="chars" title="角色资料 / 任务 / 时钟">${icon('user')} 角色</button>
+                <button class="mari-game-exit" data-g="exit" title="退出全屏游戏界面（酒馆聊天记录仍保留全部历史）">${icon('minimize')} 退出</button>
             </div>
             <div class="mari-game-corners" data-el="corners"></div>
             <div class="mari-game-pop" data-el="pop" hidden></div>
             <div class="mari-game-narr" data-el="narr">
                 <div class="mari-game-narr-head">
-                    <span class="mari-game-narr-title">📖 叙述</span>
+                    <span class="mari-game-narr-title">${icon('book-open')} 叙述</span>
                     <span class="mari-game-progress" data-el="progress"></span>
                     <span class="mari-game-gen" data-el="gen" hidden>主持人正在写…</span>
                 </div>
@@ -109,7 +110,7 @@ export function createGameUI(handlers) {
             </div>
             <div class="mari-game-modal" data-el="modal" hidden>
                 <div class="mari-game-modal-box">
-                    <div class="mari-game-modal-head"><b data-el="mtitle"></b><button data-g="closemodal">✕</button></div>
+                    <div class="mari-game-modal-head"><b data-el="mtitle"></b><button data-g="closemodal">${icon('x')}</button></div>
                     <div class="mari-game-modal-body" data-el="mbody"></div>
                 </div>
             </div>
@@ -141,7 +142,7 @@ export function createGameUI(handlers) {
     function setGamePanel(open) {
         document.body.classList.toggle('mari-game-panel-open', !!open);
         const b = gs.root && gs.root.querySelector('[data-g="settings"]');
-        if (b) b.textContent = open ? '✕ 收起面板' : '⋯ 更多';
+        if (b) b.innerHTML = open ? `${icon('x')} 收起面板` : '⋯ 更多';
     }
 
     function onClick(e) {
@@ -171,19 +172,19 @@ export function createGameUI(handlers) {
             if (handlers.onHistoryAction) handlers.onHistoryAction({ type: act, aiIndex, startIndex });
         } else {
             if (gs.histConfirm) clearTimeout(gs.histConfirm.timer);
-            const original = histBtn.textContent;
+            const original = histBtn.innerHTML;
             gs.histConfirm = {
                 key,
                 timer: setTimeout(() => {
                     gs.histConfirm = null;
-                    if (histBtn.isConnected) { histBtn.classList.remove('confirming'); histBtn.textContent = original; }
+                    if (histBtn.isConnected) { histBtn.classList.remove('confirming'); histBtn.innerHTML = original; }
                 }, 5000),
             };
             histBtn.classList.add('confirming');
             const hasSnap = histBtn.getAttribute('data-has-snap') !== '0';
-            histBtn.textContent = act === 'regen'
-                ? (hasSnap ? '⚠ 再点一次：删掉并重新生成' : '⚠ 再点一次：删文字并重新生成（数值不回退）')
-                : (hasSnap ? '⚠ 再点一次：确认删除' : '⚠ 再点一次：只删文字（数值不回退）');
+            histBtn.innerHTML = act === 'regen'
+                ? (hasSnap ? `${icon('alert-triangle')} 再点一次：删掉并重新生成` : `${icon('alert-triangle')} 再点一次：删文字并重新生成（数值不回退）`)
+                : (hasSnap ? `${icon('alert-triangle')} 再点一次：确认删除` : `${icon('alert-triangle')} 再点一次：只删文字（数值不回退）`);
         }
         return;
     }
@@ -253,7 +254,7 @@ export function createGameUI(handlers) {
         if (g === 'maplock') {
             gs.mapLocked = !gs.mapLocked;
             gs.els.mapbox.classList.toggle('locked', gs.mapLocked);
-            btn.textContent = gs.mapLocked ? '🔓 已锁定' : '🔒 锁定地图';
+            btn.innerHTML = gs.mapLocked ? `${icon('lock-open')} 已锁定` : `${icon('lock')} 锁定地图`;
             return;
         }
         if (g === 'regenmap') {

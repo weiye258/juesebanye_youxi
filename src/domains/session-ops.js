@@ -4,6 +4,36 @@ import { api } from '../api.js';
 import { rt } from '../state/store.js';
 import { esc } from '../core/dom.js';
 import { makeDraggable } from '../draggable.js';
+import { trapDialog } from '../ui/a11y.js';
+
+// 插件自己的确认弹窗（中文、深色，和提示词预设弹窗同款）；返回 Promise<boolean>
+// 导出供作息调度台等需要危险操作二次确认的模块复用（P4 4.5）
+export function mariConfirm(title, lines, okText = '确定') {
+    return new Promise((resolve) => {
+        const old = document.getElementById('mari-confirm-modal');
+        if (old) old.remove();
+        const modal = document.createElement('div');
+        modal.id = 'mari-confirm-modal';
+        modal.innerHTML = `<div class="mari-confirm-card" role="dialog" aria-modal="true">
+            <div class="mari-confirm-title">${esc(title)}</div>
+            <div class="mari-confirm-body">${(lines || []).map(l => `<div>${esc(l)}</div>`).join('')}</div>
+            <div class="mari-confirm-btns">
+                <button type="button" data-confirm-cancel>取消</button>
+                <button type="button" data-confirm-ok class="danger">${esc(okText)}</button>
+            </div>
+        </div>`;
+        document.body.appendChild(modal);
+        makeDraggable(modal.querySelector('.mari-confirm-title'), modal.querySelector('.mari-confirm-card'), 'mari.winpos.confirm').restore();
+        let done = false;
+        let untrap = null;
+        const finish = (val) => { if (done) return; done = true; if (untrap) { try { untrap(); } catch (_) { /* ignore */ } } modal.remove(); resolve(val); };
+        untrap = trapDialog(modal, { onClose: () => finish(false), initial: modal.querySelector('[data-confirm-cancel]') });
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.closest('[data-confirm-cancel]')) finish(false);
+            else if (e.target.closest('[data-confirm-ok]')) finish(true);
+        });
+    });
+}
 
 export function createSessionOps(deps = {}) {
     const {
@@ -35,36 +65,6 @@ async function setMode(mode) {
         console.error('[yanyuantai] setMode failed', err);
         showToast(`切换模式失败：${err.message}`);
     }
-}
-
-// 插件自己的确认弹窗（中文、深色，和提示词预设弹窗同款）；返回 Promise<boolean>
-function mariConfirm(title, lines, okText = '确定') {
-    return new Promise((resolve) => {
-        const old = document.getElementById('mari-confirm-modal');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'mari-confirm-modal';
-        modal.innerHTML = `<div class="mari-confirm-card" role="dialog" aria-modal="true">
-            <div class="mari-confirm-title">${esc(title)}</div>
-            <div class="mari-confirm-body">${(lines || []).map(l => `<div>${esc(l)}</div>`).join('')}</div>
-            <div class="mari-confirm-btns">
-                <button type="button" data-confirm-cancel>取消</button>
-                <button type="button" data-confirm-ok class="danger">${esc(okText)}</button>
-            </div>
-        </div>`;
-        document.body.appendChild(modal);
-        makeDraggable(modal.querySelector('.mari-confirm-title'), modal.querySelector('.mari-confirm-card'), 'mari.winpos.confirm').restore();
-        let done = false;
-        const finish = (val) => { if (done) return; done = true; document.removeEventListener('keydown', onKey, true); modal.remove(); resolve(val); };
-        const onKey = (e) => { if (e.key === 'Escape') finish(false); };
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal || e.target.closest('[data-confirm-cancel]')) finish(false);
-            else if (e.target.closest('[data-confirm-ok]')) finish(true);
-        });
-        document.addEventListener('keydown', onKey, true);
-        const cancel = modal.querySelector('[data-confirm-cancel]');
-        if (cancel) cancel.focus();
-    });
 }
 
 async function checkpoint(label = '手动检查点') {

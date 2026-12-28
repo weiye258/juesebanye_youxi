@@ -1,11 +1,13 @@
 // 控件编辑弹窗 · 骨架与开关（ensureEditor 建 DOM + 事件委托、打开编辑/新建、关闭、删除）
 import { makeDraggable } from '../draggable.js';
+import { icon } from './icons.js';
 import { defaultHudHomeMapJson } from '../hudmap.js';
 import { defaultRuleConfigJson, hostRuleExampleJson, replyRuleExampleJson, isThresholdWidgetType } from '../rules.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
 import { getWidgetType, widgetTypeDefaults } from '../widgets/registry.js';
 import { statRowHtml, hmParseConfigText, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea } from '../widgets/editor-fields.js';
 import { wes } from './widget-editor-state.js';
+import { trapDialog } from './a11y.js';
 
 export function createWidgetEditorCore(deps) {
     const {
@@ -35,7 +37,7 @@ export function createWidgetEditorCore(deps) {
         wes.editorEl.className = 'mari-wg-editor';
         wes.editorEl.hidden = true;
         wes.editorEl.innerHTML = `<div class="mari-wg-editor-card">
-            <div class="mari-wg-editor-head"><b id="mari-wg-editor-title">编辑控件</b><button class="mari-wg-btn" data-wg-ed-close="1" title="关闭">✕</button></div>
+            <div class="mari-wg-editor-head"><b id="mari-wg-editor-title">编辑控件</b><button class="mari-wg-btn" data-wg-ed-close="1" title="关闭">${icon('x')}</button></div>
             <div class="mari-wg-editor-body" id="mari-wg-editor-body"></div>
             <div class="mari-wg-editor-foot">
                 <button class="danger" data-wg-ed-del="1">删除控件</button>
@@ -232,6 +234,8 @@ export function createWidgetEditorCore(deps) {
         ed.querySelector('#mari-wg-editor-title').textContent = `${isPreset ? '编辑预置控件' : '编辑控件'} · ${w.label || w.id}`;
         ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(w, false, scope);
         if (wes.editorDrag) wes.editorDrag.restore();
+        if (wes.editorUntrap) { try { wes.editorUntrap(false); } catch (_) { /* ignore */ } }
+        wes.editorUntrap = trapDialog(ed.querySelector('.mari-wg-editor-card'), { onClose: () => closeWidgetEditor() });
     }
     function openNewWidgetEditor(type = 'stat_block', scope = 'chat') {
         const isPreset = scope === 'preset';
@@ -247,9 +251,12 @@ export function createWidgetEditorCore(deps) {
         ed.querySelector('#mari-wg-editor-title').textContent = isPreset ? '新增预置 HUD 控件' : '新增 HUD 控件';
         ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(blankWidget(type), true, scope);
         if (wes.editorDrag) wes.editorDrag.restore();
+        if (wes.editorUntrap) { try { wes.editorUntrap(false); } catch (_) { /* ignore */ } }
+        wes.editorUntrap = trapDialog(ed.querySelector('.mari-wg-editor-card'), { onClose: () => closeWidgetEditor() });
     }
     function closeWidgetEditor() {
         if (!wes.editorEl) return;
+        if (wes.editorUntrap) { try { wes.editorUntrap(); } catch (_) { /* ignore */ } wes.editorUntrap = null; }
         wes.editorEl.hidden = true;
         wes.editorEl.dataset.wid = '';
         wes.editorEl.dataset.isNew = '0';

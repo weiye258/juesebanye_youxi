@@ -2,6 +2,7 @@
 // 负责：圆角控件摘要 widgetSummary / 分组 cornerGroups、左上 pills（天数·时段·地点）、地图区（节点图 / 家庭户型图 / 双人姿势）、
 // 四角图标与拖动、角色气泡、舞台背景与立绘、倒计时同步与走字、角落弹层 openPop / closePop / renderPop、地图缩放 applyMapZoom。
 import { esc } from '../core/dom.js';
+import { icon } from '../ui/icons.js';
 import { exprZh } from '../segments.js';
 import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from '../hudmap.js';
 import { ruleWidgetStatus } from '../rules.js';
@@ -70,13 +71,13 @@ export function createHudView(gs) {
         const t = a.gameTime || {};
         const hh = String(Number(t.hour) || 0).padStart(2, '0');
         const mm = String(Number(t.minute) || 0).padStart(2, '0');
-        let html = `<span class="mari-game-pill">🌙 第 ${esc(t.day || 1)} 天</span>
-            <span class="mari-game-pill">🕐 ${hh}:${mm} ${periodLabel(t.hour)}</span>
-            <span class="mari-game-pill">📍 ${esc(a.location || a.whereYouAre || '未知地点')}</span>`;
-        if (a.weather) html += `<span class="mari-game-pill">🌦 ${esc(a.weather)}</span>`;
+        let html = `<span class="mari-game-pill">${icon('moon')} 第 ${esc(t.day || 1)} 天</span>
+            <span class="mari-game-pill">${icon('clock')} ${hh}:${mm} ${periodLabel(t.hour)}</span>
+            <span class="mari-game-pill">${icon('map-pin')} ${esc(a.location || a.whereYouAre || '未知地点')}</span>`;
+        if (a.weather) html += `<span class="mari-game-pill">${icon('cloud-sun')} ${esc(a.weather)}</span>`;
         if (a.state === 'combat' && a.combat) {
             const enemies = (a.combat.enemies || []).slice(0, 3).join('、');
-            html += `<span class="mari-game-pill combat">⚔ 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
+            html += `<span class="mari-game-pill combat">${icon('swords')} 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
         }
         if (gs.els.pills) gs.els.pills.innerHTML = html;
     }
@@ -92,7 +93,7 @@ export function createHudView(gs) {
         if (gs.els.nodemap) gs.els.nodemap.style.display = showNodes ? '' : 'none';
         gs.els.map.style.display = showNodes ? '' : 'none';
         const html = showNodes && R.renderMap ? R.renderMap(map) : '';
-        gs.els.map.innerHTML = html || (showNodes ? '<div class="mari-game-map-empty">🗺 地图未探索</div>' : '');
+        gs.els.map.innerHTML = html || (showNodes ? `<div class="mari-game-map-empty">${icon('map')} 地图未探索</div>` : '');
         const ctl = gs.root && gs.root.querySelector('.mari-game-mapctl');
         if (ctl) ctl.style.display = showNodes ? '' : 'none';
         if (showNodes && gs.els.nodemap) {
@@ -137,17 +138,17 @@ export function createHudView(gs) {
         const chars = ((state && state.hud && state.hud.chars) || []).filter(c => c.present !== false);
         const mapNodes = ((state && state.active && state.active.map && state.active.map.nodes) || []);
         const defined = [
-            { kind: 'bond', icon: '❤️', title: '羁绊 / 关系', widgets: groups.bond,
+            { kind: 'bond', icon: icon('heart'), title: '羁绊 / 关系', widgets: groups.bond,
               fallback: chars.length ? `${chars[0].name.slice(0, 1)} ${clamp100(chars[0].affection)}` : '—' },
-            { kind: 'foot', icon: '📍', title: '足迹 / 物品', widgets: groups.foot,
+            { kind: 'foot', icon: icon('map-pin'), title: '足迹 / 物品', widgets: groups.foot,
               fallback: mapNodes.length ? `${mapNodes.filter(n => n.discovered !== false).length}/${mapNodes.length}` : '—' },
-            { kind: 'heat', icon: '🔥', title: '热度 / 状态', widgets: groups.heat,
+            { kind: 'heat', icon: icon('flame'), title: '热度 / 状态', widgets: groups.heat,
               fallback: chars.length ? String(Math.max(...chars.map(c => clamp100(c.desire)))) : '—' },
-            { kind: 'timer', icon: '⏱️', title: '倒计时 / 时间', widgets: groups.timer,
+            { kind: 'timer', icon: icon('clock'), title: '倒计时 / 时间', widgets: groups.timer,
               fallback: (() => { const t = (state && state.active && state.active.gameTime) || {}; return `${String(Number(t.hour) || 0).padStart(2, '0')}:${String(Number(t.minute) || 0).padStart(2, '0')}`; })() },
-            { kind: 'schedule', icon: '🕒', title: groups.schedule && groups.schedule.length ? '多角色作息 / 动静调度台' : '多角色作息 / 动静调度台（点击自动为当前会话添加）', widgets: groups.schedule,
+            { kind: 'schedule', icon: icon('clock'), title: groups.schedule && groups.schedule.length ? '多角色作息 / 动静调度台' : '多角色作息 / 动静调度台（点击自动为当前会话添加）', widgets: groups.schedule,
               fallback: groups.schedule && groups.schedule.length ? '未配置' : '点此添加' },
-            { kind: 'rules', icon: '⚡', title: '事件规则 / 阈值触发器', widgets: groups.rules,
+            { kind: 'rules', icon: icon('zap'), title: '事件规则 / 阈值触发器', widgets: groups.rules,
               fallback: '未配置' },
         ];
         gs.els.corners.innerHTML = defined.map(d => {
@@ -171,9 +172,9 @@ export function createHudView(gs) {
         const b = gs.root && gs.root.querySelector('.mari-game-bubble');
         if (!b) return;
         const chars = ((state && state.hud && state.hud.chars) || []).filter(c => c.present !== false);
-        if (!chars.length) { b.textContent = '👤 角色'; return; }
+        if (!chars.length) { b.innerHTML = `${icon('user')} 角色`; return; }
         const parts = chars.slice(0, 2).map(c => `${c.name.slice(0, 1)} ${clamp100(c.affection)}`);
-        b.textContent = `👤 ${parts.join(' · ')}${chars.length > 2 ? ` +${chars.length - 2}` : ''}`;
+        b.innerHTML = `${icon('user')} ${parts.join(' · ')}${chars.length > 2 ? ` +${chars.length - 2}` : ''}`;
         b.title = chars.map(c => `${c.name}：好感 ${clamp100(c.affection)} · 欲望 ${clamp100(c.desire)}${c.stage ? ` · ${c.stage}` : ''}`).join('\n');
     }
 
@@ -268,15 +269,15 @@ export function createHudView(gs) {
         if (!state) { gs.els.pop.hidden = true; return; }
         const groups = cornerGroups(state);
         const widgets = groups[gs.popKind] || [];
-        const titles = { bond: '❤️ 羁绊 / 关系', foot: '📍 足迹 / 物品', heat: '🔥 热度 / 状态', timer: '⏱️ 倒计时 / 时间', schedule: '🕒 多角色作息 / 动静调度台', rules: '⚡ 事件规则 / 阈值触发器' };
+        const titles = { bond: `${icon('heart')} 羁绊 / 关系`, foot: `${icon('map-pin')} 足迹 / 物品`, heat: `${icon('flame')} 热度 / 状态`, timer: `${icon('clock')} 倒计时 / 时间`, schedule: `${icon('clock')} 多角色作息 / 动静调度台`, rules: `${icon('zap')} 事件规则 / 阈值触发器` };
         if (gs.popKind === 'schedule' && !widgets.length) {
-            gs.els.pop.innerHTML = `<div class="mari-game-pop-head"><span>${titles.schedule}</span><button data-g="closepop">✕</button></div><div class="mari-game-pop-empty">当前会话还没有作息调度台。</div>`;
+            gs.els.pop.innerHTML = `<div class="mari-game-pop-head"><span>${titles.schedule}</span><button data-g="closepop">${icon('x')}</button></div><div class="mari-game-pop-empty">当前会话还没有作息调度台。</div>`;
             gs.els.pop.hidden = false;
             const emptyClose = gs.els.pop.querySelector('[data-g="closepop"]');
             if (emptyClose) emptyClose.addEventListener('click', () => closePop(), { once: true });
             return;
         }
-        let html = `<div class="mari-game-pop-head"><span>${titles[gs.popKind] || ''}</span><button data-g="closepop">✕</button></div>`;
+        let html = `<div class="mari-game-pop-head"><span>${titles[gs.popKind] || ''}</span><button data-g="closepop">${icon('x')}</button></div>`;
         if (widgets.length && R.renderWidget) {
             html += widgets.map(w => R.renderWidget(w, state)).join('');
             // timer 控件里的 data-timer-id 在弹层里不会被 ui.js 的 paintTimers 命中（它只管 hudRoot），补上 data-gtimer 文本刷新
@@ -293,7 +294,7 @@ export function createHudView(gs) {
             html += '<div class="mari-game-pop-empty">还没有热度 / 状态类控件（主持人用 [widget: …] 或世界生成时会自带）</div>';
         } else if (gs.popKind === 'timer') {
             const t = state.active && state.active.gameTime || {};
-            html += `<div class="mari-game-pop-row"><b>🕐 第 ${esc(t.day || 1)} 天 ${String(Number(t.hour) || 0).padStart(2, '0')}:${String(Number(t.minute) || 0).padStart(2, '0')}</b><span>${periodLabel(t.hour)}</span></div><div class="mari-game-pop-empty">还没有倒计时控件（主持人用 [widget: id, running: true, seconds: 600] 可创建）</div>`;
+            html += `<div class="mari-game-pop-row"><b>${icon('clock')} 第 ${esc(t.day || 1)} 天 ${String(Number(t.hour) || 0).padStart(2, '0')}:${String(Number(t.minute) || 0).padStart(2, '0')}</b><span>${periodLabel(t.hour)}</span></div><div class="mari-game-pop-empty">还没有倒计时控件（主持人用 [widget: id, running: true, seconds: 600] 可创建）</div>`;
         }
         gs.els.pop.innerHTML = html;
         gs.els.pop.hidden = false;

@@ -1,4 +1,5 @@
 import { esc } from './core/dom.js';
+import { icon } from './ui/icons.js';
 import { zhTone, zhDifficulty, zhAttr, zhPool, zhSide, zhStyle, zhCheckpointLabel, zhLogType } from './zh.js';
 
 const attrs = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'];
@@ -182,21 +183,21 @@ export function renderLlmLogEntries(entries, opts = {}) {
         if (pT != null && cT != null && hasAnyPrice) {
             const billedIn = Math.max(0, pT - cached);
             const amt = (billedIn / 1e6) * priceIn + (cached / 1e6) * priceCache + (cT / 1e6) * priceOut;
-            cost = `<span class="mari-llm-stat cost" title="按设置里的单价估算：输入未命中 ¥${priceIn} / 百万 tokens，缓存命中 ¥${priceCache} / 百万 tokens，输出 ¥${priceOut} / 百万 tokens">💰 约 ${fmtCost(amt)}</span>`;
+            cost = `<span class="mari-llm-stat cost" title="按设置里的单价估算：输入未命中 ¥${priceIn} / 百万 tokens，缓存命中 ¥${priceCache} / 百万 tokens，输出 ¥${priceOut} / 百万 tokens">${icon('coins')} 约 ${fmtCost(amt)}</span>`;
         }
         const cachedHtml = (cachedRaw != null && pT != null)
-            ? `<span class="mari-llm-stat cache" title="与上一次发给模型的请求开头相同的部分，按平台的上下文缓存估算（估算 tokens，实际以平台账单为准）">♻ 其中缓存命中 ≈${fmtInt(cached)}</span>`
+            ? `<span class="mari-llm-stat cache" title="与上一次发给模型的请求开头相同的部分，按平台的上下文缓存估算（估算 tokens，实际以平台账单为准）">${icon('refresh-ccw')} 其中缓存命中 ≈${fmtInt(cached)}</span>`
             : '';
         const msgs = (e.request && Array.isArray(e.request.messages)) ? e.request.messages : [];
         const reqHtml = msgs.map(m => {
             const role = LLM_ROLE[m.role] || m.role || '消息';
             const txt = String(m.content == null ? '' : m.content);
-            return `<details class="mari-llm-msg"><summary><b>📤 ${esc(role)}</b> · ${txt.length.toLocaleString('en-US')} 字</summary><pre class="mari-llm-pre">${esc(txt)}</pre></details>`;
+            return `<details class="mari-llm-msg"><summary><b>${icon('upload')} ${esc(role)}</b> · ${txt.length.toLocaleString('en-US')} 字</summary><pre class="mari-llm-pre">${esc(txt)}</pre></details>`;
         }).join('');
         const resp = String(e.responseText == null ? '' : e.responseText);
         const respHtml = e.ok === false
-            ? `<div class="mari-llm-err">⚠ 这次生成失败：${esc(e.error || '未知错误')}</div>`
-            : `<details class="mari-llm-msg"><summary><b>📥 模型返回的内容</b> · ${resp.length.toLocaleString('en-US')} 字</summary><pre class="mari-llm-pre">${esc(resp || '（空）')}</pre></details>`;
+            ? `<div class="mari-llm-err">${icon('alert-triangle')} 这次生成失败：${esc(e.error || '未知错误')}</div>`
+            : `<details class="mari-llm-msg"><summary><b>${icon('download')} 模型返回的内容</b> · ${resp.length.toLocaleString('en-US')} 字</summary><pre class="mari-llm-pre">${esc(resp || '（空）')}</pre></details>`;
         return `<div class="mari-llm-card${i === 0 ? ' latest' : ''}">
             <div class="mari-llm-head">
                 <span class="mari-llm-kind">${esc(e.kind || '模型调用')}</span>
@@ -204,9 +205,9 @@ export function renderLlmLogEntries(entries, opts = {}) {
                 ${e.ok === false ? '<span class="mari-llm-badge err">失败</span>' : ''}
             </div>
             <div class="mari-llm-stats">
-                <span class="mari-llm-stat" title="发给模型的总 tokens（按酒馆分词器估算，实际计费以平台为准）">📤 输入 ≈${fmtInt(pT)} tokens</span>
+                <span class="mari-llm-stat" title="发给模型的总 tokens（按酒馆分词器估算，实际计费以平台为准）">${icon('upload')} 输入 ≈${fmtInt(pT)} tokens</span>
                 ${cachedHtml}
-                <span class="mari-llm-stat" title="模型返回内容按同一分词器估算">📥 输出 ≈${fmtInt(cT)} tokens</span>
+                <span class="mari-llm-stat" title="模型返回内容按同一分词器估算">${icon('download')} 输出 ≈${fmtInt(cT)} tokens</span>
                 <span class="mari-llm-stat">合计 ≈${fmtInt(tT)}</span>
                 ${cost || '<span class="mari-llm-stat dim" title="去「设置」页填模型单价（元 / 百万 tokens），这里就会折算大约花了多少钱">未填单价 · 不算钱</span>'}
             </div>
@@ -223,13 +224,13 @@ export function renderLogPanel(state) {
     return `
         <div class="mari-section">
             <div class="mari-llm-bar">
-                <h4>🧠 大模型请求日志（本轮发给模型的内容 · tokens · 花费）</h4>
+                <h4>${icon('brain')} 大模型请求日志（本轮发给模型的内容 · tokens · 花费）</h4>
                 <div class="mari-llm-tools">
-                    <button type="button" data-mari-action="refresh-llm-log">🔄 刷新</button>
+                    <button type="button" data-mari-action="refresh-llm-log">${icon('refresh-cw')} 刷新</button>
                     <button type="button" data-mari-action="clear-llm-log">清空</button>
                 </div>
             </div>
-            <div class="mari-hint">按次数记录「主持回合 / 开场 / 世界生成 / 润色」每次发给大模型的完整消息和模型返回，最多留最近 40 条。tokens 是用酒馆自带分词器估算的（不同模型分词略有差异，实际以平台计费为准）；在「设置」里填上模型的输入 / 输出单价（元 / 百万 tokens），就会折算成大约花了多少钱。点开每条里的「📤 系统提示 / 📤 用户」可以看原文。</div>
+            <div class="mari-hint">按次数记录「主持回合 / 开场 / 世界生成 / 润色」每次发给大模型的完整消息和模型返回，最多留最近 40 条。tokens 是用酒馆自带分词器估算的（不同模型分词略有差异，实际以平台计费为准）；在「设置」里填上模型的输入 / 输出单价（元 / 百万 tokens），就会折算成大约花了多少钱。点开每条里的「${icon('upload')} 系统提示 / ${icon('upload')} 用户」可以看原文。</div>
             <div id="mari-llm-log"><div class="mari-empty">正在读取大模型日志…</div></div>
         </div>
         <div class="mari-section"><h4>运行日志（检查点、地图、战斗等插件操作记录）</h4>${logs || '<div class="mari-empty">暂无</div>'}</div>`;

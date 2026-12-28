@@ -4,4 +4,6 @@ export const wes = {
     editorDrag: null,
     widgetListModal: null,
     widgetListDrag: null,
+    editorUntrap: null,
+    widgetListUntrap: null,
 };

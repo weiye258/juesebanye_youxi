@@ -4,6 +4,8 @@ import { scheduleNoiseWord } from './runtime.js';
 import { scheduleMapInfo, blockSegments, findWidgetInState } from './mapinfo.js';
 import { panelHtml } from './panel-view.js';
 import { ps } from './panel-state.js';
+import { trapDialog } from '../ui/a11y.js';
+import { mariConfirm } from '../domains/session-ops.js';
 
 export function createPanelWire(actions) {
     const {
@@ -249,10 +251,10 @@ function wirePanelEvents(win) {
         renderPanel();
     }));
     // header actions
-    win.querySelectorAll('[data-sched-close]').forEach(el => el.addEventListener('click', ev => {
+    win.querySelectorAll('[data-sched-close]').forEach(el => el.addEventListener('click', async ev => {
         ev.preventDefault();
         if (ps.panelDraft.dirty) {
-            if (!window.confirm('时间轴有未保存修改，确定关闭吗？')) return;
+            if (!(await mariConfirm('关闭作息面板', ['时间轴有未保存修改，确定关闭吗？'], '放弃修改并关闭'))) return;
         }
         closeSchedulePanel();
     }));
@@ -393,10 +395,25 @@ function renderPanel() {
     }
     if (win) wirePanelEvents(win);
     const backdrop = ps.panelEl.querySelector('.mari-sched-backdrop');
-    if (backdrop) backdrop.addEventListener('click', () => {
+    if (backdrop) backdrop.addEventListener('click', async () => {
         if (!ps.panelDraft) return;
-        if (ps.panelDraft.dirty) { if (!window.confirm('时间轴有未保存修改，确定关闭吗？')) return; }
+        if (ps.panelDraft.dirty) { if (!(await mariConfirm('关闭作息面板', ['时间轴有未保存修改，确定关闭吗？'], '放弃修改并关闭'))) return; }
         closeSchedulePanel();
+    });
+    syncPanelTrap(false);
+}
+
+function syncPanelTrap(focus) {
+    if (ps.panelUntrap) { try { ps.panelUntrap(false); } catch (_) { /* ignore */ } ps.panelUntrap = null; }
+    if (!ps.panelEl) return;
+    const win = ps.panelEl.querySelector('#mari-sched-win');
+    if (!win) return;
+    ps.panelUntrap = trapDialog(win, {
+        autoFocus: !!focus,
+        onClose: async () => {
+            if (ps.panelDraft && ps.panelDraft.dirty) { if (!(await mariConfirm('关闭作息面板', ['时间轴有未保存修改，确定关闭吗？'], '放弃修改并关闭'))) return; }
+            closeSchedulePanel();
+        },
     });
 }
 
@@ -431,9 +448,11 @@ async function openSchedulePanel(widgetId, ctx) {
             renderPanel();
         }
     } catch (_) { /* ignore */ }
+    syncPanelTrap(true);
 }
 
 function closeSchedulePanel() {
+    if (ps.panelUntrap) { try { ps.panelUntrap(); } catch (_) { /* ignore */ } ps.panelUntrap = null; }
     if (ps.panelEl) ps.panelEl.style.display = 'none';
     if (ps.panelEl) ps.panelEl.innerHTML = '';
     ps.panelDraft = null;

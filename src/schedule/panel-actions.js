@@ -4,6 +4,7 @@ import { parseScheduleGenerationOutput } from './gen.js';
 import { scheduleMapInfo, findWidgetInState } from './mapinfo.js';
 import { currentScheduleGenPrompt } from './panel-view.js';
 import { ps } from './panel-state.js';
+import { mariConfirm } from '../domains/session-ops.js';
 
 export function createPanelActions({ renderPanel }) {
 function getDraftBlock() {
@@ -97,7 +98,7 @@ function syncBlockVisualDuringDrag(el, b, mode) {
     const inner = el.querySelector('.mari-sched-blk-inner');
     if (!inner) return;
     const meta = inner.querySelector('.mari-sched-blk-meta');
-    if (meta) meta.textContent = `${b.room || '未指定'} · 🔊${b.noise}${b.locked ? ' · 🔒' : ''}`;
+    if (meta) meta.textContent = `${b.room || '未指定'} · 动静 ${b.noise}${b.locked ? ' · 已锁定' : ''}`;
     el.title = `${b.start}–${b.end} ${b.room} ${b.action} 动静${b.noise}`;
 }
 
@@ -142,7 +143,7 @@ async function runScheduleGeneration() {
         renderPanel();
         return;
     }
-    if (ps.panelDraft.dirty && !window.confirm('时间轴有未保存修改，生成新作息会先覆盖当前草稿（生成后可以用「恢复生成前作息」撤回）。继续吗？')) return;
+    if (ps.panelDraft.dirty && !(await mariConfirm('生成新作息会覆盖当前草稿', ['时间轴有未保存修改，生成新作息会先覆盖当前草稿（生成后可以用「恢复生成前作息」撤回）。继续吗？'], '继续生成'))) return;
     const token = ps.panelDraft.genToken;
     const beforeSnapshot = clone(ps.panelDraft.cfg);
     ps.panelDraft.genBusy = true;

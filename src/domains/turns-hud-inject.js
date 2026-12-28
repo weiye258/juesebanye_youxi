@@ -1,8 +1,10 @@
 // 回合域 · HUD 家庭户型图「随时插入剧情」弹窗与全局点击委托
 import { rt } from '../state/store.js';
+import { icon } from '../ui/icons.js';
 import { hasGameScreenMode } from '../core/mode.js';
 import { findHudHomeRoom, resolveHudHomeMapConfig } from '../hudmap.js';
 import { makeDraggable } from '../draggable.js';
+import { trapDialog } from '../ui/a11y.js';
 
 export function createTurnsHudInject({ settings, showToast, runDirective }) {
 
@@ -51,6 +53,7 @@ async function runStoryInject(text, roomRef) {
 }
 
 function closeHudMapInjectDialog() {
+    if (rt.hudInjectUntrap) { try { rt.hudInjectUntrap(); } catch (_) { /* ignore */ } rt.hudInjectUntrap = null; }
     if (rt.hudInjectModalEl) {
         try { rt.hudInjectModalEl.remove(); } catch (_) { /* ignore */ }
         rt.hudInjectModalEl = null;
@@ -70,9 +73,9 @@ function openHudMapInjectDialog(roomRef) {
     const mask = document.createElement('div');
     mask.className = 'mari-hmi-mask';
     mask.innerHTML = `<div class="mari-hmi-box" role="dialog" aria-modal="true">
-        <div class="mari-hmi-head"><b>🎬 ${e(si.modalTitle || '随时插入剧情')}</b><button type="button" data-hmi="close" aria-label="关闭">✕</button></div>
+        <div class="mari-hmi-head"><b>${icon('clapperboard')} ${e(si.modalTitle || '随时插入剧情')}</b><button type="button" data-hmi="close" aria-label="关闭">${icon('x')}</button></div>
         <div class="mari-hmi-body">
-            <div class="mari-hmi-hint">不消耗玩家回合：主持人会立刻把这件事接进当前剧情，并照常更新人物位置、倒计时、数值和下一步选项。可在设置 → HUD 控件里点「HUD 家庭户型图」的 ✎，改它的 JSON 配置（<code>storyInject</code>）和提示词。</div>
+            <div class="mari-hmi-hint">不消耗玩家回合：主持人会立刻把这件事接进当前剧情，并照常更新人物位置、倒计时、数值和下一步选项。可在设置 → HUD 控件里点「HUD 家庭户型图」的 ${icon('pencil')}，改它的 JSON 配置（<code>storyInject</code>）和提示词。</div>
             ${si.presets && si.presets.length ? `<div class="mari-hmi-presets">${si.presets.map((p, i) => `<button type="button" class="mari-hmi-preset" data-hmi-preset="${i}">${e(p.label)}</button>`).join('')}</div>` : ''}
             <div class="mari-hmi-row"><label>发生地点</label><select data-hmi="room">${cfg.rooms.map(r => `<option value="${e(r.id)}"${current && r.id === current.id ? ' selected' : ''}>${e(r.name)}</option>`).join('')}</select></div>
             <textarea class="mari-hmi-event" data-hmi="text" rows="4" placeholder="例如：父亲翻身醒了，在屋里喊了一声“谁在浴室？”"></textarea>
@@ -81,6 +84,7 @@ function openHudMapInjectDialog(roomRef) {
     </div>`;
     document.body.appendChild(mask);
     rt.hudInjectModalEl = mask;
+    rt.hudInjectUntrap = trapDialog(mask, { onClose: () => closeHudMapInjectDialog(), initial: mask.querySelector('[data-hmi="text"]') });
     const box = mask.querySelector('.mari-hmi-box');
     const head = mask.querySelector('.mari-hmi-head');
     const ta = mask.querySelector('[data-hmi="text"]');

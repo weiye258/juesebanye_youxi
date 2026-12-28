@@ -14,5 +14,6 @@ export function createWizardState() {
         wizHead: null,
         wizDrag: null,
         wizOff: { x: 0, y: 0 },
+        untrap: null,
     };
 }

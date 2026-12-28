@@ -23,7 +23,7 @@ export function showDuoConflictModal({ extension_settings, saveSettingsNow, save
         if (document.getElementById('yanyuantai-conflict')) return;
         const box = document.createElement('div');
         box.id = 'yanyuantai-conflict';
-        box.style.cssText = 'position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(4,6,16,.74);backdrop-filter:blur(8px);font-family:system-ui,"Microsoft YaHei","PingFang SC",sans-serif;';
+        box.style.cssText = 'position:fixed;inset:0;z-index:var(--yy-z-fatal);display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(4,6,16,.74);backdrop-filter:blur(8px);font-family:system-ui,"Microsoft YaHei","PingFang SC",sans-serif;';
         box.innerHTML = `<div style="width:min(520px,100%);padding:22px 24px;border-radius:18px;background:linear-gradient(165deg,rgba(26,30,64,.98),rgba(9,11,26,.99));border:1px solid rgba(140,160,255,.35);box-shadow:0 24px 80px rgba(0,0,0,.6),0 0 60px -20px #6d8bff;color:#eef1ff;">
             <div style="font-size:12px;letter-spacing:.18em;color:#8fa2ff;font-weight:700;">YANYUANTAI · 冲突提示</div>
             <div style="margin:8px 0 10px;font-size:19px;font-weight:800;">检测到两个 Marinara 在同时运行</div>

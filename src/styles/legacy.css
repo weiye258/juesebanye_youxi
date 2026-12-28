@@ -2,7 +2,7 @@
     position: fixed;
     left: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    z-index: 2147483000;
+    z-index: var(--yy-z-toolbar);
     touch-action: none;
 }
 #mari-toolbar #mari-mode-btn { cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -65,7 +65,7 @@
     width: 340px;
     max-width: calc(100vw - 8px);
     max-height: calc(100vh - 110px);
-    z-index: 9985;
+    z-index: var(--yy-z-panel);
     background: var(--black70a);
     backdrop-filter: blur(8px);
     color: var(--white100);
@@ -226,23 +226,31 @@
 .mari-sprite.left { left: 2%; }
 .mari-sprite.right { right: 2%; }
 .mari-sprite img { max-height: 100%; max-width: 100%; object-fit: contain; }
+/* Toast 容器：右上角纵向堆叠（P4 4.5，逐条条目 .mari-toast-item 由 ui.js showToast 追加） */
 #mari-toast {
     position: fixed;
-    bottom: 18px;
-    left: 50%;
-    transform: translateX(-50%);
+    top: 66px;
+    right: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    max-width: min(360px, calc(100vw - 28px));
+    z-index: var(--yy-z-toast);
+    pointer-events: none;
+}
+.mari-toast-item {
     background: var(--grey10);
     color: var(--white100);
     border: 1px solid var(--white30a);
     border-radius: 8px;
     padding: 8px 14px;
     font-size: 0.86em;
-    z-index: 10000;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s;
+    line-height: 1.45;
+    word-break: break-word;
+    pointer-events: auto;
+    cursor: pointer;
 }
-#mari-toast.show { opacity: 1; }
 .mari-roster {
     margin: 8px 0;
     padding: 8px 10px;
@@ -265,7 +273,7 @@
 #mari-wizard {
     position: fixed;
     inset: 0;
-    z-index: 100200; /* 必须高于全屏游戏界面(100060) / 开始画面(100110) / 控件弹窗(100120)，低于预设(100300)与确认弹窗(100400) */
+    z-index: var(--yy-z-wizard); /* 阶梯见 tokens.css：高于游戏界面 / 开始画面 / 控件弹窗，低于预设 / 确认弹窗 */
     background: rgba(0, 0, 0, 0.62);
     display: flex;
     align-items: center;
@@ -396,7 +404,7 @@
 #mari-hud {
     position: fixed;
     inset: 0;
-    z-index: 60;
+    z-index: var(--yy-z-hud);
     pointer-events: none;
     color: #fff;
     font-size: 12px;
@@ -499,7 +507,7 @@
 .mari-hmi-mask {
     position: fixed;
     inset: 0;
-    z-index: 2147483500;
+    z-index: var(--yy-z-inject);
     background: rgba(6, 6, 10, 0.62);
     display: flex;
     align-items: center;
@@ -752,7 +760,7 @@
 .mari-inv-cell em{position:absolute;right:2px;bottom:1px;font-style:normal;font-size:9px;font-weight:700;opacity:.9}
 
 /* 控件编辑弹窗 */
-.mari-wg-editor{position:fixed;inset:0;z-index:100120;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.mari-wg-editor{position:fixed;inset:0;z-index:var(--yy-z-editor);background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px}
 .mari-wg-editor[hidden]{display:none}
 .mari-wg-editor-card{width:min(520px,96vw);max-height:88vh;display:flex;flex-direction:column;background:#1c1a22;color:#f2f0f5;border:1px solid rgba(255,255,255,.16);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.6);overflow:hidden}
 .mari-wg-editor-head{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.1);font-size:14px}
@@ -782,7 +790,7 @@
 .mari-wiz-hud-item textarea{width:100%;box-sizing:border-box;background:rgba(0,0,0,.28);color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:6px 8px;font-size:12.5px;line-height:1.55;font-family:inherit;resize:vertical}
 
 /* ── 开局「开始游戏」全屏画面（对齐 Marinara Start Game） ── */
-.mari-start{position:fixed;inset:0;z-index:100110;display:flex;align-items:center;justify-content:center;padding:18px;
+.mari-start{position:fixed;inset:0;z-index:var(--yy-z-start);display:flex;align-items:center;justify-content:center;padding:18px;
   background:radial-gradient(1200px 600px at 20% 0%,rgba(224,90,138,.28),transparent 60%),radial-gradient(900px 600px at 100% 100%,rgba(96,165,250,.22),transparent 60%),rgba(12,10,18,.92);
   backdrop-filter:blur(6px);font-family:inherit;color:#f4f1f7}
 .mari-start-card{width:min(660px,96vw);max-height:90vh;overflow:auto;background:linear-gradient(180deg,rgba(40,34,52,.96),rgba(24,20,32,.97));
@@ -816,7 +824,7 @@
 
 /* ── 「下一步」操作条：主持人 [choices] 选项按钮 + 让主持人继续 ── */
 #mari-next-bar{
-  position:relative;z-index:9992;
+  position:relative;z-index:var(--yy-z-nextbar);
   width:100%;box-sizing:border-box;margin:0 0 6px 0;padding:7px 9px 8px;
   background:rgba(24,22,34,.82);border:1px solid rgba(255,255,255,.14);border-radius:12px;
   backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
@@ -856,11 +864,11 @@
 }
 
 /* ══ 原版 Marinara 风格全屏游戏界面（#mari-game，对齐 7860 原版布局） ══ */
-#mari-game{position:fixed;inset:0;z-index:100060;display:none;color:#f4f1f7;font-family:inherit;overflow:hidden}
+#mari-game{position:fixed;inset:0;z-index:var(--yy-z-game);display:none;color:#f4f1f7;font-family:inherit;overflow:hidden}
 #mari-game.on{display:block}
 #mari-game *{box-sizing:border-box}
 body.mari-game-open #mari-hud,body.mari-game-open #mari-next-bar,body.mari-game-open #mari-toolbar{display:none !important}
-body.mari-game-open #mari-panel{z-index:100090}
+body.mari-game-open #mari-panel{z-index:var(--yy-z-game-panel)}
 .mari-game-bg{position:absolute;inset:0;background-color:#0b0a10;background-size:cover;background-position:center;background-repeat:no-repeat}
 .mari-game-bg:not([style*="url("]){background-image:radial-gradient(1100px 620px at 18% 0%,rgba(224,90,138,.26),transparent 62%),radial-gradient(900px 620px at 100% 100%,rgba(96,165,250,.2),transparent 60%),linear-gradient(180deg,#14111c,#0b0a10)}
 .mari-game-bg.combat{filter:saturate(1.15) contrast(1.06)}
@@ -972,7 +980,7 @@ body.mari-game-open #mari-panel{z-index:100090}
 .mari-hist.ai{border-left-color:#e05a8a}
 .mari-hist>b{display:block;font-size:11px;opacity:.7;margin-bottom:2px;font-weight:700}
 .mari-hist p{margin:0;white-space:normal}
-#mari-game-toggle{position:fixed;right:14px;bottom:14px;z-index:9991;padding:7px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.22);background:rgba(20,16,28,.86);color:#f4f1f7;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+#mari-game-toggle{position:fixed;right:14px;bottom:14px;z-index:var(--yy-z-float);padding:7px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.22);background:rgba(20,16,28,.86);color:#f4f1f7;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 #mari-game-toggle:hover{border-color:#ff8ab5}
 body.mari-game-open #mari-game-toggle{display:none}
 @media (max-width:760px){
@@ -987,7 +995,7 @@ body.mari-game-open #mari-game-toggle{display:none}
 
 /* 全屏游戏界面打开时：左下角 Marinara 面板默认隐藏，由游戏界面「⋯ 更多」切换显示 */
 body.mari-game-open #mari-panel{display:none !important}
-body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-index:100090;left:12px;bottom:106px;top:auto;max-height:calc(100vh - 150px)}
+body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-index:var(--yy-z-game-panel);left:12px;bottom:106px;top:auto;max-height:calc(100vh - 150px)}
 
 .mari-game-sprite{bottom:auto;top:46%}
 
@@ -1004,14 +1012,14 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-preset-badge { font-size: 0.75em; padding: 0 5px; border-radius: 4px; background: #c0762a; color: #fff; }
 
 /* 提示词预设弹窗（建世界前 / 开局画面 / 设置页通用） */
-#mari-presets-modal { position: fixed; inset: 0; z-index: 100300; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-presets-modal { position: fixed; inset: 0; z-index: var(--yy-z-presets); background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 #mari-presets-modal .mari-presets-card { width: min(760px, 96vw); max-height: 90vh; display: flex; flex-direction: column; gap: 6px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
 .mari-presets-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .mari-presets-card-btns { display: flex; gap: 6px; }
 .mari-presets-card-body { overflow: auto; flex: 1; min-height: 200px; padding-right: 4px; }
 .mari-presets-card-body textarea { background: #11141a; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 6px; padding: 6px; }
 /* 🧩 HUD 控件提示词列表弹窗（开局前可从开始画面打开；层级在开始画面之上、控件编辑器之下） */
-#mari-hud-list-modal { position: fixed; inset: 0; z-index: 100115; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-hud-list-modal { position: fixed; inset: 0; z-index: var(--yy-z-hud-list); background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 #mari-hud-list-modal .mari-presets-card { width: min(680px, 96vw); max-height: 88vh; display: flex; flex-direction: column; gap: 8px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
 #mari-hud-list-modal .mari-presets-card-head button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
 #mari-hud-list-modal .mari-hud-prompt-item { border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px 10px; margin-bottom: 8px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 6px; }
@@ -1053,7 +1061,7 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-hist-nosnap{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:400;color:#fde68a;background:rgba(245,158,11,.16);border:1px solid rgba(245,158,11,.35)}
 
 /* ── 读档确认弹窗（检查点恢复） ── */
-#mari-confirm-modal { position: fixed; inset: 0; z-index: 100400; background: rgba(0,0,0,0.62); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-confirm-modal { position: fixed; inset: 0; z-index: var(--yy-z-confirm); background: rgba(0,0,0,0.62); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 #mari-confirm-modal .mari-confirm-card { width: min(520px, 94vw); max-height: 86vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 14px 16px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.65); }
 .mari-confirm-title { font-size: 15px; font-weight: 700; line-height: 1.5; }
 .mari-confirm-body { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.65; color: #d6d8de; }
@@ -1146,8 +1154,8 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 }
 .mari-wg-btn, .mari-hm-head button, .mari-game-pop-head button, .mari-gcorner button { cursor: pointer; }
 /* ── 预置 HUD 控件库弹窗 / 向导内预置控件区（独立附加设置，随时可增删改）── */
-.mari-wg-editor { z-index: 100350; }
-#mari-preset-widgets-modal { position: fixed; inset: 0; z-index: 100310; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.mari-wg-editor { z-index: var(--yy-z-editor-high); }
+#mari-preset-widgets-modal { position: fixed; inset: 0; z-index: var(--yy-z-preset-widgets); background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 #mari-preset-widgets-modal .mari-presets-card { width: min(720px, 96vw); max-height: 88vh; display: flex; flex-direction: column; gap: 8px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
 #mari-preset-widgets-modal .mari-presets-card-head { cursor: move; user-select: none; }
 #mari-preset-widgets-modal .mari-presets-card-head button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
@@ -1318,7 +1326,7 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-sched-chip.dev .loc { color:#fca5a5; font-weight:700; }
 .mari-sched-devline { font-size:10.5px; color:#fca5a5; background:rgba(239,68,68,.1); border-radius:6px; padding:3px 6px; line-height:1.4; }
 
-#mari-schedule-panel { position:fixed; inset:0; z-index:100250; display:none; }
+#mari-schedule-panel { position:fixed; inset:0; z-index:var(--yy-z-schedule); display:none; }
 #mari-schedule-panel .mari-sched-backdrop { position:absolute; inset:0; background:rgba(5,7,12,.55); backdrop-filter:blur(2px); }
 #mari-schedule-panel .mari-sched-win { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(1180px,96vw); height:min(760px,90vh); display:flex; flex-direction:column; color:#eef2ff; background:linear-gradient(180deg,#151a26,#0e121b); border:1px solid rgba(125,211,252,.35); border-radius:16px; box-shadow:0 24px 80px rgba(0,0,0,.65); overflow:hidden; font-size:12px; }
 .mari-sched-head { display:flex; align-items:center; gap:10px; padding:9px 12px; background:linear-gradient(90deg,rgba(56,189,248,.18),rgba(167,139,250,.12)); border-bottom:1px solid rgba(255,255,255,.1); cursor:grab; user-select:none; flex:0 0 auto; flex-wrap:wrap; }

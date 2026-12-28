@@ -1,4 +1,5 @@
 import { esc } from './core/dom.js';
+import { icon } from './ui/icons.js';
 import { widgetCollapsed } from './ui/widgets-view.js';
 import { renderHud } from './ui/hud-view.js';
 import { renderSettings } from './ui/settings-view.js';
@@ -94,10 +95,10 @@ export function createUI(handlers) {
     bar.id = 'mari-toolbar';
     bar.innerHTML = `
         <div class="mari-mode-menu" id="mari-mode-menu" hidden>
-            <button data-action="new">✚ 新建 Marinara 会话…</button>
+            <button data-action="new">${icon('plus')} 新建 Marinara 会话…</button>
             <div class="mari-menu-sep"></div>
-            <button data-action="presets-widgets">🧩 预置 HUD 控件…</button>
-            <button data-action="settings">⚙ 插件设置</button>
+            <button data-action="presets-widgets">${icon('puzzle')} 预置 HUD 控件…</button>
+            <button data-action="settings">${icon('settings')} 插件设置</button>
             <div class="mari-menu-sep"></div>
             <button data-mode="conversation">关闭（纯聊天）</button>
             <button data-mode="roleplay">扮演模式</button>
@@ -120,15 +121,21 @@ export function createUI(handlers) {
             <span class="mari-sub" id="mari-subtitle"></span>
             <button class="mari-icon" id="mari-collapse" title="展开 / 收起">+</button>
         </div>
-        <div class="mari-tabs" id="mari-tabs">
-            <button data-tab="hud" class="active">状态</button>
-            <button data-tab="world">世界</button>
-            <button data-tab="party">角色</button>
-            <button data-tab="stage">舞台</button>
-            <button data-tab="director">导演</button>
-            <button data-tab="archive">存档</button>
-            <button data-tab="log">日志</button>
-            <button data-tab="settings">设置</button>
+        <div class="mari-tabs" id="mari-tabs" role="tablist" aria-label="Marinara 面板">
+            <div class="mari-tab-group" data-group="status" role="presentation">
+                <button data-tab="hud" class="active" role="tab" aria-selected="true">状态</button>
+                <button data-tab="party" role="tab" aria-selected="false">角色</button>
+                <button data-tab="world" role="tab" aria-selected="false">世界</button>
+            </div>
+            <div class="mari-tab-group" data-group="story" role="presentation">
+                <button data-tab="director" role="tab" aria-selected="false">导演</button>
+                <button data-tab="stage" role="tab" aria-selected="false">舞台</button>
+            </div>
+            <div class="mari-tab-group" data-group="system" role="presentation">
+                <button data-tab="archive" role="tab" aria-selected="false">存档</button>
+                <button data-tab="log" role="tab" aria-selected="false">日志</button>
+                <button data-tab="settings" role="tab" aria-selected="false">设置</button>
+            </div>
         </div>
         <div class="mari-panel-body" id="mari-panel-body"></div>
     `;
@@ -271,7 +278,7 @@ export function createUI(handlers) {
         getLastEvents: () => lastEvents,
         showToast: (...a) => showToast(...a),
     });
-    const { togglePanel, openTab } = chrome;
+    const { togglePanel, openTab, syncSheet } = chrome;
 
 
     // 「日志」页：异步读取大模型请求日志（发给模型的内容 / 模型返回 / tokens / 花费）
@@ -290,7 +297,11 @@ export function createUI(handlers) {
     }
 
     function renderTabs() {
-        panel.querySelectorAll('#mari-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === uiState.activeTab));
+        panel.querySelectorAll('#mari-tabs button[data-tab]').forEach(b => {
+            const on = b.dataset.tab === uiState.activeTab;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
         // 设置页不依赖当前会话：刚进酒馆还没选角色 / 没进入任何 Marinara 会话时也能打开，管理预置 HUD 控件和全局设置。
         if (!lastState && uiState.activeTab === 'settings') {
             body.innerHTML = renderSettings(settings, handlers.rulesets || [], null);
@@ -298,7 +309,7 @@ export function createUI(handlers) {
             return;
         }
         if (!lastState) {
-            body.innerHTML = `<div class="mari-empty">还没有 Marinara 状态。<div style="margin:8px 0"><button data-mari-action="new-session">✚ 新建 Marinara 会话…</button></div>或者打开一个已有聊天，再用左下角 Marinara 菜单切模式（扮演 / 主持）。<div class="mari-hint" style="margin-top:8px">全局设置和 🧩 预置 HUD 控件不依赖当前会话：左下角 Marinara 菜单里点「⚙ 插件设置」或「🧩 预置 HUD 控件…」就能直接打开（展开面板后点「设置」标签也可以）。</div></div>`;
+            body.innerHTML = `<div class="mari-empty">还没有 Marinara 状态。<div style="margin:8px 0"><button data-mari-action="new-session">${icon('plus')} 新建 Marinara 会话…</button></div>或者打开一个已有聊天，再用左下角 Marinara 菜单切模式（扮演 / 主持）。<div class="mari-hint" style="margin-top:8px">全局设置和 ${icon('puzzle')} 预置 HUD 控件不依赖当前会话：左下角 Marinara 菜单里点「${icon('settings')} 插件设置」或「${icon('puzzle')} 预置 HUD 控件…」就能直接打开（展开面板后点「设置」标签也可以）。</div></div>`;
             bindBody();
             return;
         }
@@ -364,6 +375,7 @@ export function createUI(handlers) {
         migrateHudState(state);
         applyHud(state);
         renderTabs();
+        syncSheet();
     }
 
     // 一键总开关：关掉时把界面全部收起（菜单、面板、HUD、舞台、HUD 控件编辑器、倒计时），打开时按当前状态恢复
@@ -378,10 +390,12 @@ export function createUI(handlers) {
             try { closeWidgetEditor(); } catch (_) { /* ignore */ }
             try { closeWidgetList(); } catch (_) { /* ignore */ }
             stopTimers();
+            syncSheet();
         } else {
             bar.style.display = '';
             if (lastState) render(lastState, lastEvents);
             else panel.style.display = settings.showPanel ? '' : 'none';
+            syncSheet();
         }
     }
 
@@ -390,17 +404,32 @@ export function createUI(handlers) {
         if (uiState.activeTab === 'settings') renderTabs();
     }
 
-    function showToast(msg) {
-        let t = document.getElementById('mari-toast');
-        if (!t) {
-            t = document.createElement('div');
-            t.id = 'mari-toast';
-            document.body.appendChild(t);
+    // Toast 统一为右上角堆叠（P4 4.5）：同屏最多 4 条，逐条淡出，点击可提前关闭
+    function showToast(msg, opts = {}) {
+        let box = document.getElementById('mari-toast');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'mari-toast';
+            box.setAttribute('role', 'status');
+            box.setAttribute('aria-live', 'polite');
+            document.body.appendChild(box);
         }
-        t.textContent = msg;
-        t.classList.add('show');
-        clearTimeout(t._timer);
-        t._timer = setTimeout(() => t.classList.remove('show'), 3500);
+        const item = document.createElement('div');
+        item.className = 'mari-toast-item' + (opts && opts.kind ? ' ' + opts.kind : '');
+        item.textContent = String(msg == null ? '' : msg);
+        box.appendChild(item);
+        while (box.children.length > 4) box.removeChild(box.firstElementChild);
+        const life = Number(opts && opts.duration) > 0 ? Number(opts.duration) : 3500;
+        let dead = false;
+        const kill = () => {
+            if (dead) return;
+            dead = true;
+            item.classList.add('out');
+            setTimeout(() => { if (item.parentNode) item.parentNode.removeChild(item); }, 240);
+        };
+        const timer = setTimeout(kill, life);
+        item.addEventListener('click', () => { clearTimeout(timer); kill(); });
+        return item;
     }
 
     return { render, setEnabled, setRulesets, togglePanel, showToast, openWidgetEditor, openNewWidgetEditor, openWidgetList, openTab, refreshLlmLog: () => { try { if (uiState.activeTab === 'log' && !uiState.collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return uiState.activeTab; } };
