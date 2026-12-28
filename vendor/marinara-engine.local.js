@@ -1,4 +1,14 @@
-/* Marinara 扮演 / 主持 —— 浏览器本地引擎（自动打包生成，勿手改；改 server-plugin 后重新运行 node tools/build-local-engine.mjs） */
+/* ============================================================
+ * 言渊台 · 本地离线引擎（构建产物，请勿直接编辑）
+ * 来源：服务端插件 D:/SillyTavern/plugins/marinara-engine（index.js + engine/*.js）
+ * 垫片 / 启动器：build/local-engine-shim.js + build/local-engine-boot.js
+ * 重新生成：node build/build-local-engine.mjs（npm run build 会自动调用）
+ * ============================================================ */
+/* 言渊台 · 本地引擎运行时垫片（由 build/build-local-engine.mjs 拼进 vendor/marinara-engine.local.js）
+ * 作用：让服务端插件 index.js + engine/*.js 在浏览器里原样运行——
+ *   fs / path / crypto / express / Buffer 的浏览器实现；文件写进内存 + IndexedDB。
+ * 修改这里后运行：node build/build-local-engine.mjs
+ */
 (function (global) {
 'use strict';
 /* Marinara 浏览器本地引擎 —— 运行时垫片（由 tools/build-local-engine.mjs 拼进 vendor/marinara-engine.local.js）
@@ -339,6 +349,32 @@ var __fsShim = {
         });
         return Array.from(names);
     },
+    // 原子写（engine/storage.js）用到的两个方法：copyFileSync 备份旧存档，renameSync 把临时文件换上去
+    copyFileSync: function (src, dest) {
+        src = __fsNorm(src); dest = __fsNorm(dest);
+        if (!__fsFiles.has(src)) { var e = new Error('ENOENT: no such file ' + src); e.code = 'ENOENT'; throw e; }
+        var v = __fsFiles.get(src);
+        var cp = typeof v === 'string' ? v : new Uint8Array(v);
+        __fsFiles.set(dest, cp);
+        var dir = dest;
+        while (true) { dir = __pathShim.dirname(dir); __fsDirs.add(dir); if (dir === '/') break; }
+        if (__isAssetPath(dest)) __registerBlob(dest, cp);
+        __fsPersist('put', dest, cp);
+    },
+    renameSync: function (src, dest) {
+        src = __fsNorm(src); dest = __fsNorm(dest);
+        if (!__fsFiles.has(src)) { var e = new Error('ENOENT: no such file ' + src); e.code = 'ENOENT'; throw e; }
+        var v = __fsFiles.get(src);
+        __fsFiles.delete(src);
+        __revokePath(src);
+        __revokePath(dest);
+        __fsFiles.set(dest, v);
+        var dir = dest;
+        while (true) { dir = __pathShim.dirname(dir); __fsDirs.add(dir); if (dir === '/') break; }
+        if (__isAssetPath(dest)) __registerBlob(dest, v);
+        __fsPersist('del', src, null);
+        __fsPersist('put', dest, v);
+    },
 };
 
 /* ================= 响应里的图片地址改写 & 请求里的 blob 还原 ================= */
@@ -387,171 +423,15 @@ function __def(id, fn) { __defs[id] = fn; }
 __def("index.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
-const stateUtil = require('./engine/state');
-const dice = require('./engine/dice');
-const rulesets = require('./engine/rulesets');
-const tags = require('./engine/tags');
-const prompts = require('./engine/prompts');
-const perception = require('./engine/perception');
-const ruleEngine = require('./engine/ruleEngine');
-const promptPresets = require('./engine/prompt-presets');
-const world = require('./engine/world');
-const worldgen = require('./engine/worldgen');
-const hud = require('./engine/hud');
-const scheduleEngine = require('./engine/schedule');
-const assets = require('./engine/assets');
-const llmlog = require('./engine/llmlog');
-const { modeLabel, settingsLine } = require('./engine/report');
-
-const RULESET_DIR = require('node:path').join(__dirname, 'data', 'rulesets');
-const fs = require('node:fs');
-
-// 后台控制台日志：把界面上的关键设置与每轮生成链路打印到酒馆控制台
-function logEvent(message) {
-    try {
-        const t = new Date();
-        const hh = String(t.getHours()).padStart(2, '0');
-        const mm = String(t.getMinutes()).padStart(2, '0');
-        const ss = String(t.getSeconds()).padStart(2, '0');
-        console.log(`[Marinara ${hh}:${mm}:${ss}] ${message}`);
-    } catch (_) { /* 忽略日志异常 */ }
-}
-
-// 每轮生成前把“这个聊天当前真正生效的设置”和注入内容开头打到控制台，便于核对
-function brief(text, max = 40) {
-    const s = String(text || '').replace(/\s+/g, ' ').trim();
-    return s.length > max ? s.slice(0, max) + '…' : s;
-}
-
-function ensureRulesetDir() {
-    try { fs.mkdirSync(RULESET_DIR, { recursive: true }); } catch (_) { /* ignore */ }
-}
-
-function listRulesets() {
-    ensureRulesetDir();
-    const out = [{ id: rulesets.DEFAULT_RULESET.id, version: rulesets.DEFAULT_RULESET.version, name: rulesets.DEFAULT_RULESET.name, builtin: true }];
-    try {
-        for (const file of fs.readdirSync(RULESET_DIR)) {
-            if (!file.endsWith('.json')) continue;
-            try {
-                const def = JSON.parse(fs.readFileSync(require('node:path').join(RULESET_DIR, file), 'utf8'));
-                if (def && def.id) out.push({ id: def.id, version: def.version || 1, name: def.name || def.id, builtin: false });
-            } catch (_) { /* ignore broken file */ }
-        }
-    } catch (_) { /* ignore */ }
-    return out;
-}
-
-function loadRulesetDefinition(id) {
-    if (!id || id === rulesets.DEFAULT_RULESET.id) return rulesets.DEFAULT_RULESET;
-    ensureRulesetDir();
-    const safe = String(id).replace(/[^A-Za-z0-9_.-]/g, '_');
-    const file = require('node:path').join(RULESET_DIR, `${safe}.json`);
-    try {
-        if (fs.existsSync(file)) return rulesets.normalizeRuleset(JSON.parse(fs.readFileSync(file, 'utf8')));
-    } catch (_) { /* ignore */ }
-    return null;
-}
-
-function getState(req, res) {
-    const chatId = stateUtil.safeChatId(req.body && req.body.chatId || req.query.chatId);
-    if (!chatId) { res.status(400).json({ ok: false, error: '聊天 ID 无效' }); return null; }
-    const state = stateUtil.loadState(chatId);
-    // 内置规则集始终跟随当前版本，避免旧存档里钉住的旧定义（如英文属性/资源名）继续生效。
-    if (state && state.ruleset && state.ruleset.id === rulesets.DEFAULT_RULESET.id) {
-        state.ruleset.name = rulesets.DEFAULT_RULESET.name;
-        state.ruleset.definition = rulesets.DEFAULT_RULESET;
-    }
-    return state;
-}
-
-// 新建聊天（同一群聊里点“新聊天”）会得到全新的 chatId，之前没有 Marinara 状态。
-// 这时从同一群聊最近一份有世界设置的状态里继承模式 / 世界 / 玩家名 / 规则集 / 队伍（进度清零）。
-function findTemplateState(groupName, groupId, excludeChatId) {
-    let best = null;
-    let bestTime = 0;
-    const dir = stateUtil.DATA_DIR;
-    let files = [];
-    try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch (_) { return null; }
-    for (const file of files) {
-        let raw;
-        try { raw = JSON.parse(fs.readFileSync(require('node:path').join(dir, file), 'utf8')); } catch (_) { continue; }
-        const roster = raw && raw.roster || {};
-        if (!raw || raw.chatId === excludeChatId) continue;
-        if (!roster.isGroup) continue;
-        if (groupId && roster.groupId && String(roster.groupId) !== String(groupId)) continue;
-        if (groupName && (roster.groupName || '') !== groupName) continue;
-        if (!raw.world || (!raw.world.name && !raw.world.overview)) continue;
-        if (raw.mode !== 'game' && raw.mode !== 'roleplay') continue;
-        const t = Date.parse(raw.updatedAt || raw.createdAt || 0) || 0;
-        if (t >= bestTime) { best = raw; bestTime = t; }
-    }
-    return best;
-}
-
-function applyTemplateState(state, donor) {
-    state.mode = donor.mode === 'game' || donor.mode === 'roleplay' ? donor.mode : state.mode;
-    state.world = JSON.parse(JSON.stringify(donor.world || state.world));
-    if (state.world.storyScript) state.world.storyScript = { flags: {}, events: [], quests: [] };
-    state.playerName = donor.playerName || state.playerName;
-    state.playerIsParty = !!donor.playerIsParty;
-    state.gmMode = donor.gmMode || state.gmMode;
-    state.gmCharacterName = donor.gmCharacterName || '';
-    state.gmPrompt = donor.gmPrompt || '';
-    state.gmInstructions = donor.gmInstructions || '';
-    if (donor.ruleset && donor.ruleset.id) {
-        state.ruleset = JSON.parse(JSON.stringify(donor.ruleset));
-        if (state.ruleset.id === rulesets.DEFAULT_RULESET.id) {
-            state.ruleset.name = rulesets.DEFAULT_RULESET.name;
-            state.ruleset.definition = rulesets.DEFAULT_RULESET;
-        }
-    }
-    const rosterMembers = ((state.roster && state.roster.members) || []).map(m => m.name);
-    const donorMembers = (donor.party || []).map(p => p.name).filter(Boolean);
-    const names = donorMembers.length ? donorMembers : rosterMembers;
-    state.party = names.map(name => ({ name, characterId: '', sheet: {}, live: {}, notes: '' }));
-    if (state.stage && donor.stage) state.stage.background = donor.stage.background || state.stage.background;
-    const rs = rulesets.getRuleset(state);
-    for (const m of state.party) rulesets.ensureSheet(state, m.name, rs);
-    stateUtil.addLog(state, 'world', `新聊天继承上次设置：世界「${state.world.name || '未命名'}」· ${modeLabel(state.mode)}模式`);
-}
-
-function publicSummary(state) {
-    return {
-        chatId: state.chatId,
-        mode: state.mode,
-        diceEnabled: state.diceEnabled === true,
-        world: {
-            name: state.world.name, genre: state.world.genre, setting: state.world.setting, tone: state.world.tone, difficulty: state.world.difficulty,
-            rating: state.world.rating, heat: state.world.heat, overview: state.world.overview, locations: state.world.locations, npcs: state.world.npcs, factions: state.world.factions,
-            storyArc: state.world.storyArc || '', plotTwists: state.world.plotTwists || [], partyArcs: state.world.partyArcs || [],
-            characterCards: state.world.characterCards || [], artStylePrompt: state.world.artStylePrompt || '', visualTheme: state.world.visualTheme || null,
-            openingSituation: state.world.openingSituation || '', encounterPrinciples: state.world.encounterPrinciples || [], campaignPlan: state.world.campaignPlan || '',
-        },
-        active: state.active,
-        playerName: state.playerName,
-        playerIsParty: state.playerIsParty,
-        gmMode: state.gmMode,
-        gmPrompt: state.gmPrompt || '',
-        gmInstructions: state.gmInstructions || '',
-        party: state.party,
-        roster: state.roster,
-        inventory: state.inventory,
-        coins: state.coins,
-        journal: state.journal,
-        hud: state.hud,
-        clocks: state.clocks,
-        sessionSummaries: state.sessionSummaries,
-        ruleset: state.ruleset ? { id: state.ruleset.id, version: state.ruleset.version, name: state.ruleset.name } : null,
-        director: state.director,
-        stage: state.stage,
-        ruleEffects: state.ruleEffects || null,
-        ruleState: state.ruleState || null,
-        ruleEvents: Array.isArray(state.ruleEvents) ? state.ruleEvents.slice(-10) : [],
-        checkpoints: state.checkpoints.map(c => ({ id: c.id, label: c.label, scope: c.scope, createdAt: c.createdAt, turnNumber: c.turnNumber, chatIndex: (typeof c.chatIndex === 'number' ? c.chatIndex : null) })),
-        updatedAt: state.updatedAt,
-    };
-}
+// marinara-engine 服务端插件入口：只负责注册路由；业务实现按域在 routes/*.js，引擎在 engine/*.js。
+const express = require('express');
+const { ensureRulesetDir, registerRulesetRoutes } = require('./routes/rulesets');
+const { registerMetaRoutes } = require('./routes/meta');
+const { registerWorldRoutes } = require('./routes/world');
+const { registerTurnRoutes } = require('./routes/turn');
+const { registerSessionRoutes } = require('./routes/session');
+const { registerPresetRoutes } = require('./routes/presets');
+const { registerAssetRoutes } = require('./routes/assets');
 
 module.exports = {
     info: {
@@ -561,707 +441,19 @@ module.exports = {
     },
     async init(router) {
         ensureRulesetDir();
-        router.use(require('express').json({ limit: '2mb' }));
-
-        router.get('/status', (_req, res) => {
-            res.json({ ok: true, id: 'marinara-engine', version: '1.0.0', rulesets: listRulesets() });
-        });
-
-        router.get('/state', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        // 扫描 data 目录里已有聊天存档的 HUD 控件（去重）给前端「预置 HUD 控件库」做首次展示 / 导入。
-        router.get('/widgets/existing', (_req, res) => {
-            const out = [];
-            const seen = new Set();
-            let files = [];
-            try { files = fs.readdirSync(stateUtil.DATA_DIR).filter(f => f.endsWith('.json') && f !== 'prompt-presets.json'); } catch (_) { files = []; }
-            for (const file of files) {
-                let raw;
-                try { raw = JSON.parse(fs.readFileSync(require('node:path').join(stateUtil.DATA_DIR, file), 'utf8')); } catch (_) { continue; }
-                const ws = raw && raw.hud && Array.isArray(raw.hud.widgets) ? raw.hud.widgets : [];
-                for (const w of ws) {
-                    if (!w || typeof w !== 'object') continue;
-                    const key = `${String(w.type || '')}|${String(w.label || w.id || '').trim()}`;
-                    if (!key || seen.has(key)) continue;
-                    seen.add(key);
-                    out.push(w);
-                    if (out.length >= 80) break;
-                }
-                if (out.length >= 80) break;
-            }
-            res.json({ ok: true, widgets: out });
-        });
-
-        router.post('/state/reset', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const keptMode = state.mode;
-            const fresh = stateUtil.defaultState(state.chatId);
-            fresh.mode = keptMode;
-            stateUtil.saveState(fresh);
-            res.json({ ok: true, state: publicSummary(fresh) });
-        });
-
-        router.post('/state/import', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const incoming = req.body && req.body.data;
-            if (!incoming || typeof incoming !== 'object') { res.status(400).json({ ok: false, error: '缺少 data 字段' }); return; }
-            const merged = Object.assign(stateUtil.defaultState(state.chatId), incoming);
-            merged.chatId = state.chatId;
-            stateUtil.saveState(merged);
-            res.json({ ok: true, state: publicSummary(merged) });
-        });
-
-        router.post('/mode', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const mode = String((req.body && req.body.mode) || '').toLowerCase();
-            if (!['conversation', 'roleplay', 'game'].includes(mode)) { res.status(400).json({ ok: false, error: '模式无效' }); return; }
-            if (state.mode !== mode) {
-                state.mode = mode;
-                stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）'}`);
-                stateUtil.saveState(state);
-                logEvent(`模式切换 → ${modeLabel(mode)}（聊天 ${state.chatId}）`);
-            }
-            res.json({ ok: true, mode: state.mode, stable: prompts.buildStablePrompt(state, mode), turn: prompts.buildTurnPrompt(state, mode) });
-        });
-
-        router.post('/world/init', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const input = (req.body && (req.body.world ?? req.body.jsonText)) || {};
-            world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex });
-            const w = state.world;
-            logEvent(`界面设置已保存 → ${settingsLine(state)}`);
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        // 世界生成提示词（原样移植 Marinara buildSetupPrompt + 原版 JSON schema）
-        router.post('/worldgen/prompt', (req, res) => {
-            const b = req.body || {};
-            const customHudWidgets = Array.isArray(b.customHudWidgets) && b.customHudWidgets.length ? b.customHudWidgets : undefined;
-            const ctx = {
-                rating: b.rating === 'nsfw' ? 'nsfw' : 'sfw',
-                language: b.language || 'Chinese',
-                playerName: b.playerName || null,
-                personaCard: b.personaCard || null,
-                partyNames: Array.isArray(b.partyNames) ? b.partyNames.slice(0, 20) : [],
-                partyCards: Array.isArray(b.partyCards) && b.partyCards.length ? b.partyCards.slice(0, 20) : undefined,
-                gmCharacterCard: b.gmCharacterCard || null,
-                // 用户自己定了控件时，跟 Marinara 一样关掉 AI 设计控件，改用 <user_hud_widgets>
-                enableCustomWidgets: customHudWidgets ? false : b.enableCustomWidgets !== false,
-                customHudWidgets,
-                lorebookContext: b.lorebookContext || undefined,
-                rulesetWorldGuidance: b.rulesetWorldGuidance || undefined,
-                gameSystemPrompt: b.gameSystemPrompt || undefined,
-                gameSpecialInstructions: b.gameSpecialInstructions || undefined,
-            };
-            const userOpts = {
-                genre: b.genre, setting: b.setting, tone: b.tone, difficulty: b.difficulty,
-                playerGoals: b.playerGoals, preferences: b.preferences,
-            };
-            try {
-                res.json({
-                    ok: true,
-                    system: worldgen.buildSetupPrompt(ctx),
-                    user: worldgen.buildSetupUserMessage(userOpts),
-                    prompt: worldgen.buildFullSetupPrompt(ctx, userOpts),
-                });
-            } catch (err) {
-                res.status(500).json({ ok: false, error: String(err && err.message || err) });
-            }
-        });
-
-        // Sync the SillyTavern chat shape (group chat cast vs. single character chat) into state.
-        router.post('/roster/sync', (req, res) => {
-            const chatId = stateUtil.safeChatId(req.body && req.body.chatId);
-            if (!chatId) { res.status(400).json({ ok: false, error: '聊天 ID 无效' }); return; }
-            const existed = stateUtil.stateExists(chatId);
-            const state = stateUtil.loadState(chatId);
-            if (!state) { res.status(500).json({ ok: false, error: '读取状态失败' }); return; }
-            const b = req.body || {};
-            const isGroup = !!b.isGroup;
-            const groupName = String(b.groupName || '').slice(0, 120);
-            const groupId = String(b.groupId || '').slice(0, 80);
-            const members = Array.isArray(b.members)
-                ? b.members.slice(0, 40).map(m => ({
-                    name: String((m && m.name) || '').trim().slice(0, 80),
-                    avatar: String((m && m.avatar) || '').slice(0, 200),
-                })).filter(m => m.name)
-                : [];
-            let inherited = null;
-            if (!existed && isGroup) {
-                const donor = findTemplateState(groupName, groupId, chatId);
-                if (donor) {
-                    applyTemplateState(state, donor);
-                    inherited = { world: state.world.name || '', mode: state.mode, fromChatId: donor.chatId };
-                    logEvent(`新聊天继承设置 ← 同群组最近一份设置（来源聊天 ${donor.chatId}）`);
-                    logEvent(`继承后生效设置 → ${settingsLine(state)}`);
-                }
-            }
-            const prev = state.roster || { isGroup: false, groupName: '', members: [] };
-            const prevNames = (prev.members || []).map(m => m.name).join('|');
-            const nextNames = members.map(m => m.name).join('|');
-            // 把酒馆角色 / 群聊成员同步成「在场角色追踪」条目（Character Tracker 的初始名单）。
-            if (Array.isArray(state.hud.chars)) {
-                for (const m of members) {
-                    const entry = stateUtil.ensureChar(state, m.name);
-                    if (entry) entry.present = true;
-                }
-            }
-            const changed = !!prev.isGroup !== isGroup || (prev.groupName || '') !== groupName || prevNames !== nextNames;
-            if (!changed && !inherited) {
-                state.roster = Object.assign({}, state.roster || {}, { groupId: groupId || (state.roster && state.roster.groupId) || '' });
-                res.json({ ok: true, roster: state.roster, state: publicSummary(state) });
-                return;
-            }
-            state.roster = { isGroup, groupName, groupId, members, updatedAt: new Date().toISOString() };
-            // Group chat: each cast member gets a stage sprite slot (cap 12, never overrides existing entries).
-            if (isGroup && members.length) {
-                const sprites = Array.isArray(state.stage.sprites) ? state.stage.sprites : [];
-                const known = new Set(sprites.map(s => String(s.name)));
-                for (const m of members) {
-                    if (sprites.length >= 12) break;
-                    if (known.has(m.name)) continue;
-                    sprites.push({ name: m.name, side: sprites.length % 2 ? 'right' : 'left', expression: '', url: '', size: 60, opacity: 1 });
-                    known.add(m.name);
-                }
-                state.stage.sprites = sprites;
-            }
-            stateUtil.addLog(state, 'roster', isGroup
-                ? `群聊：${groupName || '未命名'}（${members.length} 人：${members.map(m => m.name).join('、')}）`
-                : '单角色聊天');
-            stateUtil.saveState(state);
-            logEvent(isGroup ? `角色同步 → 群聊「${groupName || '未命名'}」共 ${members.length} 人：${members.map(m => m.name).join('、')}` : '角色同步 → 单角色聊天');
-            res.json({ ok: true, inherited, roster: state.roster, state: publicSummary(state) });
-        });
-
-        // 手动编辑在场角色 / 关系追踪（HUD 或角色面板里改：心情、衣着、好感、欲望、关系、在场）
-        router.post('/char/update', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const b = req.body || {};
-            const name = String(b.name || '').trim().slice(0, 80);
-            if (!name) { res.status(400).json({ ok: false, error: '缺少角色名' }); return; }
-            const entry = stateUtil.ensureChar(state, name);
-            const patch = b.patch && typeof b.patch === 'object' ? b.patch : {};
-            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 40 };
-            for (const [k, max] of Object.entries(limits)) {
-                if (patch[k] !== undefined) entry[k] = String(patch[k] == null ? '' : patch[k]).slice(0, max);
-            }
-            for (const k of ['affection', 'desire']) {
-                if (patch[k] !== undefined) {
-                    const n = Number(patch[k]);
-                    if (Number.isFinite(n)) entry[k] = Math.max(0, Math.min(100, Math.round(n)));
-                }
-            }
-            if (patch.present !== undefined) entry.present = !!patch.present;
-            entry.updatedAt = new Date().toISOString();
-            stateUtil.addLog(state, 'char', `手动修改角色追踪：${entry.name}`);
-            stateUtil.saveState(state);
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        // 手动保存 HUD 控件（✎ 编辑 / 删除 / 倒计时归零写回）：对齐 Marinara 的 PUT /game/:chatId/widgets
-        router.post('/widgets/save', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
-            if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
-            const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
-            const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
-            const fired = hud.expiredTimersBetween(before, next);
-            state.hud.widgets = next;
-            if (fired.length) {
-                state.hud.expiredTimers = (Array.isArray(state.hud.expiredTimers) ? state.hud.expiredTimers : []).concat(fired).slice(-8);
-                for (const f of fired) stateUtil.addLog(state, 'widget', `倒计时归零：${f.label}`);
-            }
-            stateUtil.addLog(state, 'widget', `HUD 控件已更新（${next.length} 个）`);
-            stateUtil.saveState(state);
-            logEvent(`HUD 控件更新 → 共 ${next.length} 个${fired.length ? `，倒计时归零：${fired.map(f => f.label).join('、')}` : ''}`);
-            res.json({ ok: true, state: publicSummary(state), expired: fired });
-        });
-
-        // 作息调度台：手动操作（推进时间 / 修改时间 / 暂停自动推进 / 处理位置偏差 / 立即同步）
-        router.post('/schedule/action', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            try {
-                const b = req.body || {};
-                // 能力探测：前端保存 schedule 控件前先 ping，旧版服务端插件没有这个路由 → 前端会提示重启酒馆而不是写坏控件
-                if (String(b.action || '') === 'ping') { res.json({ ok: true, supported: true }); return; }
-                const result = scheduleEngine.applyAction(state, String(b.widgetId || ''), String(b.action || ''), b);
-                if (!result.ok) { res.status(400).json(result); return; }
-                stateUtil.saveState(state);
-                if (b.action === 'advance' || b.action === 'setTime') {
-                    logEvent(`作息调度台：时间 → ${stateUtil.formatTime(state)}${Array.isArray(result.moved) && result.moved.length ? `，按日程移动 ${result.moved.map(m => `${m.char}→${m.to}`).join('、')}` : ''}`);
-                } else if (b.action === 'resolveDeviation' || b.action === 'resolveAll') {
-                    logEvent(`作息调度台：${b.ignore === true ? '忽略' : '归位'}位置偏差`);
-                }
-                res.json({ ok: true, scheduleResult: result, state: publicSummary(state) });
-            } catch (err) {
-                res.json({ ok: false, error: String(err && err.message || err) });
-            }
-        });
-
-        router.post('/world/edit', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const { section, patch } = req.body || {};
-            const result = world.editData(state, String(section || ''), patch);
-            if (!result.ok) { res.status(400).json(result); return; }
-            logEvent(`手动修改世界设置 → ${section || '未知区块'}：${Object.keys(patch || {}).join('、') || '（空）'}`);
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        router.post('/ruleset/list', (_req, res) => {
-            res.json({ ok: true, rulesets: listRulesets() });
-        });
-
-        router.post('/ruleset/import', (req, res) => {
-            const def = rulesets.normalizeRuleset(req.body && req.body.ruleset);
-            if (!def) { res.status(400).json({ ok: false, error: '规则集无效：需要 id 和正确的结构' }); return; }
-            ensureRulesetDir();
-            const safe = def.id.replace(/[^A-Za-z0-9_.-]/g, '_');
-            fs.writeFileSync(require('node:path').join(RULESET_DIR, `${safe}.json`), JSON.stringify(def, null, 2), 'utf8');
-            res.json({ ok: true, ruleset: def, available: listRulesets() });
-        });
-
-        router.post('/ruleset/select', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const id = String((req.body && req.body.id) || rulesets.DEFAULT_RULESET.id);
-            const def = loadRulesetDefinition(id);
-            if (!def) { res.status(400).json({ ok: false, error: `未安装该规则集：${id}` }); return; }
-            state.ruleset = { id: def.id, version: def.version, name: def.name, definition: def };
-            stateUtil.addLog(state, 'ruleset', `已固定规则集：${def.name}（${def.id}@${def.version}）`);
-            stateUtil.saveState(state);
-            logEvent(`规则集 → ${def.name}（${def.id}@${def.version}）`);
-            res.json({ ok: true, ruleset: { id: def.id, version: def.version, name: def.name } });
-        });
-
-        router.post('/party/sheet', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const name = String((req.body && req.body.name) || state.playerName || '').trim();
-            if (!name) { res.status(400).json({ ok: false, error: '缺少名字' }); return; }
-            const ruleset = rulesets.getRuleset(state);
-            if (!stateUtil.findPartyMember(state, name)) state.party.push({ name, characterId: '', sheet: {}, live: {}, notes: '' });
-            const member = rulesets.ensureSheet(state, name, ruleset);
-            const patch = (req.body && req.body.sheet) || {};
-            if (patch.attributes && typeof patch.attributes === 'object') Object.assign(member.sheet.attributes, patch.attributes);
-            if (patch.skills && typeof patch.skills === 'object') Object.assign(member.sheet.skills, patch.skills);
-            if (patch.pools && typeof patch.pools === 'object') {
-                for (const [k, v] of Object.entries(patch.pools)) {
-                    if (typeof v === 'number') member.sheet.pools[k] = { value: v, max: (member.sheet.pools[k] && member.sheet.pools[k].max) || v, temp: 0 };
-                    else if (v && typeof v === 'object') member.sheet.pools[k] = Object.assign({ value: 0, max: 10, temp: 0 }, v);
-                }
-            }
-            if (Array.isArray(patch.conditions)) member.sheet.conditions = patch.conditions;
-            stateUtil.saveState(state);
-            res.json({ ok: true, member });
-        });
-
-        router.get('/prompts/presets', (_req, res) => {
-            try {
-                res.json({ ok: true, ...promptPresets.all() });
-            } catch (err) {
-                res.json({ ok: false, error: String(err && err.message || err) });
-            }
-        });
-
-        router.post('/prompts/presets', (req, res) => {
-            try {
-                const body = req.body || {};
-                const patch = body.presets && typeof body.presets === 'object' ? body.presets : null;
-                if (patch) {
-                    const result = promptPresets.save(patch);
-                    res.json({ ok: true, ...result });
-                } else if (body.key && typeof body.text === 'string') {
-                    const result = promptPresets.save({ [body.key]: body.text });
-                    res.json({ ok: true, ...result });
-                } else {
-                    res.json({ ok: false, error: '缺少 key / text' });
-                }
-            } catch (err) {
-                res.json({ ok: false, error: String(err && err.message || err) });
-            }
-        });
-
-        router.post('/prompts/presets/reset', (req, res) => {
-            try {
-                const key = req.body && req.body.key ? String(req.body.key) : '';
-                res.json({ ok: true, ...promptPresets.reset(key) });
-            } catch (err) {
-                res.json({ ok: false, error: String(err && err.message || err) });
-            }
-        });
-
-        // ── 大模型请求日志（「日志」页显示：本轮发给模型的消息、模型返回、估算 tokens）──
-        router.post('/llm-log/append', (req, res) => {
-            const b = req.body || {};
-            const r = llmlog.append(String(b.chatId || ''), b.entry || {});
-            if (!r) { res.json({ ok: false, error: '缺少 chatId 或写入失败' }); return; }
-            res.json({ ok: true, ...r });
-        });
-
-        router.get('/llm-log/list', (req, res) => {
-            const chatId = String(req.query.chatId || '');
-            res.json({ ok: true, entries: llmlog.list(chatId) });
-        });
-
-        router.post('/llm-log/clear', (req, res) => {
-            const chatId = String((req.body && req.body.chatId) || '');
-            res.json({ ok: llmlog.clear(chatId) });
-        });
-
-        router.post('/prompt', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const part = String((req.body && req.body.part) || 'both');
-            const mode = String((req.body && req.body.mode) || state.mode);
-            const mapCfg = (req.body && req.body.homeMapConfig) || '';
-            res.json({
-                ok: true,
-                stable: (part === 'both' || part === 'stable') ? prompts.buildStablePrompt(state, mode) : '',
-                turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode, { homeMapConfig: mapCfg }) : '',
-                director: (part === 'both' || part === 'director') ? prompts.buildDirectorInjection(state) : '',
-            });
-        });
-
-        router.post('/turn/prepare', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const mode = state.mode === 'game' ? 'game' : 'roleplay';
-            // 作息调度台：生成前把当前时间对应的角色位置同步好（首次补全位置；剧情造成的位置差异记为偏差，不瞬移）
-            try {
-                const sw = scheduleEngine.findWidget(state);
-                if (sw) {
-                    const sr = scheduleEngine.syncNow(state, sw);
-                    if (sr.changed) stateUtil.saveState(state);
-                    if (sr.moved && sr.moved.length) logEvent(`作息调度台：${sr.moved.map(m => `${m.char} ${m.from || '未记录'}→${m.to}`).join('、')}`);
-                }
-            } catch (err) {
-                logEvent(`作息调度台同步失败：${err && err.message ? err.message : err}`);
-            }
-            const mapCfg = (req.body && req.body.homeMapConfig) || '';
-            const rawHistory = (req.body && Array.isArray(req.body.history)) ? req.body.history : null;
-            let historyOut;
-            let ctxMeta = null;
-            let viewer = '';
-            // 扮演模式：按「当前生成角色 / 在场角色能否听到」过滤历史对话（听不清漏字、听不到留空）。
-            if (mode === 'roleplay' && rawHistory) {
-                try {
-                    const quietMode = !!(req.body && req.body.quietMode);
-                    // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
-                    // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
-                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
-                    historyOut = filtered.history;
-                    ctxMeta = filtered.meta;
-                    viewer = filtered.viewer || '';
-                } catch (err) {
-                    logEvent(`历史听觉过滤失败：${err && err.message ? err.message : err}`);
-                }
-            }
-            const stable = prompts.buildStablePrompt(state, mode);
-            const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
-            const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
-            const turnParts = [prompts.buildTurnPrompt(state, mode, {
-                homeMapConfig: mapCfg,
-                viewer,
-                sceneDetailNames: viewer ? null : scenePresent,
-                hideQuests,
-            })];
-            if (mode === 'roleplay' && ctxMeta) {
-                const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
-                if (iso) turnParts.push(iso);
-            }
-            turnParts.push(prompts.buildDirectorInjection(state));
-            const turn = turnParts.filter(Boolean).join('\n\n');
-            // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
-            if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
-            logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
-            logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
-            if (ctxMeta) {
-                if (ctxMeta.mode === 'narrator' && ctxMeta.knowledge) {
-                    logEvent(`听觉上下文隔离 → 旁白模式（完整历史保留不截断）｜在场 ${(ctxMeta.present || []).join('、') || '无'}｜已为 ${Object.keys(ctxMeta.knowledge).join('、') || '无'} 生成角色专属听觉历史（漏字「${ctxMeta.missingChar || '□'}」）`);
-                } else {
-                    logEvent(`听觉上下文隔离 → ${ctxMeta.viewer ? `视角 ${ctxMeta.viewer}` : `在场 ${(ctxMeta.audience || []).join('、')}`}｜改写 ${ctxMeta.changed || 0} 段（模糊 ${ctxMeta.masked || 0}，听不到 ${ctxMeta.hidden || 0}，漏字「${ctxMeta.missingChar || '□'}」）`);
-                }
-            }
-            logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」`);
-            res.json({
-                ok: true,
-                mode,
-                stable,
-                turn,
-                history: historyOut,
-                contextMeta: ctxMeta || undefined,
-                tagManual: state.diceEnabled === true ? prompts.gmFullTagManual(state) : prompts.gmLightTagManual(state),
-                state: publicSummary(state),
-            });
-        });
-
-        router.post('/turn/process', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const text = String((req.body && req.body.text) || '');
-            if (!text) { res.json({ ok: true, text: '', cards: [], effects: [] }); return; }
-            // 记录本回合开始前的站位，供「听觉上下文隔离」判断这一回合谁在场、谁隔着墙。
-            const preScene = {
-                mode: state.mode,
-                playerName: state.playerName,
-                active: JSON.parse(JSON.stringify(state.active || {})),
-                hud: { chars: JSON.parse(JSON.stringify((state.hud && state.hud.chars) || [])) },
-                world: { npcs: JSON.parse(JSON.stringify((state.world && state.world.npcs) || [])) },
-            };
-            const preTurnClock = state.active && state.active.gameTime ? JSON.stringify(state.active.gameTime) : '';
-            const result = tags.processTurn(state, text, { seed: req.body.seed, cursor: req.body.cursor });
-            // 作息调度台：回合推进（模型没用 [time advance] 改动时间时按设置自动走表）→ 按日程跟走 / 记录位置偏差
-            try {
-                const sw = scheduleEngine.findWidget(state);
-                if (sw) {
-                    const postClock = state.active && state.active.gameTime ? JSON.stringify(state.active.gameTime) : '';
-                    const timeChanged = postClock !== preTurnClock;
-                    const sr = scheduleEngine.afterTurn(state, { timeChanged });
-                    if (sr) {
-                        if (sr.advanced) logEvent(`作息调度台：自动推进 ${sr.stepMinutes} 分钟 → ${stateUtil.formatTime(state)}`);
-                        if (sr.moved && sr.moved.length) logEvent(`作息调度台：${sr.moved.map(m => `${m.char} ${m.from || '未记录'}→${m.to}（${m.reason}）`).join('、')}`);
-                        if (sr.deviations && sr.deviations.length) logEvent(`作息调度台：位置偏差 ${sr.deviations.map(d => `${d.char}实际在${d.actual}（日程${d.expected}）`).join('、')}`);
-                    }
-                }
-            } catch (err) {
-                logEvent(`作息调度台回合推进失败：${err && err.message ? err.message : err}`);
-            }
-            // 事件规则插件（阈值触发器）：值变化后按设置页保存的规则通用执行 when → who → actions
-            let ruleEvents = [];
-            try {
-                const ruleCfgRaw = (req.body && req.body.ruleConfig) || ruleEngine.readStateRuleConfig(state) || '';
-                ruleEvents = ruleEngine.applyRuleTrigger(state, ruleCfgRaw, (req.body && req.body.homeMapConfig) || '');
-                for (const ev of ruleEvents) {
-                    if (ev.type === 'move_to_peep') logEvent(`规则触发：${ev.ruleName} → ${ev.who} ${ev.fromRoomName}→${ev.toRoomName}（${ev.peepName}）`);
-                    else if (ev.type === 'move_to_room') logEvent(`规则触发：${ev.ruleName} → ${ev.who} 移动到 ${ev.toRoomName}`);
-                    else if (ev.type === 'character_reply') logEvent(`发送触发器：${ev.ruleName} → ${ev.who} 主动回复（${ev.auto === false ? '等下次发送' : '自动续写'}）`);
-                    else if (ev.type === 'send_prompt') logEvent(`发送触发器：${ev.ruleName} → 提示词 → 模型（${ev.auto === false ? '等下次发送' : '自动续写'}）`);
-                    else if (ev.type === 'narrate') logEvent(`阈值提示注入：${ev.ruleName} → ${String(ev.text || '').slice(0, 160)}`);
-                }
-            } catch (err) {
-                logEvent(`事件规则执行失败：${err && err.message ? err.message : err}`);
-            }
-            // 开场（第 0 回合）已由模型写出并解析完，清掉开场标记，之后按正常回合推进。
-            if (state.active && state.active.openingPending) {
-                state.active.openingPending = false;
-                logEvent('开场场景已生成并解析（TURN 0）');
-            }
-            // 上一轮已经展示过「倒计时归零」提示，这轮模型看完并演出后清掉。
-            if (Array.isArray(state.hud.expiredTimers) && state.hud.expiredTimers.length) state.hud.expiredTimers = [];
-            // 扮演模式：把本回合的发生地点 / 当时每个角色的站位记进听力账本，下一轮按能否听到过滤历史。
-            try {
-                const rec = perception.recordTurn(state, (req.body && req.body.homeMapConfig) || '', {
-                    text: result.text,
-                    input: req.body && req.body.playerAction,
-                    preState: preScene,
-                });
-                if (rec) logEvent(`听力账本 → 记录第 ${(state.roleplayMemory && state.roleplayMemory.turns || []).length} 段（场景：${rec.roomName || '未知'}），在场：${(rec.participants || []).join('、') || '无'}`);
-            } catch (err) {
-                logEvent(`听力账本记录失败：${err && err.message ? err.message : err}`);
-            }
-            stateUtil.saveState(state);
-            const tagCount = Array.isArray(result.tagsSeen) ? result.tagsSeen.length : 0;
-            const errCount = Array.isArray(result.errors) ? result.errors.length : 0;
-            logEvent(`解析回复 → 识别 ${tagCount} 个标签，生成 ${(result.cards || []).length} 张卡片${errCount ? `，${errCount} 个标签执行失败` : ''}`);
-            res.json({
-                ok: true,
-                text: result.text,
-                stageText: result.stageText,
-                cards: result.cards,
-                effects: result.effects,
-                choices: result.choices,
-                qte: result.qte,
-                scene: result.scene,
-                private: result.private,
-                errors: result.errors,
-                tagsSeen: result.tagsSeen,
-                nextCursor: result.nextCursor,
-                stateChanged: result.stateChanged,
-                ruleEvents: ruleEvents.length ? ruleEvents : undefined,
-                state: publicSummary(state),
-            });
-        });
-
-        // 回合快照：每轮开始生成前存一份状态（key = 这一轮旁白消息的序号）；
-        // 「记录」里删除 / 重新生成某一轮时用 /turn/rollback 把数值回退到那一轮之前。
-        router.post('/turn/snapshot', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const key = Number(req.body && req.body.key);
-            if (!Number.isFinite(key) || key < 0) { res.status(400).json({ ok: false, error: '消息序号无效' }); return; }
-            const ok = stateUtil.saveTurnSnap(state.chatId, key, state);
-            res.json({ ok: true, key: Math.floor(key), saved: !!ok });
-        });
-
-        router.get('/turn/snapshots', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const data = stateUtil.loadTurnSnaps(state.chatId);
-            res.json({ ok: true, keys: Object.keys(data.snaps).map(Number).sort((a, b) => a - b) });
-        });
-
-        router.post('/turn/rollback', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const key = Number(req.body && req.body.key);
-            if (!Number.isFinite(key) || key < 0) { res.status(400).json({ ok: false, error: '消息序号无效' }); return; }
-            const r = stateUtil.rollbackTurnSnap(state, key);
-            if (!r.ok) { res.json({ ok: true, rolledBack: false, reason: r.reason || '' }); return; }
-            stateUtil.saveState(state);
-            logEvent(`删除 / 重生成记录 → 状态已回退到第 ${r.key} 条消息之前`);
-            res.json({ ok: true, rolledBack: true, state: publicSummary(state) });
-        });
-
-        router.post('/roll', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const body = req.body || {};
-            const result = rulesets.resolveCheck(state, body, {});
-            if (!result.ok) { res.status(400).json(result); return; }
-            stateUtil.addLog(state, 'dice', result.card, result);
-            stateUtil.saveState(state);
-            logEvent(`手动掷骰 → ${result.who || ''} ${result.expression || ''}${result.total != null ? ` = ${result.total}` : ''}`);
-            res.json({ ok: true, result });
-        });
-
-        router.post('/checkpoint/create', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const cp = stateUtil.createCheckpoint(state, (req.body && req.body.label) || '', (req.body && req.body.scope) || 'manual', { chatIndex: req.body && req.body.chatIndex });
-            stateUtil.saveState(state);
-            logEvent(`检查点已保存 → 「${cp.label}」（第 ${cp.turnNumber} 回合）`);
-            res.json({ ok: true, checkpoint: { id: cp.id, label: cp.label, createdAt: cp.createdAt, turnNumber: cp.turnNumber, chatIndex: cp.chatIndex } });
-        });
-
-        router.post('/checkpoint/restore', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const info = stateUtil.restoreCheckpoint(state, String((req.body && req.body.id) || ''));
-            if (!info) { res.status(404).json({ ok: false, error: '找不到该检查点' }); return; }
-            // 聊天记录会被裁回检查点当时的位置：之后的每轮数值快照一并作废
-            let prunedSnapshots = 0;
-            try { if (info.chatIndex != null) prunedSnapshots = stateUtil.pruneTurnSnapsFrom(state.chatId, info.chatIndex); } catch (err) { console.warn('[marinara-engine] prune snapshots on restore', err && err.message); }
-            stateUtil.saveState(state);
-            logEvent(`检查点已恢复 → 「${info.label}」${info.chatIndex != null ? `（聊天记录回退到第 ${info.chatIndex} 条之前）` : '（仅数值，未记录聊天位置）'}`);
-            res.json({ ok: true, state: publicSummary(state), checkpoint: info, prunedSnapshots });
-        });
-
-        router.post('/session/end', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            world.endSession(state, (req.body && req.body.summary) || '', { chatIndex: req.body && req.body.chatIndex });
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        router.post('/session/start', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            state.active.state = 'exploration';
-            state.active.combat = null;
-            state.active.turnNumber = 0;
-            stateUtil.addLog(state, 'session', `第 ${state.active.sessionNumber} 场开始`);
-            stateUtil.saveState(state);
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        router.post('/director/push', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const style = String((req.body && req.body.style) || 'natural');
-            state.director.pushStory = state.director.pushStory && state.director.pushStory.style === style ? null : { style, armedAt: new Date().toISOString() };
-            stateUtil.saveState(state);
-            res.json({ ok: true, pushStory: state.director.pushStory });
-        });
-
-        router.post('/director/plot', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const patch = (req.body && req.body.secretPlot) || {};
-            Object.assign(state.director.secretPlot, patch);
-            stateUtil.saveState(state);
-            res.json({ ok: true, secretPlot: state.director.secretPlot });
-        });
-
-        router.post('/stage', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            const patch = (req.body && req.body.stage) || {};
-            if (patch.background != null) state.stage.background = String(patch.background).slice(0, 600);
-            if (Array.isArray(patch.sprites)) state.stage.sprites = patch.sprites.slice(0, 12).map(s => ({ name: String(s.name || '').slice(0, 80), side: s.side === 'right' ? 'right' : 'left', expression: String(s.expression || '').slice(0, 40), url: String(s.url || '').slice(0, 600), size: Math.max(20, Math.min(100, Number(s.size) || 60)), opacity: Math.max(0.1, Math.min(1, Number(s.opacity) || 1)) }));
-            stateUtil.saveState(state);
-            res.json({ ok: true, stage: state.stage });
-        });
-
-        // 场景资源自动生成（对齐 Marinara /generate-assets）：场景背景 / 战斗场景 / NPC 头像
-        router.post('/assets/generate', async (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            try {
-                const body = req.body || {};
-                const result = await assets.generateForState(state, {
-                    bg: body.bg != null ? String(body.bg) : undefined,
-                    force: body.force === true,
-                    maxNpc: body.maxNpc != null ? Number(body.maxNpc) : 2,
-                });
-                stateUtil.saveState(state);
-                if (result.generated.length) {
-                    logEvent(`场景资源生成 → 新生成了 ${result.generated.map(g => (g.kind === 'npc' ? `头像:${g.name}` : g.kind === 'combat' ? '战斗场景图' : '场景背景图')).join('、')}`);
-                }
-                if (result.errors.length) logEvent(`场景资源生成失败 → ${result.errors.map(e => `${e.kind}${e.name ? ':' + e.name : ''} ${e.error}`).join('；')}`);
-                if (result.pending) logEvent(`场景资源生成排队 → 还有图片要出（${result.pendingKind || '继续'}），约 ${Math.round((result.retryAfterMs || 0) / 1000)} 秒后再生成下一张`);
-                res.json({ ok: true, generated: result.generated, errors: result.errors, skipped: result.skipped, pending: !!result.pending, retryAfterMs: result.retryAfterMs || 0, pendingKind: result.pendingKind || '', state: publicSummary(state) });
-            } catch (err) {
-                logEvent(`场景资源生成异常 → ${err.message}`);
-                res.json({ ok: true, generated: [], errors: [{ kind: 'assets', error: err.message }], state: publicSummary(state) });
-            }
-        });
-
-        // 提供生成的场景图 / NPC 头像（<img> 标签直接引用，带登录 cookie 即可访问）
-        router.get('/asset/:key/:file', (req, res) => {
-            const key = String(req.params.key || '');
-            const file = String(req.params.file || '');
-            if (!/^[a-f0-9]{16}$/.test(key) || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/i.test(file) || file.includes('..')) {
-                res.status(400).end();
-                return;
-            }
-            const full = require('node:path').join(assets.ASSET_DIR, key, file);
-            if (!fs.existsSync(full)) { res.status(404).end(); return; }
-            res.setHeader('Cache-Control', 'private, max-age=86400');
-            res.sendFile(full);
-        });
-
-        // 玩家跳过开场（直接自己开口）：清掉开场标记，下一轮按正常回合答复
-        router.post('/opening/clear', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            state.active.openingPending = false;
-            stateUtil.saveState(state);
-            res.json({ ok: true, state: publicSummary(state) });
-        });
-
-        router.get('/log', (req, res) => {
-            const state = getState(req, res);
-            if (!state) return;
-            res.json({ ok: true, log: state.log.slice(-Number(req.query.lines || 100)) });
-        });
+        router.use(express.json({ limit: '2mb' }));
+        registerMetaRoutes(router);
+        registerWorldRoutes(router);
+        registerTurnRoutes(router);
+        registerSessionRoutes(router);
+        registerRulesetRoutes(router);
+        registerPresetRoutes(router);
+        registerAssetRoutes(router);
     },
     async exit() {
         // No persistent sockets; state is flushed on every write.
     },
 };
-
 });
 
 __def("engine/assets.js", function (module, exports, require, __dirname, Buffer) {
@@ -1674,7 +866,6 @@ module.exports = {
     rollD20,
     parseModifierValue,
 };
-
 });
 
 __def("engine/hud.js", function (module, exports, require, __dirname, Buffer) {
@@ -2058,6 +1249,7 @@ __def("engine/llmlog.js", function (module, exports, require, __dirname, Buffer)
 const fs = require('node:fs');
 const path = require('node:path');
 const { DATA_DIR, safeChatId } = require('./state');
+const storage = require('./storage');
 
 const DIR = path.join(DATA_DIR, 'llm-logs');
 const MAX_ENTRIES = 40;
@@ -2090,8 +1282,7 @@ function save(chatId, data) {
     const f = fileFor(chatId);
     if (!f) return false;
     try {
-        fs.mkdirSync(DIR, { recursive: true });
-        fs.writeFileSync(f, JSON.stringify(data), 'utf8');
+        storage.writeJsonAtomic(f, data, { pretty: false });
         return true;
     } catch (err) {
         console.error('[marinara-engine] llm log save failed', err && err.message);
@@ -2129,6 +1320,70 @@ function clear(chatId) {
 }
 
 module.exports = { DIR, MAX_ENTRIES, append, list, clear };
+});
+
+__def("engine/migrations.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 存档（state）版本迁移链。
+// 读取旧存档时按版本逐级升级：每个迁移器只负责把一个旧版本推进到对应版本，输入/输出都是普通对象。
+// 规则：迁移器必须幂等（重复执行结果一致）、不得删除用户已有字段，只做补齐与格式规整。
+
+const CURRENT_VERSION = 2;
+
+const MIGRATIONS = [
+    {
+        version: 2,
+        title: 'v1 → v2：补齐早期存档的 heat / rating 默认值，规整检查点数组',
+        up(raw) {
+            if (!raw.world || typeof raw.world !== 'object') raw.world = {};
+            // 旧存档没有 heat 字段（当年默认写成 SFW）；统一迁移到成人向默认值，与 defaultState 保持一致。
+            if (raw.world.heat == null) {
+                raw.world.heat = 'adult';
+                raw.world.rating = 'nsfw';
+            }
+            if (!Array.isArray(raw.checkpoints)) raw.checkpoints = [];
+            return raw;
+        },
+    },
+];
+
+/** 读取存档里记录的版本号；没写或非法时视为最早的 v1（旧存档都没有 v 字段以外的信息） */
+function versionOf(raw) {
+    const v = Number(raw && raw.v);
+    return Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+}
+
+/**
+ * 执行迁移链。
+ * 返回 { state, from, to, changed, applied }：
+ *   from    存档原版本
+ *   applied 本次实际执行过的迁移器版本号列表
+ *   changed 是否有升级发生（用于决定要不要落盘）
+ * 版本号高于当前（来自更新版本的存档）时不降级、不改动内容。
+ */
+function migrateState(raw) {
+    if (!raw || typeof raw !== 'object') {
+        return { state: raw, from: 0, to: CURRENT_VERSION, changed: false, applied: [] };
+    }
+    const from = versionOf(raw);
+    if (from >= CURRENT_VERSION) {
+        return { state: raw, from, to: CURRENT_VERSION, changed: false, applied: [] };
+    }
+    const state = JSON.parse(JSON.stringify(raw));
+    const applied = [];
+    for (const m of MIGRATIONS) {
+        if (from < m.version) {
+            const next = m.up(state);
+            if (next && typeof next === 'object') Object.assign(state, next);
+            applied.push(m.version);
+        }
+    }
+    state.v = CURRENT_VERSION;
+    return { state, from, to: CURRENT_VERSION, changed: applied.length > 0, applied };
+}
+
+module.exports = { CURRENT_VERSION, MIGRATIONS, versionOf, migrateState };
 });
 
 __def("engine/perception.js", function (module, exports, require, __dirname, Buffer) {
@@ -2865,6 +2120,7 @@ __def("engine/prompt-presets.js", function (module, exports, require, __dirname,
 
 const fs = require('fs');
 const path = require('path');
+const storage = require('./storage');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const FILE = path.join(DATA_DIR, 'prompt-presets.json');
@@ -3325,8 +2581,7 @@ function save(patch = {}) {
         else saved[key] = value;
         changed += 1;
     }
-    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(saved, null, 2), 'utf8');
+    storage.writeJsonAtomic(FILE, saved);
     cache = null;
     return { changed, ...all() };
 }
@@ -3335,11 +2590,10 @@ function save(patch = {}) {
 function reset(key) {
     const saved = readSaved();
     if (!key) {
-        try { if (fs.existsSync(FILE)) fs.writeFileSync(FILE, '{}', 'utf8'); } catch (_) { /* ignore */ }
+        try { if (fs.existsSync(FILE)) storage.writeJsonAtomic(FILE, {}); } catch (_) { /* ignore */ }
     } else if (Object.prototype.hasOwnProperty.call(DEFAULTS, key)) {
         delete saved[key];
-        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.writeFileSync(FILE, JSON.stringify(saved, null, 2), 'utf8');
+        storage.writeJsonAtomic(FILE, saved);
     }
     cache = null;
     return all();
@@ -3729,7 +2983,6 @@ function settingsLine(state) {
 }
 
 module.exports = { modeLabel, gmModeLabel, rulesetLabel, settingsLine };
-
 });
 
 __def("engine/ruleEngine.js", function (module, exports, require, __dirname, Buffer) {
@@ -4760,7 +4013,6 @@ module.exports = {
     applySheetOp,
     ATTRIBUTE_MODIFIER,
 };
-
 });
 
 __def("engine/schedule.js", function (module, exports, require, __dirname, Buffer) {
@@ -5533,6 +4785,8 @@ __def("engine/state.js", function (module, exports, require, __dirname, Buffer) 
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const storage = require('./storage');
+const migrations = require('./migrations');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const MAX_LOG = 300;
@@ -5558,7 +4812,7 @@ function statePath(chatId) {
 function defaultState(chatId) {
     const now = new Date().toISOString();
     return {
-        v: 1,
+        v: migrations.CURRENT_VERSION,
         chatId,
         mode: 'conversation',
         createdAt: now,
@@ -5647,11 +4901,19 @@ function loadState(chatId) {
     const file = statePath(chatId);
     if (!file) return null;
     try {
-        if (!fs.existsSync(file)) return defaultState(chatId);
-        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!fs.existsSync(file) && !fs.existsSync(storage.backupPath(file))) return defaultState(chatId);
+        const parsed = storage.readJsonWithBackup(file);
+        if (!parsed.data || typeof parsed.data !== 'object') {
+            // 主存档与 .bak 都读不出来：把损坏文件改名隔离、保留现场，再返回默认状态（不静默覆盖用户存档）
+            const quarantined = storage.quarantineCorrupt(file);
+            console.error('[marinara-engine] 存档损坏，已隔离' + (quarantined ? '为 ' + quarantined : '') + '：', chatId, parsed.error || '');
+            return defaultState(chatId);
+        }
+        if (parsed.recovered) console.warn('[marinara-engine] 主存档损坏，已从 .bak 恢复：', chatId);
+        // 迁移链：旧版本存档先逐级升级，再在默认骨架上合并（缺字段补默认）
+        const mig = migrations.migrateState(parsed.data);
+        const raw = mig.state;
         const base = defaultState(chatId);
-        const defaultHeat = base.world.heat;
-        const defaultRating = base.world.rating;
         const merged = Object.assign(base, raw);
         merged.world = Object.assign(base.world, raw.world || {});
         merged.active = Object.assign(base.active, raw.active || {});
@@ -5669,10 +4931,10 @@ function loadState(chatId) {
         if (!Array.isArray(merged.hud.chars)) merged.hud.chars = [];
         merged.hud.persona = Object.assign({}, base.hud.persona, (raw.hud && raw.hud.persona) || {});
         merged.world = Object.assign({}, merged.world);
-        // 旧存档迁移：以前没有 heat 字段、默认写成 SFW；现在这个插件面向色色玩法，统一迁移到成人向默认值。
-        if (!raw.world || raw.world.heat == null) {
-            merged.world.heat = defaultHeat;
-            merged.world.rating = 'nsfw';
+        // 兜底：极旧或手写存档即使版本号已是新版，缺 heat 时也回到成人向默认（与 v2 迁移一致）
+        if (merged.world.heat == null) {
+            merged.world.heat = base.world.heat;
+            if (!raw.world || raw.world.rating == null) merged.world.rating = 'nsfw';
         }
         merged.diceEnabled = raw.diceEnabled === true;
         merged.director = Object.assign(base.director, raw.director || {});
@@ -5683,6 +4945,8 @@ function loadState(chatId) {
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
         merged.checkpoints = Array.isArray(raw.checkpoints) ? raw.checkpoints.slice(-MAX_CHECKPOINTS) : [];
         merged.log = Array.isArray(raw.log) ? raw.log.slice(-MAX_LOG) : [];
+        // 升级后的存档立刻写回（写入前自动把旧版本文件备份为 .bak），下次读取就是最新版本
+        if (mig.changed) saveState(merged);
         return merged;
     } catch (err) {
         console.error('[marinara-engine] Failed to load state for', chatId, err.message);
@@ -5694,15 +4958,15 @@ function saveState(state) {
     const file = statePath(state.chatId);
     if (!file) return false;
     try {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
         state.updatedAt = new Date().toISOString();
+        if (!state.v || state.v < migrations.CURRENT_VERSION) state.v = migrations.CURRENT_VERSION;
         state.log = (state.log || []).slice(-MAX_LOG);
         state.checkpoints = (state.checkpoints || []).slice(-MAX_CHECKPOINTS);
         const data = JSON.stringify(state, null, 2);
         let lastErr = null;
         for (let attempt = 0; attempt < 5; attempt++) {
             try {
-                fs.writeFileSync(file, data, 'utf8');
+                storage.writeFileAtomic(file, data);
                 return true;
             } catch (err) {
                 lastErr = err;
@@ -5861,8 +5125,7 @@ function saveTurnSnaps(chatId, data) {
     const file = snapPath(chatId);
     if (!file) return false;
     try {
-        fs.mkdirSync(SNAP_DIR, { recursive: true });
-        fs.writeFileSync(file, JSON.stringify(data), 'utf8');
+        storage.writeFileAtomic(file, JSON.stringify(data));
         return true;
     } catch (err) {
         console.error('[marinara-engine] Failed to save turn snapshots for', chatId, err.message);
@@ -5932,7 +5195,119 @@ module.exports = {
     rollbackTurnSnap,
     loadTurnSnaps,
 };
+});
 
+__def("engine/storage.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 存档 JSON 的落盘工具：原子写（临时文件 + rename）+ 写入前自动备份 `.bak`。
+// 浏览器本地引擎的 fs 垫片实现了同一组 API（writeFileSync / copyFileSync / renameSync / unlinkSync），
+// 因此服务端与离线模式行为一致。
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const TMP_MARK = '.tmp-';
+let tmpSeq = 0;
+
+function backupPath(file) {
+    return `${file}.bak`;
+}
+
+function ensureDirFor(file) {
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch (_) { /* ignore */ }
+}
+
+// 不依赖 process（浏览器本地引擎垫片里没有）：时间戳 + 自增序号 + 随机串保证同目录唯一
+function tempPathFor(file) {
+    tmpSeq = (tmpSeq + 1) % 100000;
+    const rand = Math.random().toString(36).slice(2, 8);
+    return `${file}${TMP_MARK}${Date.now()}-${tmpSeq}-${rand}`;
+}
+
+/**
+ * 原子写入：先写同目录临时文件，再把现有文件备份为 `.bak`，最后 rename 覆盖目标文件。
+ * 写临时文件或 rename 失败时不会动到原文件；异常向上抛出，由调用方决定如何处理。
+ * @param {string} file 目标路径
+ * @param {string|Uint8Array} data 内容；字符串按 utf8 写入
+ * @param {{ backup?: boolean }} [opts] backup=false 可关闭备份
+ */
+function writeFileAtomic(file, data, opts = {}) {
+    const keepBackup = opts.backup !== false;
+    ensureDirFor(file);
+    const tmp = tempPathFor(file);
+    try {
+        if (typeof data === 'string') fs.writeFileSync(tmp, data, 'utf8');
+        else fs.writeFileSync(tmp, data);
+        if (keepBackup && fs.existsSync(file)) {
+            try { fs.copyFileSync(file, backupPath(file)); } catch (_) { /* 备份失败不阻塞主流程 */ }
+        }
+        fs.renameSync(tmp, file);
+        return true;
+    } catch (err) {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (_) { /* ignore */ }
+        throw err;
+    }
+}
+
+/** 原子写 JSON（2 空格缩进或紧凑格式由调用方决定：这里统一接受已序列化字符串） */
+function writeJsonAtomic(file, value, opts = {}) {
+    const text = opts.pretty === false ? JSON.stringify(value) : JSON.stringify(value, null, 2);
+    return writeFileAtomic(file, text, opts);
+}
+
+/**
+ * 读取 JSON 文件；主文件损坏时自动回退到 `.bak`。
+ * 返回 { exists, data, recovered, error }：
+ *   exists   文件是否存在（主文件或 .bak 任一存在即 true）
+ *   data     解析结果；都读不出来时为 null
+ *   recovered 是否是从 .bak 救回来的
+ *   error    主文件读取/解析失败时的错误信息
+ */
+function readJsonWithBackup(file) {
+    const hasMain = fs.existsSync(file);
+    const bak = backupPath(file);
+    const hasBak = fs.existsSync(bak);
+    if (!hasMain && !hasBak) return { exists: false, data: null, recovered: false, error: null };
+    let mainErr = null;
+    if (hasMain) {
+        try {
+            return { exists: true, data: JSON.parse(fs.readFileSync(file, 'utf8')), recovered: false, error: null };
+        } catch (err) {
+            mainErr = err;
+        }
+    }
+    if (hasBak) {
+        try {
+            const data = JSON.parse(fs.readFileSync(bak, 'utf8'));
+            return { exists: true, data, recovered: true, error: mainErr ? String(mainErr.message || mainErr) : null };
+        } catch (_) { /* 备份也坏了 */ }
+    }
+    return { exists: true, data: null, recovered: false, error: mainErr ? String(mainErr.message || mainErr) : 'backup unreadable' };
+}
+
+/**
+ * 隔离损坏的存档：改名为 `<file>.corrupt-<时间戳>` 保留现场（不删除），
+ * 避免后续保存把唯一一份用户数据直接覆盖掉。失败时静默放弃。
+ */
+function quarantineCorrupt(file) {
+    if (!fs.existsSync(file)) return null;
+    const target = `${file}.corrupt-${Date.now()}`;
+    try {
+        fs.renameSync(file, target);
+        return target;
+    } catch (_) {
+        return null;
+    }
+}
+
+module.exports = {
+    backupPath,
+    writeFileAtomic,
+    writeJsonAtomic,
+    readJsonWithBackup,
+    quarantineCorrupt,
+};
 });
 
 __def("engine/tags.js", function (module, exports, require, __dirname, Buffer) {
@@ -6759,7 +6134,70 @@ module.exports = {
     questList,
     processTurn,
 };
+});
 
+__def("engine/template.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 新聊天继承同群组最近一份设置的逻辑（/roster/sync 使用）
+const fs = require('node:fs');
+const path = require('node:path');
+const stateUtil = require('./state');
+const rulesets = require('./rulesets');
+const { modeLabel } = require('./report');
+
+// 新建聊天（同一群聊里点“新聊天”）会得到全新的 chatId，之前没有 Marinara 状态。
+// 这时从同一群聊最近一份有世界设置的状态里继承模式 / 世界 / 玩家名 / 规则集 / 队伍（进度清零）。
+function findTemplateState(groupName, groupId, excludeChatId) {
+    let best = null;
+    let bestTime = 0;
+    const dir = stateUtil.DATA_DIR;
+    let files = [];
+    try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch (_) { return null; }
+    for (const file of files) {
+        let raw;
+        try { raw = JSON.parse(fs.readFileSync(require('node:path').join(dir, file), 'utf8')); } catch (_) { continue; }
+        const roster = raw && raw.roster || {};
+        if (!raw || raw.chatId === excludeChatId) continue;
+        if (!roster.isGroup) continue;
+        if (groupId && roster.groupId && String(roster.groupId) !== String(groupId)) continue;
+        if (groupName && (roster.groupName || '') !== groupName) continue;
+        if (!raw.world || (!raw.world.name && !raw.world.overview)) continue;
+        if (raw.mode !== 'game' && raw.mode !== 'roleplay') continue;
+        const t = Date.parse(raw.updatedAt || raw.createdAt || 0) || 0;
+        if (t >= bestTime) { best = raw; bestTime = t; }
+    }
+    return best;
+}
+
+function applyTemplateState(state, donor) {
+    state.mode = donor.mode === 'game' || donor.mode === 'roleplay' ? donor.mode : state.mode;
+    state.world = JSON.parse(JSON.stringify(donor.world || state.world));
+    if (state.world.storyScript) state.world.storyScript = { flags: {}, events: [], quests: [] };
+    state.playerName = donor.playerName || state.playerName;
+    state.playerIsParty = !!donor.playerIsParty;
+    state.gmMode = donor.gmMode || state.gmMode;
+    state.gmCharacterName = donor.gmCharacterName || '';
+    state.gmPrompt = donor.gmPrompt || '';
+    state.gmInstructions = donor.gmInstructions || '';
+    if (donor.ruleset && donor.ruleset.id) {
+        state.ruleset = JSON.parse(JSON.stringify(donor.ruleset));
+        if (state.ruleset.id === rulesets.DEFAULT_RULESET.id) {
+            state.ruleset.name = rulesets.DEFAULT_RULESET.name;
+            state.ruleset.definition = rulesets.DEFAULT_RULESET;
+        }
+    }
+    const rosterMembers = ((state.roster && state.roster.members) || []).map(m => m.name);
+    const donorMembers = (donor.party || []).map(p => p.name).filter(Boolean);
+    const names = donorMembers.length ? donorMembers : rosterMembers;
+    state.party = names.map(name => ({ name, characterId: '', sheet: {}, live: {}, notes: '' }));
+    if (state.stage && donor.stage) state.stage.background = donor.stage.background || state.stage.background;
+    const rs = rulesets.getRuleset(state);
+    for (const m of state.party) rulesets.ensureSheet(state, m.name, rs);
+    stateUtil.addLog(state, 'world', `新聊天继承上次设置：世界「${state.world.name || '未命名'}」· ${modeLabel(state.mode)}模式`);
+}
+
+module.exports = { findTemplateState, applyTemplateState };
 });
 
 __def("engine/world.js", function (module, exports, require, __dirname, Buffer) {
@@ -7104,7 +6542,6 @@ function editData(state, section, patch) {
 }
 
 module.exports = { extractJson, initWorld, endSession, editData };
-
 });
 
 __def("engine/worldgen.js", function (module, exports, require, __dirname, Buffer) {
@@ -7220,6 +6657,944 @@ function buildFullSetupPrompt(ctx = {}, userOpts = {}) {
 }
 
 module.exports = { buildSetupPrompt, buildSetupUserMessage, buildFullSetupPrompt, ratingBlock };
+});
+
+__def("routes/assets.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 场景资源：生成场景图 / NPC 头像，以及资源文件读取
+const fs = require('node:fs');
+const { getState, logEvent, guard } = require('./kit');
+const { publicSummary } = require('./summary');
+const assets = require('../engine/assets');
+const stateUtil = require('../engine/state');
+
+function registerAssetRoutes(router) {
+    router.post('/assets/generate', guard(async (req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        try {
+            const body = req.body || {};
+            const result = await assets.generateForState(state, {
+                bg: body.bg != null ? String(body.bg) : undefined,
+                force: body.force === true,
+                maxNpc: body.maxNpc != null ? Number(body.maxNpc) : 2,
+            });
+            stateUtil.saveState(state);
+            if (result.generated.length) {
+                logEvent(`场景资源生成 → 新生成了 ${result.generated.map(g => (g.kind === 'npc' ? `头像:${g.name}` : g.kind === 'combat' ? '战斗场景图' : '场景背景图')).join('、')}`);
+            }
+            if (result.errors.length) logEvent(`场景资源生成失败 → ${result.errors.map(e => `${e.kind}${e.name ? ':' + e.name : ''} ${e.error}`).join('；')}`);
+            if (result.pending) logEvent(`场景资源生成排队 → 还有图片要出（${result.pendingKind || '继续'}），约 ${Math.round((result.retryAfterMs || 0) / 1000)} 秒后再生成下一张`);
+            res.json({ ok: true, generated: result.generated, errors: result.errors, skipped: result.skipped, pending: !!result.pending, retryAfterMs: result.retryAfterMs || 0, pendingKind: result.pendingKind || '', state: publicSummary(state) });
+        } catch (err) {
+            logEvent(`场景资源生成异常 → ${err.message}`);
+            res.json({ ok: true, generated: [], errors: [{ kind: 'assets', error: err.message }], state: publicSummary(state) });
+        }
+    }));
+
+    router.get('/asset/:key/:file', guard((req, res) => {
+        const key = String(req.params.key || '');
+        const file = String(req.params.file || '');
+        if (!/^[a-f0-9]{16}$/.test(key) || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/i.test(file) || file.includes('..')) {
+            res.status(400).end();
+            return;
+        }
+        const full = require('node:path').join(assets.ASSET_DIR, key, file);
+        if (!fs.existsSync(full)) { res.status(404).end(); return; }
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        res.sendFile(full);
+    }));
+}
+
+module.exports = { registerAssetRoutes };
+});
+
+__def("routes/kit.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 路由公共件：状态读取 / 统一异常捕获（guard）/ 400 响应 / 控制台事件日志
+const stateUtil = require('../engine/state');
+const rulesets = require('../engine/rulesets');
+
+// 后台控制台日志：把界面上的关键设置与每轮生成链路打印到酒馆控制台
+function logEvent(message) {
+    try {
+        const t = new Date();
+        const hh = String(t.getHours()).padStart(2, '0');
+        const mm = String(t.getMinutes()).padStart(2, '0');
+        const ss = String(t.getSeconds()).padStart(2, '0');
+        console.log(`[Marinara ${hh}:${mm}:${ss}] ${message}`);
+    } catch (_) { /* 忽略日志异常 */ }
+}
+
+// 每轮生成前把“这个聊天当前真正生效的设置”和注入内容开头打到控制台，便于核对
+function brief(text, max = 40) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+function getState(req, res) {
+    const chatId = stateUtil.safeChatId(req.body && req.body.chatId || req.query.chatId);
+    if (!chatId) { res.status(400).json({ ok: false, error: '聊天 ID 无效' }); return null; }
+    const state = stateUtil.loadState(chatId);
+    // 内置规则集始终跟随当前版本，避免旧存档里钉住的旧定义（如英文属性/资源名）继续生效。
+    if (state && state.ruleset && state.ruleset.id === rulesets.DEFAULT_RULESET.id) {
+        state.ruleset.name = rulesets.DEFAULT_RULESET.name;
+        state.ruleset.definition = rulesets.DEFAULT_RULESET;
+    }
+    return state;
+}
+
+/** 统一 400 响应：{ ok: false, error } */
+function bad(res, error) {
+    res.status(400).json({ ok: false, error: String(error == null ? '' : error) });
+}
+
+/** 未捕获异常统一 500 JSON（不把堆栈返回给前端，只在控制台留日志） */
+function fail(res, err) {
+    const message = String((err && err.message) || err);
+    try { logEvent('路由异常 → ' + message); } catch (_) { /* ignore */ }
+    console.error('[marinara-engine] route error:', err && err.stack ? err.stack : err);
+    try {
+        if (res.headersSent) return;
+        res.status(500).json({ ok: false, error: message });
+    } catch (_) { /* ignore */ }
+}
+
+/** 包装同步 / 异步 handler：抛出的异常统一转成 { ok: false, error } JSON 500 */
+function guard(handler) {
+    return function guarded(req, res) {
+        try {
+            const out = handler(req, res);
+            if (out && typeof out.then === 'function') out.catch(err => fail(res, err));
+        } catch (err) {
+            fail(res, err);
+        }
+    };
+}
+
+module.exports = { logEvent, brief, getState, bad, fail, guard };
+});
+
+__def("routes/meta.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 元数据与基础状态：status / state / widgets-existing / reset / import / mode
+const fs = require('node:fs');
+const { getState, logEvent, guard } = require('./kit');
+const { publicSummary } = require('./summary');
+const { listRulesets } = require('./rulesets');
+const stateUtil = require('../engine/state');
+const prompts = require('../engine/prompts');
+const { modeLabel } = require('../engine/report');
+
+function registerMetaRoutes(router) {
+    router.get('/status', guard((_req, res) => {
+        res.json({ ok: true, id: 'marinara-engine', version: '1.0.0', rulesets: listRulesets() });
+    }));
+
+    router.get('/state', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+
+    router.get('/widgets/existing', guard((_req, res) => {
+        const out = [];
+        const seen = new Set();
+        let files = [];
+        try { files = fs.readdirSync(stateUtil.DATA_DIR).filter(f => f.endsWith('.json') && f !== 'prompt-presets.json'); } catch (_) { files = []; }
+        for (const file of files) {
+            let raw;
+            try { raw = JSON.parse(fs.readFileSync(require('node:path').join(stateUtil.DATA_DIR, file), 'utf8')); } catch (_) { continue; }
+            const ws = raw && raw.hud && Array.isArray(raw.hud.widgets) ? raw.hud.widgets : [];
+            for (const w of ws) {
+                if (!w || typeof w !== 'object') continue;
+                const key = `${String(w.type || '')}|${String(w.label || w.id || '').trim()}`;
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+                out.push(w);
+                if (out.length >= 80) break;
+            }
+            if (out.length >= 80) break;
+        }
+        res.json({ ok: true, widgets: out });
+    }));
+
+    router.post('/state/reset', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const keptMode = state.mode;
+        const fresh = stateUtil.defaultState(state.chatId);
+        fresh.mode = keptMode;
+        stateUtil.saveState(fresh);
+        res.json({ ok: true, state: publicSummary(fresh) });
+    }));
+
+    router.post('/state/import', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const incoming = req.body && req.body.data;
+        if (!incoming || typeof incoming !== 'object') { res.status(400).json({ ok: false, error: '缺少 data 字段' }); return; }
+        const merged = Object.assign(stateUtil.defaultState(state.chatId), incoming);
+        merged.chatId = state.chatId;
+        stateUtil.saveState(merged);
+        res.json({ ok: true, state: publicSummary(merged) });
+    }));
+
+    router.post('/mode', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const mode = String((req.body && req.body.mode) || '').toLowerCase();
+        if (!['conversation', 'roleplay', 'game'].includes(mode)) { res.status(400).json({ ok: false, error: '模式无效' }); return; }
+        if (state.mode !== mode) {
+            state.mode = mode;
+            stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）'}`);
+            stateUtil.saveState(state);
+            logEvent(`模式切换 → ${modeLabel(mode)}（聊天 ${state.chatId}）`);
+        }
+        res.json({ ok: true, mode: state.mode, stable: prompts.buildStablePrompt(state, mode), turn: prompts.buildTurnPrompt(state, mode) });
+    }));
+}
+
+module.exports = { registerMetaRoutes };
+});
+
+__def("routes/presets.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 提示词预设 / 大模型请求日志 / 调试日志
+const { getState, guard } = require('./kit');
+const promptPresets = require('../engine/prompt-presets');
+const llmlog = require('../engine/llmlog');
+
+function registerPresetRoutes(router) {
+    router.get('/prompts/presets', guard((_req, res) => {
+        try {
+            res.json({ ok: true, ...promptPresets.all() });
+        } catch (err) {
+            res.json({ ok: false, error: String(err && err.message || err) });
+        }
+    }));
+
+    router.post('/prompts/presets', guard((req, res) => {
+        try {
+            const body = req.body || {};
+            const patch = body.presets && typeof body.presets === 'object' ? body.presets : null;
+            if (patch) {
+                const result = promptPresets.save(patch);
+                res.json({ ok: true, ...result });
+            } else if (body.key && typeof body.text === 'string') {
+                const result = promptPresets.save({ [body.key]: body.text });
+                res.json({ ok: true, ...result });
+            } else {
+                res.json({ ok: false, error: '缺少 key / text' });
+            }
+        } catch (err) {
+            res.json({ ok: false, error: String(err && err.message || err) });
+        }
+    }));
+
+    router.post('/prompts/presets/reset', guard((req, res) => {
+        try {
+            const key = req.body && req.body.key ? String(req.body.key) : '';
+            res.json({ ok: true, ...promptPresets.reset(key) });
+        } catch (err) {
+            res.json({ ok: false, error: String(err && err.message || err) });
+        }
+    }));
+
+    router.post('/llm-log/append', guard((req, res) => {
+        const b = req.body || {};
+        const r = llmlog.append(String(b.chatId || ''), b.entry || {});
+        if (!r) { res.json({ ok: false, error: '缺少 chatId 或写入失败' }); return; }
+        res.json({ ok: true, ...r });
+    }));
+
+    router.get('/llm-log/list', guard((req, res) => {
+        const chatId = String(req.query.chatId || '');
+        res.json({ ok: true, entries: llmlog.list(chatId) });
+    }));
+
+    router.post('/llm-log/clear', guard((req, res) => {
+        const chatId = String((req.body && req.body.chatId) || '');
+        res.json({ ok: llmlog.clear(chatId) });
+    }));
+
+    router.get('/log', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        res.json({ ok: true, log: state.log.slice(-Number(req.query.lines || 100)) });
+    }));
+}
+
+module.exports = { registerPresetRoutes };
+});
+
+__def("routes/rulesets.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 规则集列表 / 读取 / 导入（data/rulesets/*.json）
+const rulesets = require('../engine/rulesets');
+const stateUtil = require('../engine/state');
+const storage = require('../engine/storage');
+const { getState, logEvent, guard } = require('./kit');
+const RULESET_DIR = require('node:path').join(__dirname, '..', 'data', 'rulesets');
+const fs = require('node:fs');
+
+function ensureRulesetDir() {
+    try { fs.mkdirSync(RULESET_DIR, { recursive: true }); } catch (_) { /* ignore */ }
+}
+
+function listRulesets() {
+    ensureRulesetDir();
+    const out = [{ id: rulesets.DEFAULT_RULESET.id, version: rulesets.DEFAULT_RULESET.version, name: rulesets.DEFAULT_RULESET.name, builtin: true }];
+    try {
+        for (const file of fs.readdirSync(RULESET_DIR)) {
+            if (!file.endsWith('.json')) continue;
+            try {
+                const def = JSON.parse(fs.readFileSync(require('node:path').join(RULESET_DIR, file), 'utf8'));
+                if (def && def.id) out.push({ id: def.id, version: def.version || 1, name: def.name || def.id, builtin: false });
+            } catch (_) { /* ignore broken file */ }
+        }
+    } catch (_) { /* ignore */ }
+    return out;
+}
+
+function loadRulesetDefinition(id) {
+    if (!id || id === rulesets.DEFAULT_RULESET.id) return rulesets.DEFAULT_RULESET;
+    ensureRulesetDir();
+    const safe = String(id).replace(/[^A-Za-z0-9_.-]/g, '_');
+    const file = require('node:path').join(RULESET_DIR, `${safe}.json`);
+    try {
+        if (fs.existsSync(file)) return rulesets.normalizeRuleset(JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (_) { /* ignore */ }
+    return null;
+}
+
+function registerRulesetRoutes(router) {
+    router.post('/ruleset/list', guard((_req, res) => {
+        res.json({ ok: true, rulesets: listRulesets() });
+    }));
+
+    router.post('/ruleset/import', guard((req, res) => {
+        const def = rulesets.normalizeRuleset(req.body && req.body.ruleset);
+        if (!def) { res.status(400).json({ ok: false, error: '规则集无效：需要 id 和正确的结构' }); return; }
+        ensureRulesetDir();
+        const safe = def.id.replace(/[^A-Za-z0-9_.-]/g, '_');
+        storage.writeJsonAtomic(require('node:path').join(RULESET_DIR, `${safe}.json`), def);
+        res.json({ ok: true, ruleset: def, available: listRulesets() });
+    }));
+
+    router.post('/ruleset/select', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const id = String((req.body && req.body.id) || rulesets.DEFAULT_RULESET.id);
+        const def = loadRulesetDefinition(id);
+        if (!def) { res.status(400).json({ ok: false, error: `未安装该规则集：${id}` }); return; }
+        state.ruleset = { id: def.id, version: def.version, name: def.name, definition: def };
+        stateUtil.addLog(state, 'ruleset', `已固定规则集：${def.name}（${def.id}@${def.version}）`);
+        stateUtil.saveState(state);
+        logEvent(`规则集 → ${def.name}（${def.id}@${def.version}）`);
+        res.json({ ok: true, ruleset: { id: def.id, version: def.version, name: def.name } });
+    }));
+}
+
+module.exports = { registerRulesetRoutes, RULESET_DIR, ensureRulesetDir, listRulesets, loadRulesetDefinition };
+});
+
+__def("routes/session.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 场次与存档操作：角色同步 / 角色追踪 / 控件保存 / 作息调度 / 队伍卡 / 检查点 / 场次起止
+const { getState, logEvent, guard } = require('./kit');
+const { publicSummary } = require('./summary');
+const stateUtil = require('../engine/state');
+const hud = require('../engine/hud');
+const rulesets = require('../engine/rulesets');
+const world = require('../engine/world');
+const scheduleEngine = require('../engine/schedule');
+const { findTemplateState, applyTemplateState } = require('../engine/template');
+const { settingsLine } = require('../engine/report');
+
+function registerSessionRoutes(router) {
+    router.post('/roster/sync', guard((req, res) => {
+        const chatId = stateUtil.safeChatId(req.body && req.body.chatId);
+        if (!chatId) { res.status(400).json({ ok: false, error: '聊天 ID 无效' }); return; }
+        const existed = stateUtil.stateExists(chatId);
+        const state = stateUtil.loadState(chatId);
+        if (!state) { res.status(500).json({ ok: false, error: '读取状态失败' }); return; }
+        const b = req.body || {};
+        const isGroup = !!b.isGroup;
+        const groupName = String(b.groupName || '').slice(0, 120);
+        const groupId = String(b.groupId || '').slice(0, 80);
+        const members = Array.isArray(b.members)
+            ? b.members.slice(0, 40).map(m => ({
+                name: String((m && m.name) || '').trim().slice(0, 80),
+                avatar: String((m && m.avatar) || '').slice(0, 200),
+            })).filter(m => m.name)
+            : [];
+        let inherited = null;
+        if (!existed && isGroup) {
+            const donor = findTemplateState(groupName, groupId, chatId);
+            if (donor) {
+                applyTemplateState(state, donor);
+                inherited = { world: state.world.name || '', mode: state.mode, fromChatId: donor.chatId };
+                logEvent(`新聊天继承设置 ← 同群组最近一份设置（来源聊天 ${donor.chatId}）`);
+                logEvent(`继承后生效设置 → ${settingsLine(state)}`);
+            }
+        }
+        const prev = state.roster || { isGroup: false, groupName: '', members: [] };
+        const prevNames = (prev.members || []).map(m => m.name).join('|');
+        const nextNames = members.map(m => m.name).join('|');
+        // 把酒馆角色 / 群聊成员同步成「在场角色追踪」条目（Character Tracker 的初始名单）。
+        if (Array.isArray(state.hud.chars)) {
+            for (const m of members) {
+                const entry = stateUtil.ensureChar(state, m.name);
+                if (entry) entry.present = true;
+            }
+        }
+        const changed = !!prev.isGroup !== isGroup || (prev.groupName || '') !== groupName || prevNames !== nextNames;
+        if (!changed && !inherited) {
+            state.roster = Object.assign({}, state.roster || {}, { groupId: groupId || (state.roster && state.roster.groupId) || '' });
+            res.json({ ok: true, roster: state.roster, state: publicSummary(state) });
+            return;
+        }
+        state.roster = { isGroup, groupName, groupId, members, updatedAt: new Date().toISOString() };
+        // Group chat: each cast member gets a stage sprite slot (cap 12, never overrides existing entries).
+        if (isGroup && members.length) {
+            const sprites = Array.isArray(state.stage.sprites) ? state.stage.sprites : [];
+            const known = new Set(sprites.map(s => String(s.name)));
+            for (const m of members) {
+                if (sprites.length >= 12) break;
+                if (known.has(m.name)) continue;
+                sprites.push({ name: m.name, side: sprites.length % 2 ? 'right' : 'left', expression: '', url: '', size: 60, opacity: 1 });
+                known.add(m.name);
+            }
+            state.stage.sprites = sprites;
+        }
+        stateUtil.addLog(state, 'roster', isGroup
+            ? `群聊：${groupName || '未命名'}（${members.length} 人：${members.map(m => m.name).join('、')}）`
+            : '单角色聊天');
+        stateUtil.saveState(state);
+        logEvent(isGroup ? `角色同步 → 群聊「${groupName || '未命名'}」共 ${members.length} 人：${members.map(m => m.name).join('、')}` : '角色同步 → 单角色聊天');
+        res.json({ ok: true, inherited, roster: state.roster, state: publicSummary(state) });
+    }));
+
+    router.post('/char/update', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const b = req.body || {};
+        const name = String(b.name || '').trim().slice(0, 80);
+        if (!name) { res.status(400).json({ ok: false, error: '缺少角色名' }); return; }
+        const entry = stateUtil.ensureChar(state, name);
+        const patch = b.patch && typeof b.patch === 'object' ? b.patch : {};
+        const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 40 };
+        for (const [k, max] of Object.entries(limits)) {
+            if (patch[k] !== undefined) entry[k] = String(patch[k] == null ? '' : patch[k]).slice(0, max);
+        }
+        for (const k of ['affection', 'desire']) {
+            if (patch[k] !== undefined) {
+                const n = Number(patch[k]);
+                if (Number.isFinite(n)) entry[k] = Math.max(0, Math.min(100, Math.round(n)));
+            }
+        }
+        if (patch.present !== undefined) entry.present = !!patch.present;
+        entry.updatedAt = new Date().toISOString();
+        stateUtil.addLog(state, 'char', `手动修改角色追踪：${entry.name}`);
+        stateUtil.saveState(state);
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+
+    router.post('/widgets/save', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
+        if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
+        const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
+        const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        const fired = hud.expiredTimersBetween(before, next);
+        state.hud.widgets = next;
+        if (fired.length) {
+            state.hud.expiredTimers = (Array.isArray(state.hud.expiredTimers) ? state.hud.expiredTimers : []).concat(fired).slice(-8);
+            for (const f of fired) stateUtil.addLog(state, 'widget', `倒计时归零：${f.label}`);
+        }
+        stateUtil.addLog(state, 'widget', `HUD 控件已更新（${next.length} 个）`);
+        stateUtil.saveState(state);
+        logEvent(`HUD 控件更新 → 共 ${next.length} 个${fired.length ? `，倒计时归零：${fired.map(f => f.label).join('、')}` : ''}`);
+        res.json({ ok: true, state: publicSummary(state), expired: fired });
+    }));
+
+    router.post('/schedule/action', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        try {
+            const b = req.body || {};
+            // 能力探测：前端保存 schedule 控件前先 ping，旧版服务端插件没有这个路由 → 前端会提示重启酒馆而不是写坏控件
+            if (String(b.action || '') === 'ping') { res.json({ ok: true, supported: true }); return; }
+            const result = scheduleEngine.applyAction(state, String(b.widgetId || ''), String(b.action || ''), b);
+            if (!result.ok) { res.status(400).json(result); return; }
+            stateUtil.saveState(state);
+            if (b.action === 'advance' || b.action === 'setTime') {
+                logEvent(`作息调度台：时间 → ${stateUtil.formatTime(state)}${Array.isArray(result.moved) && result.moved.length ? `，按日程移动 ${result.moved.map(m => `${m.char}→${m.to}`).join('、')}` : ''}`);
+            } else if (b.action === 'resolveDeviation' || b.action === 'resolveAll') {
+                logEvent(`作息调度台：${b.ignore === true ? '忽略' : '归位'}位置偏差`);
+            }
+            res.json({ ok: true, scheduleResult: result, state: publicSummary(state) });
+        } catch (err) {
+            res.json({ ok: false, error: String(err && err.message || err) });
+        }
+    }));
+
+    router.post('/party/sheet', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const name = String((req.body && req.body.name) || state.playerName || '').trim();
+        if (!name) { res.status(400).json({ ok: false, error: '缺少名字' }); return; }
+        const ruleset = rulesets.getRuleset(state);
+        if (!stateUtil.findPartyMember(state, name)) state.party.push({ name, characterId: '', sheet: {}, live: {}, notes: '' });
+        const member = rulesets.ensureSheet(state, name, ruleset);
+        const patch = (req.body && req.body.sheet) || {};
+        if (patch.attributes && typeof patch.attributes === 'object') Object.assign(member.sheet.attributes, patch.attributes);
+        if (patch.skills && typeof patch.skills === 'object') Object.assign(member.sheet.skills, patch.skills);
+        if (patch.pools && typeof patch.pools === 'object') {
+            for (const [k, v] of Object.entries(patch.pools)) {
+                if (typeof v === 'number') member.sheet.pools[k] = { value: v, max: (member.sheet.pools[k] && member.sheet.pools[k].max) || v, temp: 0 };
+                else if (v && typeof v === 'object') member.sheet.pools[k] = Object.assign({ value: 0, max: 10, temp: 0 }, v);
+            }
+        }
+        if (Array.isArray(patch.conditions)) member.sheet.conditions = patch.conditions;
+        stateUtil.saveState(state);
+        res.json({ ok: true, member });
+    }));
+
+    router.post('/checkpoint/create', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const cp = stateUtil.createCheckpoint(state, (req.body && req.body.label) || '', (req.body && req.body.scope) || 'manual', { chatIndex: req.body && req.body.chatIndex });
+        stateUtil.saveState(state);
+        logEvent(`检查点已保存 → 「${cp.label}」（第 ${cp.turnNumber} 回合）`);
+        res.json({ ok: true, checkpoint: { id: cp.id, label: cp.label, createdAt: cp.createdAt, turnNumber: cp.turnNumber, chatIndex: cp.chatIndex } });
+    }));
+
+    router.post('/checkpoint/restore', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const info = stateUtil.restoreCheckpoint(state, String((req.body && req.body.id) || ''));
+        if (!info) { res.status(404).json({ ok: false, error: '找不到该检查点' }); return; }
+        // 聊天记录会被裁回检查点当时的位置：之后的每轮数值快照一并作废
+        let prunedSnapshots = 0;
+        try { if (info.chatIndex != null) prunedSnapshots = stateUtil.pruneTurnSnapsFrom(state.chatId, info.chatIndex); } catch (err) { console.warn('[marinara-engine] prune snapshots on restore', err && err.message); }
+        stateUtil.saveState(state);
+        logEvent(`检查点已恢复 → 「${info.label}」${info.chatIndex != null ? `（聊天记录回退到第 ${info.chatIndex} 条之前）` : '（仅数值，未记录聊天位置）'}`);
+        res.json({ ok: true, state: publicSummary(state), checkpoint: info, prunedSnapshots });
+    }));
+
+    router.post('/session/end', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        world.endSession(state, (req.body && req.body.summary) || '', { chatIndex: req.body && req.body.chatIndex });
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+
+    router.post('/session/start', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        state.active.state = 'exploration';
+        state.active.combat = null;
+        state.active.turnNumber = 0;
+        stateUtil.addLog(state, 'session', `第 ${state.active.sessionNumber} 场开始`);
+        stateUtil.saveState(state);
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+}
+
+module.exports = { registerSessionRoutes };
+});
+
+__def("routes/summary.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 返回给前端的聊天状态摘要（完整 state 的精简版；各路由响应的 state 字段统一用它）
+function publicSummary(state) {
+    return {
+        chatId: state.chatId,
+        mode: state.mode,
+        diceEnabled: state.diceEnabled === true,
+        world: {
+            name: state.world.name, genre: state.world.genre, setting: state.world.setting, tone: state.world.tone, difficulty: state.world.difficulty,
+            rating: state.world.rating, heat: state.world.heat, overview: state.world.overview, locations: state.world.locations, npcs: state.world.npcs, factions: state.world.factions,
+            storyArc: state.world.storyArc || '', plotTwists: state.world.plotTwists || [], partyArcs: state.world.partyArcs || [],
+            characterCards: state.world.characterCards || [], artStylePrompt: state.world.artStylePrompt || '', visualTheme: state.world.visualTheme || null,
+            openingSituation: state.world.openingSituation || '', encounterPrinciples: state.world.encounterPrinciples || [], campaignPlan: state.world.campaignPlan || '',
+        },
+        active: state.active,
+        playerName: state.playerName,
+        playerIsParty: state.playerIsParty,
+        gmMode: state.gmMode,
+        gmPrompt: state.gmPrompt || '',
+        gmInstructions: state.gmInstructions || '',
+        party: state.party,
+        roster: state.roster,
+        inventory: state.inventory,
+        coins: state.coins,
+        journal: state.journal,
+        hud: state.hud,
+        clocks: state.clocks,
+        sessionSummaries: state.sessionSummaries,
+        ruleset: state.ruleset ? { id: state.ruleset.id, version: state.ruleset.version, name: state.ruleset.name } : null,
+        director: state.director,
+        stage: state.stage,
+        ruleEffects: state.ruleEffects || null,
+        ruleState: state.ruleState || null,
+        ruleEvents: Array.isArray(state.ruleEvents) ? state.ruleEvents.slice(-10) : [],
+        checkpoints: state.checkpoints.map(c => ({ id: c.id, label: c.label, scope: c.scope, createdAt: c.createdAt, turnNumber: c.turnNumber, chatIndex: (typeof c.chatIndex === 'number' ? c.chatIndex : null) })),
+        updatedAt: state.updatedAt,
+    };
+}
+
+module.exports = { publicSummary };
+});
+
+__def("routes/turn.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 回合链路：提示词拼装 / 生成前准备 / 生成后解析 / 快照回退 / 掷骰 / 导演注入 / 舞台
+const { getState, logEvent, brief, guard } = require('./kit');
+const { publicSummary } = require('./summary');
+const stateUtil = require('../engine/state');
+const rulesets = require('../engine/rulesets');
+const tags = require('../engine/tags');
+const prompts = require('../engine/prompts');
+const perception = require('../engine/perception');
+const ruleEngine = require('../engine/ruleEngine');
+const scheduleEngine = require('../engine/schedule');
+const { settingsLine, modeLabel } = require('../engine/report');
+
+function registerTurnRoutes(router) {
+    router.post('/prompt', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const part = String((req.body && req.body.part) || 'both');
+        const mode = String((req.body && req.body.mode) || state.mode);
+        const mapCfg = (req.body && req.body.homeMapConfig) || '';
+        res.json({
+            ok: true,
+            stable: (part === 'both' || part === 'stable') ? prompts.buildStablePrompt(state, mode) : '',
+            turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode, { homeMapConfig: mapCfg }) : '',
+            director: (part === 'both' || part === 'director') ? prompts.buildDirectorInjection(state) : '',
+        });
+    }));
+
+    router.post('/turn/prepare', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const mode = state.mode === 'game' ? 'game' : 'roleplay';
+        // 作息调度台：生成前把当前时间对应的角色位置同步好（首次补全位置；剧情造成的位置差异记为偏差，不瞬移）
+        try {
+            const sw = scheduleEngine.findWidget(state);
+            if (sw) {
+                const sr = scheduleEngine.syncNow(state, sw);
+                if (sr.changed) stateUtil.saveState(state);
+                if (sr.moved && sr.moved.length) logEvent(`作息调度台：${sr.moved.map(m => `${m.char} ${m.from || '未记录'}→${m.to}`).join('、')}`);
+            }
+        } catch (err) {
+            logEvent(`作息调度台同步失败：${err && err.message ? err.message : err}`);
+        }
+        const mapCfg = (req.body && req.body.homeMapConfig) || '';
+        const rawHistory = (req.body && Array.isArray(req.body.history)) ? req.body.history : null;
+        let historyOut;
+        let ctxMeta = null;
+        let viewer = '';
+        // 扮演模式：按「当前生成角色 / 在场角色能否听到」过滤历史对话（听不清漏字、听不到留空）。
+        if (mode === 'roleplay' && rawHistory) {
+            try {
+                const quietMode = !!(req.body && req.body.quietMode);
+                // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
+                // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
+                const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
+                historyOut = filtered.history;
+                ctxMeta = filtered.meta;
+                viewer = filtered.viewer || '';
+            } catch (err) {
+                logEvent(`历史听觉过滤失败：${err && err.message ? err.message : err}`);
+            }
+        }
+        const stable = prompts.buildStablePrompt(state, mode);
+        const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
+        const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
+        const turnParts = [prompts.buildTurnPrompt(state, mode, {
+            homeMapConfig: mapCfg,
+            viewer,
+            sceneDetailNames: viewer ? null : scenePresent,
+            hideQuests,
+        })];
+        if (mode === 'roleplay' && ctxMeta) {
+            const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
+            if (iso) turnParts.push(iso);
+        }
+        turnParts.push(prompts.buildDirectorInjection(state));
+        const turn = turnParts.filter(Boolean).join('\n\n');
+        // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
+        if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
+        logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
+        logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
+        if (ctxMeta) {
+            if (ctxMeta.mode === 'narrator' && ctxMeta.knowledge) {
+                logEvent(`听觉上下文隔离 → 旁白模式（完整历史保留不截断）｜在场 ${(ctxMeta.present || []).join('、') || '无'}｜已为 ${Object.keys(ctxMeta.knowledge).join('、') || '无'} 生成角色专属听觉历史（漏字「${ctxMeta.missingChar || '□'}」）`);
+            } else {
+                logEvent(`听觉上下文隔离 → ${ctxMeta.viewer ? `视角 ${ctxMeta.viewer}` : `在场 ${(ctxMeta.audience || []).join('、')}`}｜改写 ${ctxMeta.changed || 0} 段（模糊 ${ctxMeta.masked || 0}，听不到 ${ctxMeta.hidden || 0}，漏字「${ctxMeta.missingChar || '□'}」）`);
+            }
+        }
+        logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」`);
+        res.json({
+            ok: true,
+            mode,
+            stable,
+            turn,
+            history: historyOut,
+            contextMeta: ctxMeta || undefined,
+            tagManual: state.diceEnabled === true ? prompts.gmFullTagManual(state) : prompts.gmLightTagManual(state),
+            state: publicSummary(state),
+        });
+    }));
+
+    router.post('/turn/process', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const text = String((req.body && req.body.text) || '');
+        if (!text) { res.json({ ok: true, text: '', cards: [], effects: [] }); return; }
+        // 记录本回合开始前的站位，供「听觉上下文隔离」判断这一回合谁在场、谁隔着墙。
+        const preScene = {
+            mode: state.mode,
+            playerName: state.playerName,
+            active: JSON.parse(JSON.stringify(state.active || {})),
+            hud: { chars: JSON.parse(JSON.stringify((state.hud && state.hud.chars) || [])) },
+            world: { npcs: JSON.parse(JSON.stringify((state.world && state.world.npcs) || [])) },
+        };
+        const preTurnClock = state.active && state.active.gameTime ? JSON.stringify(state.active.gameTime) : '';
+        const result = tags.processTurn(state, text, { seed: req.body.seed, cursor: req.body.cursor });
+        // 作息调度台：回合推进（模型没用 [time advance] 改动时间时按设置自动走表）→ 按日程跟走 / 记录位置偏差
+        try {
+            const sw = scheduleEngine.findWidget(state);
+            if (sw) {
+                const postClock = state.active && state.active.gameTime ? JSON.stringify(state.active.gameTime) : '';
+                const timeChanged = postClock !== preTurnClock;
+                const sr = scheduleEngine.afterTurn(state, { timeChanged });
+                if (sr) {
+                    if (sr.advanced) logEvent(`作息调度台：自动推进 ${sr.stepMinutes} 分钟 → ${stateUtil.formatTime(state)}`);
+                    if (sr.moved && sr.moved.length) logEvent(`作息调度台：${sr.moved.map(m => `${m.char} ${m.from || '未记录'}→${m.to}（${m.reason}）`).join('、')}`);
+                    if (sr.deviations && sr.deviations.length) logEvent(`作息调度台：位置偏差 ${sr.deviations.map(d => `${d.char}实际在${d.actual}（日程${d.expected}）`).join('、')}`);
+                }
+            }
+        } catch (err) {
+            logEvent(`作息调度台回合推进失败：${err && err.message ? err.message : err}`);
+        }
+        // 事件规则插件（阈值触发器）：值变化后按设置页保存的规则通用执行 when → who → actions
+        let ruleEvents = [];
+        try {
+            const ruleCfgRaw = (req.body && req.body.ruleConfig) || ruleEngine.readStateRuleConfig(state) || '';
+            ruleEvents = ruleEngine.applyRuleTrigger(state, ruleCfgRaw, (req.body && req.body.homeMapConfig) || '');
+            for (const ev of ruleEvents) {
+                if (ev.type === 'move_to_peep') logEvent(`规则触发：${ev.ruleName} → ${ev.who} ${ev.fromRoomName}→${ev.toRoomName}（${ev.peepName}）`);
+                else if (ev.type === 'move_to_room') logEvent(`规则触发：${ev.ruleName} → ${ev.who} 移动到 ${ev.toRoomName}`);
+                else if (ev.type === 'character_reply') logEvent(`发送触发器：${ev.ruleName} → ${ev.who} 主动回复（${ev.auto === false ? '等下次发送' : '自动续写'}）`);
+                else if (ev.type === 'send_prompt') logEvent(`发送触发器：${ev.ruleName} → 提示词 → 模型（${ev.auto === false ? '等下次发送' : '自动续写'}）`);
+                else if (ev.type === 'narrate') logEvent(`阈值提示注入：${ev.ruleName} → ${String(ev.text || '').slice(0, 160)}`);
+            }
+        } catch (err) {
+            logEvent(`事件规则执行失败：${err && err.message ? err.message : err}`);
+        }
+        // 开场（第 0 回合）已由模型写出并解析完，清掉开场标记，之后按正常回合推进。
+        if (state.active && state.active.openingPending) {
+            state.active.openingPending = false;
+            logEvent('开场场景已生成并解析（TURN 0）');
+        }
+        // 上一轮已经展示过「倒计时归零」提示，这轮模型看完并演出后清掉。
+        if (Array.isArray(state.hud.expiredTimers) && state.hud.expiredTimers.length) state.hud.expiredTimers = [];
+        // 扮演模式：把本回合的发生地点 / 当时每个角色的站位记进听力账本，下一轮按能否听到过滤历史。
+        try {
+            const rec = perception.recordTurn(state, (req.body && req.body.homeMapConfig) || '', {
+                text: result.text,
+                input: req.body && req.body.playerAction,
+                preState: preScene,
+            });
+            if (rec) logEvent(`听力账本 → 记录第 ${(state.roleplayMemory && state.roleplayMemory.turns || []).length} 段（场景：${rec.roomName || '未知'}），在场：${(rec.participants || []).join('、') || '无'}`);
+        } catch (err) {
+            logEvent(`听力账本记录失败：${err && err.message ? err.message : err}`);
+        }
+        stateUtil.saveState(state);
+        const tagCount = Array.isArray(result.tagsSeen) ? result.tagsSeen.length : 0;
+        const errCount = Array.isArray(result.errors) ? result.errors.length : 0;
+        logEvent(`解析回复 → 识别 ${tagCount} 个标签，生成 ${(result.cards || []).length} 张卡片${errCount ? `，${errCount} 个标签执行失败` : ''}`);
+        res.json({
+            ok: true,
+            text: result.text,
+            stageText: result.stageText,
+            cards: result.cards,
+            effects: result.effects,
+            choices: result.choices,
+            qte: result.qte,
+            scene: result.scene,
+            private: result.private,
+            errors: result.errors,
+            tagsSeen: result.tagsSeen,
+            nextCursor: result.nextCursor,
+            stateChanged: result.stateChanged,
+            ruleEvents: ruleEvents.length ? ruleEvents : undefined,
+            state: publicSummary(state),
+        });
+    }));
+
+    router.post('/turn/snapshot', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const key = Number(req.body && req.body.key);
+        if (!Number.isFinite(key) || key < 0) { res.status(400).json({ ok: false, error: '消息序号无效' }); return; }
+        const ok = stateUtil.saveTurnSnap(state.chatId, key, state);
+        res.json({ ok: true, key: Math.floor(key), saved: !!ok });
+    }));
+
+    router.get('/turn/snapshots', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const data = stateUtil.loadTurnSnaps(state.chatId);
+        res.json({ ok: true, keys: Object.keys(data.snaps).map(Number).sort((a, b) => a - b) });
+    }));
+
+    router.post('/turn/rollback', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const key = Number(req.body && req.body.key);
+        if (!Number.isFinite(key) || key < 0) { res.status(400).json({ ok: false, error: '消息序号无效' }); return; }
+        const r = stateUtil.rollbackTurnSnap(state, key);
+        if (!r.ok) { res.json({ ok: true, rolledBack: false, reason: r.reason || '' }); return; }
+        stateUtil.saveState(state);
+        logEvent(`删除 / 重生成记录 → 状态已回退到第 ${r.key} 条消息之前`);
+        res.json({ ok: true, rolledBack: true, state: publicSummary(state) });
+    }));
+
+    router.post('/roll', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const body = req.body || {};
+        const result = rulesets.resolveCheck(state, body, {});
+        if (!result.ok) { res.status(400).json(result); return; }
+        stateUtil.addLog(state, 'dice', result.card, result);
+        stateUtil.saveState(state);
+        logEvent(`手动掷骰 → ${result.who || ''} ${result.expression || ''}${result.total != null ? ` = ${result.total}` : ''}`);
+        res.json({ ok: true, result });
+    }));
+
+    router.post('/opening/clear', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        state.active.openingPending = false;
+        stateUtil.saveState(state);
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+
+    router.post('/director/push', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const style = String((req.body && req.body.style) || 'natural');
+        state.director.pushStory = state.director.pushStory && state.director.pushStory.style === style ? null : { style, armedAt: new Date().toISOString() };
+        stateUtil.saveState(state);
+        res.json({ ok: true, pushStory: state.director.pushStory });
+    }));
+
+    router.post('/director/plot', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const patch = (req.body && req.body.secretPlot) || {};
+        Object.assign(state.director.secretPlot, patch);
+        stateUtil.saveState(state);
+        res.json({ ok: true, secretPlot: state.director.secretPlot });
+    }));
+
+    router.post('/stage', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const patch = (req.body && req.body.stage) || {};
+        if (patch.background != null) state.stage.background = String(patch.background).slice(0, 600);
+        if (Array.isArray(patch.sprites)) state.stage.sprites = patch.sprites.slice(0, 12).map(s => ({ name: String(s.name || '').slice(0, 80), side: s.side === 'right' ? 'right' : 'left', expression: String(s.expression || '').slice(0, 40), url: String(s.url || '').slice(0, 600), size: Math.max(20, Math.min(100, Number(s.size) || 60)), opacity: Math.max(0.1, Math.min(1, Number(s.opacity) || 1)) }));
+        stateUtil.saveState(state);
+        res.json({ ok: true, stage: state.stage });
+    }));
+}
+
+module.exports = { registerTurnRoutes };
+});
+
+__def("routes/world.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 世界设定：初始化 / 生成提示词 / 手动修改
+const { getState, logEvent, guard } = require('./kit');
+const { publicSummary } = require('./summary');
+const { settingsLine } = require('../engine/report');
+const world = require('../engine/world');
+const worldgen = require('../engine/worldgen');
+
+function registerWorldRoutes(router) {
+    router.post('/world/init', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const input = (req.body && (req.body.world ?? req.body.jsonText)) || {};
+        world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex });
+        const w = state.world;
+        logEvent(`界面设置已保存 → ${settingsLine(state)}`);
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+
+    router.post('/worldgen/prompt', guard((req, res) => {
+        const b = req.body || {};
+        const customHudWidgets = Array.isArray(b.customHudWidgets) && b.customHudWidgets.length ? b.customHudWidgets : undefined;
+        const ctx = {
+            rating: b.rating === 'nsfw' ? 'nsfw' : 'sfw',
+            language: b.language || 'Chinese',
+            playerName: b.playerName || null,
+            personaCard: b.personaCard || null,
+            partyNames: Array.isArray(b.partyNames) ? b.partyNames.slice(0, 20) : [],
+            partyCards: Array.isArray(b.partyCards) && b.partyCards.length ? b.partyCards.slice(0, 20) : undefined,
+            gmCharacterCard: b.gmCharacterCard || null,
+            // 用户自己定了控件时，跟 Marinara 一样关掉 AI 设计控件，改用 <user_hud_widgets>
+            enableCustomWidgets: customHudWidgets ? false : b.enableCustomWidgets !== false,
+            customHudWidgets,
+            lorebookContext: b.lorebookContext || undefined,
+            rulesetWorldGuidance: b.rulesetWorldGuidance || undefined,
+            gameSystemPrompt: b.gameSystemPrompt || undefined,
+            gameSpecialInstructions: b.gameSpecialInstructions || undefined,
+        };
+        const userOpts = {
+            genre: b.genre, setting: b.setting, tone: b.tone, difficulty: b.difficulty,
+            playerGoals: b.playerGoals, preferences: b.preferences,
+        };
+        try {
+            res.json({
+                ok: true,
+                system: worldgen.buildSetupPrompt(ctx),
+                user: worldgen.buildSetupUserMessage(userOpts),
+                prompt: worldgen.buildFullSetupPrompt(ctx, userOpts),
+            });
+        } catch (err) {
+            res.status(500).json({ ok: false, error: String(err && err.message || err) });
+        }
+    }));
+
+    router.post('/world/edit', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const { section, patch } = req.body || {};
+        const result = world.editData(state, String(section || ''), patch);
+        if (!result.ok) { res.status(400).json(result); return; }
+        logEvent(`手动修改世界设置 → ${section || '未知区块'}：${Object.keys(patch || {}).join('、') || '（空）'}`);
+        res.json({ ok: true, state: publicSummary(state) });
+    }));
+}
+
+module.exports = { registerWorldRoutes };
 });
 
 /* ================= 模块加载器 ================= */

@@ -3,16 +3,16 @@
 SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后端插件运行，缺后端时自动降级到浏览器本地引擎）。
 本目录是原版 `marinara-engine` 扩展的**独立重构副本**：命名空间、设置键、样式与构建均已分离，可与原版并存，但请勿同时启用两个（会挂两套界面）。
 
-## 当前状态（P0 + P1 + P2 + P3 + P4）
+## 当前状态（P0 + P1 + P2 + P3 + P4 + P5）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 独立命名空间（`yanyuantai`）、旧设置一次性迁移、删冗余产物、git 基线 `pre-refactor`、工程化脚手架 | ✅ |
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
-| P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端同源定义并入 P5） | ✅ 前端完成 |
+| P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端 hud/prompts/tags 改读同一控件定义尚未并入，待后续） | ✅ 前端完成 |
 | P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 拆目录 + barrel；`ui.js` 2397→410 行（子模块在 `src/ui/`）；`gameui.js` 1044→343 行（子模块在 `src/gameui/`，运行态集中在 `gs`） | ✅ |
 | P4 | 视觉组件化：Lucide 内联 SVG 图标系统 `src/ui/icons.js`（界面 emoji 全替换，控件数据自身的 `icon` 字段保持任意字符兼容）；a11y 统一 `src/ui/a11y.js`（弹窗焦点陷阱 / Esc 弹窗栈 / 焦点归还）；z-index 阶梯 token（`--yy-z-*`）；面板 8 个 tab 并 3 组（状态 / 剧情 / 系统）；移动端（≤768px）底部抽屉 + 遮罩 + HUD 横向胶囊条；`:focus-visible` 统一焦点环；危险操作统一走 ConfirmDialog；Toast 右上角堆叠 | ✅ |
-| P5 | 后端路由拆分 / 原子写 / 共享引擎同源构建 | ⏳ |
+| P5 | 后端与收尾：`plugins/marinara-engine` 路由按域拆到 `routes/*.js`（41 个路由，`index.js` 只剩 34 行注册）+ `routes/kit.js` 的 `guard` 统一 500 JSON 契约；`engine/storage.js` 原子写（临时文件 + rename）+ `.bak` 备份 + 损坏隔离；`engine/migrations.js` 状态迁移链（`v1 → v2` 自动升级）；`build/build-local-engine.mjs` 把后端 `index.js + engine/ + routes/` 同源打进 `vendor/marinara-engine.local.js`（垫片补 `copyFileSync` / `renameSync`）；后端 `tests/` 20 条、扩展单测 51 条；`shot10` 离线端到端回归 | ✅ |
 
 ## 目录
 
@@ -116,10 +116,13 @@ src/
   api.js commands.js segments.js rules.js hudmap.js schedule.js pairstage.js
   ui.js gameui.js wizard.js panels.js start.js nextbar.js draggable.js
   widget-presets.js zh.js
-build/build.mjs            构建：tokens + legacy + skin → style.css
-tests/                     单元测试（node --test）
+build/build.mjs            构建总入口：style.css（tokens + legacy + skin）+ 本地离线引擎（调用 build-local-engine）
+build/build-local-engine.mjs  ★ 同源构建（P5）：后端 index.js + engine/ + routes/ → vendor/marinara-engine.local.js
+build/local-engine-shim.js    ★ 本地引擎运行时垫片源（fs / path / crypto / express / Buffer 的浏览器实现；含 copyFileSync / renameSync）
+build/local-engine-boot.js    ★ 本地引擎启动器（模块加载器 + 假 express router + __call 请求分发）
+tests/                     单元测试（node --test，51 条；含导入导出静态校验、图标注册表校验、本地引擎同源校验）
 dev/skin-preview.html      皮肤静态预览页（开发验色用）
-vendor/                    前端本地引擎产物（勿手改）
+vendor/                    本地离线引擎（勿手改；改后端后 npm run build 同源重建，见 P5 约定）
 style.css                  ★ 构建产物，请勿直接编辑
 ```
 
@@ -137,9 +140,9 @@ style.css                  ★ 构建产物，请勿直接编辑
 **扩展目录内不放 `node_modules`**（`esbuild` / `eslint` 等开发依赖已移到 `D:\SillyTavern\yanyuantai-dev\`，那里有独立的 `package.json`、`node_modules`、`package-lock.json`、`eslint.config.js`；扩展目录只保留零依赖的 `build/`、`tests/` 与 `package.json` 脚本）。
 
 ```bash
-npm run build     # 合并样式 → style.css（纯 node 内置模块，无需依赖）
+npm run build     # 样式 → style.css，并同源重建 vendor 本地引擎（纯 node 内置模块，无需依赖；--no-engine 只建样式）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 45 条；含导入导出静态校验 + 图标注册表校验）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 51 条；含导入导出静态校验 + 图标注册表校验 + 本地引擎同源校验）
 npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
@@ -154,6 +157,45 @@ npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning
 - **`html { height: 100% }`**（`skin.css` 首行）：酒馆 `style.css` 给 `html` 设了 `translateZ(0)`，窄屏下 `body` 是 `position:fixed`，不撑高 `html` 的话所有 `position:fixed` 浮层（抽屉 / 遮罩 / HUD / 弹窗）的包含块高度会塌成 0。
 - **Toast / 确认框**：`showToast(msg, { kind, duration })` 在 `#mari-toast` 内追加 `.mari-toast-item`（右上角堆叠，最多 4 条，点击可提前关闭）；危险操作不要用 `window.confirm`，统一 `await mariConfirm(title, lines, okText)`（`src/domains/session-ops.js` 导出，自带焦点陷阱）。
 - **焦点环**：`skin.css` 给本扩展容器内的可聚焦元素统一 `:focus-visible` 描边（`--yy-accent` 2px + 2px offset）；表单控件保留自己的光晕。`prefers-reduced-motion` 下抽屉 / Toast 动画关闭。
+
+## 后端插件（P5）
+
+服务端插件在独立目录：`D:/SillyTavern/plugins/marinara-engine`（自己的 git 仓库，也被原版扩展共用——只加不改旧语义）。
+
+```
+plugins/marinara-engine/
+  index.js              入口：只做 router.use(json) + 注册各域路由（~34 行）
+  routes/
+    kit.js              公共件：getState(req,res) / guard(handler) / bad(res,msg) / logEvent / brief
+    summary.js          publicSummary(state)：所有响应的 state 字段统一来源
+    meta.js             status / state / widgets/existing / reset / import / mode
+    world.js            world/init / worldgen/prompt / world/edit
+    turn.js             prompt / turn/prepare / turn/process / snapshot / rollback / roll / director / stage / opening
+    session.js          roster/sync / char/update / widgets/save / schedule/action / party/sheet / checkpoint / session
+    rulesets.js         ruleset/*（含规则集文件读写）
+    presets.js          prompts/presets* / llm-log/* / log
+    assets.js           assets/generate / asset/:key/:file
+  engine/
+    storage.js          ★ writeFileAtomic / writeJsonAtomic / readJsonWithBackup / quarantineCorrupt
+    migrations.js       ★ 存档迁移链：CURRENT_VERSION + MIGRATIONS[]
+    template.js         新聊天继承同群组设置的逻辑
+    state.js …          原有引擎（state / tags / prompts / perception / ruleEngine / schedule / hud / world …）
+  tests/                node --test（20 条：storage / migrations / routes 契约 / guard）
+  package.json          仅提供 "npm test"
+```
+
+```bash
+cd D:/SillyTavern/plugins/marinara-engine && npm test   # 20 条后端单测
+# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会重建 vendor 并校验 51 条
+```
+
+### P5 约定（后端 / 持久化 / 本地引擎）
+
+- **新增后端接口**：在 `routes/<域>.js` 里写 `router.post('/x', guard((req, res) => { ... }))`（`guard` 自动捕获同步抛错与 async reject，统一回 500 `{ ok:false, error }`）；需要状态时 `const state = getState(req, res); if (!state) return;`；400 用 `bad(res, '原因')`；响应的 `state` 一律 `publicSummary(state)`；控制台事件日志用 `logEvent('...')`。不要在 `index.js` 里加路由。
+- **JSON 写盘**：所有存档 / 快照 / 日志 / 预设 / 规则集写入走 `engine/storage.js` 的 `writeJsonAtomic`（临时文件 → 旧文件备份成 `.bak` → `renameSync` 原子替换），不要直接 `fs.writeFileSync`；读取用 `readJsonWithBackup`（主文件坏了自动回退 `.bak`）；主文件与备份都坏时用 `quarantineCorrupt` 改名成 `.corrupt-<时间戳>` 保留现场，不静默覆盖。`saveState` 的重试循环保留。
+- **存档版本迁移**：`engine/migrations.js` 的 `MIGRATIONS` 末尾追加新条目（`version = CURRENT_VERSION + 1`，幂等、只补缺不删字段），并把 `CURRENT_VERSION +1`；`loadState` 读取旧存档时逐级升级，升级后自动写回（写入前旧版本已备份为 `.bak`）。已是新版或更高版本的存档原样保留。
+- **本地引擎同源构建**：`vendor/marinara-engine.local.js` 由 `build/build-local-engine.mjs` 从后端（默认 `../../../../plugins/marinara-engine`，可 `--engine=<dir>` 或 `YY_ENGINE_DIR` 覆盖）逐文件打包生成，**禁止手改 vendor**。改完后端后跑一次 `npm run build`（或 `node build/build-local-engine.mjs`）；`tests/local-engine.test.mjs` 会逐字比对 vendor 与后端源码，忘记重建即测试失败（找不到后端时该组测试自动跳过）。后端用到的新 `fs` API 需同步补到 `build/local-engine-shim.js`（目前支持 existsSync / statSync / readFileSync / writeFileSync / mkdirSync / unlinkSync / readdirSync / copyFileSync / renameSync）。`parseLocalEngineModules` 可用于测试解析 vendor 里的模块。
+- **本地模式**：`localStorage.marinara_force_local = '1'` 强制走浏览器本地引擎（IndexedDB）；`shot10.mjs` 是离线端到端回归（不发任何 `/api/plugins/marinara-engine` 请求、写入生成 `.bak`、刷新后 IndexedDB 恢复）。
 
 ## 三套皮肤
 
@@ -192,7 +234,7 @@ window.YanyuantaiWidgets.register({
 ## 数据与兼容
 
 - 设置键：`extension_settings['yanyuantai']`。首次启动若新键为空，会从旧键 `extension_settings['marinara-engine']` 深拷贝一份（旧键只读不动，留给原版扩展）。
-- 后端接口仍走 `/api/plugins/marinara-engine`（P5 再拆命名空间）；后端存档文件位于 `plugins/marinara-engine/data/`，本次未改动其格式。
+- 后端接口仍走 `/api/plugins/marinara-engine`（服务端插件目录 `D:/SillyTavern/plugins/marinara-engine`；路由/存储/迁移已在 P5 按域拆分并加原子写）。存档文件位于该插件的 `data/`，状态版本 `v: 2`：读到 v1 旧存档会自动迁移并写回（迁移前的旧文件保留为 `.bak`），损坏主存档自动回退 `.bak`。
 - 日志前缀：`[yanyuantai]`；设置块 DOM id：`#yanyuantai-settings`。
 - 运行提醒：在酒馆「扩展管理」中**停用原版 `marinara-engine` 扩展**，只启用本副本，避免两套界面叠加。
 - 双实例冲突自检（`src/core/conflict.js`）：若原版仍处于启用状态，副本加载时会检测到已挂载的 `#mari-toolbar` / `#mari-game`，暂停自身挂载并弹出「停用原版 · 启用言渊台」一键提示（写入 `extension_settings.disabledExtensions` 的 `third-party/marinara-engine` 并保存刷新），避免同名 DOM 抢占导致「退出游戏界面后点 🎮 游戏界面没反应」。副本 `loading_order` 设为 210，保证原版（200）先挂载以便检测。
