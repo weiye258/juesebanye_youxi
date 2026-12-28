@@ -8,6 +8,21 @@ import { PAIR_POSES, pairPoseName, mountPairStage, DEFAULT_PAIR_CFG } from './pa
 import { defaultPresetWidgets } from './widget-presets.js';
 import { themeOptionsHtml, applyTheme } from './ui/theme.js';
 import { scheduleBodyHtml, openSchedulePanel, closeSchedulePanel, SCHEDULE_DEFAULT_PROMPT, SCHEDULE_GEN_DEFAULT_PROMPT, SCHEDULE_DEFAULT_CONFIG, scheduleDefaultConfigJson, resolveScheduleCharactersForState, scheduleSnapshot, scheduleDefaultTrigger } from './schedule.js';
+import { registerBuiltinWidgetTypes } from './widgets/builtin.js';
+import { registerWidgetType, getWidgetType, listWidgetTypes, widgetTypeOptions, widgetTypePrompt, widgetTypeDefaults } from './widgets/registry.js';
+
+// 控件类型注册表：内置 13 种在此注册一次（幂等），第三方扩展可通过 window.YanyuantaiWidgets.register() 追加自己的类型。
+registerBuiltinWidgetTypes();
+try {
+    if (typeof window !== 'undefined') {
+        window.YanyuantaiWidgets = {
+            register: registerWidgetType,
+            get: getWidgetType,
+            list: () => listWidgetTypes(),
+            options: () => widgetTypeOptions(),
+        };
+    }
+} catch (_) { /* ignore */ }
 
 // 独立命名空间：副本从原版 marinara-engine 拆分，设置键与日志前缀都不再和原版共用。
 export const MODULE = 'yanyuantai';
@@ -165,6 +180,16 @@ export function renderWidgetBody(w, accent, icon, state) {
                 : '<div class="mari-inv-cell"></div>';
         }).join('');
         return `${tabs}<div class="mari-inv-grid">${cells}</div>${contents.length > slots ? `<div class="mari-wg-more">还有 ${contents.length - slots} 件未显示</div>` : ''}`;
+    }
+    // 扩展点：通过注册表追加的自定义控件类型可以提供 renderBody 自己决定正文怎么画
+    const typeDef = getWidgetType(w.type);
+    if (typeDef && typeof typeDef.renderBody === 'function') {
+        try {
+            const html = typeDef.renderBody({ widget: w, accent, icon, state });
+            if (typeof html === 'string' && html) return html;
+        } catch (err) {
+            console.warn('[yanyuantai] 自定义控件渲染失败:', w.type, err && err.message ? err.message : err);
+        }
     }
     return `<div class="mari-wg-plain">${esc(w.value ?? '')}</div>`;
 }
@@ -523,87 +548,13 @@ export function createUI(handlers) {
     }
 
     // ── ✎ 控件手动编辑弹窗（对应 Marinara 的铅笔编辑器），新增控件也走这里 ──
-    const WIDGET_TYPE_OPTIONS = [
-        ['stat_block', '📊 数值块（一行行名字 + 数值，如 好感 50 / 欲望 30）'],
-        ['progress_bar', '▰ 进度条（当前值 / 上限）'],
-        ['gauge', '⚠️ 仪表（带危险线，如 风险值）'],
-        ['relationship_meter', '💗 关系条（带阶段里程碑）'],
-        ['counter', '🔢 计数器（单个数字）'],
-        ['timer', '⏳ 倒计时（可每秒自动走）'],
-        ['list', '📝 清单（多行条目）'],
-        ['inventory_grid', '🎒 背包（格子 + 分类 + 物品）'],
-        ['homemap', '🏠 HUD 家庭户型图（半景：房间 / 遮挡 / 漏字听感 / 随时插入剧情）'],
-        ['nodemap', '🗺 节点地图（当前区域地点节点与连线，可拖到任意位置）'],
-        ['rules', '⚡ 事件规则（阈值触发器：值到阈值 → 选目标 → 移动/窥视/改控件/旁白）'],
-        ['pairstage', '🎎 双人姿势（简易 2D 小人舞台：本地 Canvas 绘制，不加载模型）'],
-        ['schedule', '🕒 多角色作息 · 动静调度台（24h 时间轴 / 角色轨 / 房间·动作·动静·门状态 / 地图同步 / 阈值触发）'],
-    ];
-    const DEFAULT_WIDGET_PROMPTS = {
-        stat_block: '记录角色核心数值（好感 / 欲望 / 状态等）：剧情里关系或状态发生变化时，用控件的更新指令写回新值，并在叙事里表现出数值变化带来的态度差异。',
-        progress_bar: '核心进度条：剧情里的行动与后果会推进或拖慢它；接近上限 / 下限时在叙事里写出相应的机会或压力。',
-        gauge: '风险 / 状态仪表：每次冒险举动或环境变化后增减数值；接近或越过危险线时本回合必须写出迫近的危机或失控感。',
-        relationship_meter: '关系进度条：按互动增减数值；跨过里程碑阶段时让角色态度发生对应的变化，并在描写里体现出来。',
-        counter: '计数器：记录某件可数的事（次数 / 剩余份额等）；每次发生就用控件指令加一或减一，并让剧情反映数量变化。',
-        timer: '倒计时：用控件指令开始 / 重置倒计时；归零立刻演对应的后果并决定停下还是重新计时；未归零前用叙事维持紧迫感。',
-        list: '线索 / 条目清单：发现新内容时添加简短条目，失效或解决后删除；最多保留 5 条，优先换掉已经用完的旧条目。',
-        inventory_grid: '背包：角色获得、丢失或消耗物品时用控件指令增删；物品要在剧情里实际可用、可丢失。',
-    };
+    // 控件类型、默认图标 / 提示词 / 初始字段统一由 src/widgets/registry.js 提供（内置定义见 src/widgets/builtin.js）。
 
     function blankWidget(type = 'stat_block') {
-        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: DEFAULT_WIDGET_PROMPTS[type] || '', thresholds: [], mapTriggers: [], sendTriggers: [] };
-        if (type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter') {
-            w.value = type === 'gauge' ? 10 : 50;
-            w.max = 100;
-            w.dangerBelow = type === 'gauge' ? 20 : null;
-            w.milestones = type === 'relationship_meter' ? [{ at: 0, label: '陌生' }, { at: 30, label: '暧昧' }, { at: 70, label: '亲近' }] : [];
-        } else if (type === 'counter') {
-            w.count = 0;
-        } else if (type === 'timer') {
-            w.seconds = 60;
-            w.running = false;
-        } else if (type === 'list') {
-            w.items = [];
-        } else if (type === 'inventory_grid') {
-            w.slots = 8;
-            w.categories = [];
-            w.contents = [];
-        } else if (type === 'homemap') {
-            w.label = 'HUD 家庭户型图';
-            w.icon = '🏠';
-            w.prompt = DEFAULT_HUD_HOME_MAP_PROMPT;
-            w.homeMapConfig = (settings && settings.hudHomeMapConfig) || '';
-        } else if (type === 'nodemap') {
-            w.label = '节点地图';
-            w.icon = '🗺';
-            w.prompt = DEFAULT_NODEMAP_PROMPT;
-        } else if (type === 'rules') {
-            w.label = '事件规则（阈值触发）';
-            w.icon = '⚡';
-            w.position = 'hud_right';
-            w.accent = '#fbbf24';
-            w.mapWidgetId = '';
-            w.ruleConfig = '';
-            w.prompt = '事件规则由程序按配置自动执行（值到阈值 → 选目标 → 做动作），不需要用 [widget] 更新这个控件。';
-        } else if (type === 'schedule') {
-            w.label = '多角色作息 · 动静调度台';
-            w.icon = '🕒';
-            w.position = 'hud_left';
-            w.accent = '#38bdf8';
-            const cfg = resolveScheduleCharactersForState(SCHEDULE_DEFAULT_CONFIG, lastState);
-            w.scheduleConfig = JSON.stringify(cfg, null, 2);
-            w.prompt = SCHEDULE_DEFAULT_PROMPT;
-            w.sendTriggers = [scheduleDefaultTrigger()];
-            w.thresholds = w.sendTriggers;
-        } else if (type === 'pairstage') {
-            w.label = '双人姿势';
-            w.icon = '🎎';
-            w.position = 'hud_left';
-            w.actorA = '';
-            w.actorB = '';
-            w.pose = DEFAULT_PAIR_CFG.pose;
-            w.poseLabel = DEFAULT_PAIR_CFG.poseLabel;
-            w.prompt = '简易双人姿势舞台：只展示两人当前姿势，由玩家在控件里手动切换，不需要用提示词更新。';
-        } else {
+        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [] };
+        Object.assign(w, widgetTypeDefaults(type, { state: lastState, settings }));
+        // 未注册的类型（历史数据或第三方卸载后残留）：退回「一个数值块」的兜底形态
+        if (!getWidgetType(type)) {
             w.stats = [{ name: '数值', value: 50 }];
             w.valueHints = {};
         }
@@ -1036,7 +987,7 @@ function hmSyncPeepEditorFromTextarea(body) {
 }
 
 function widgetEditorHtml(w, isNew = false, scope = 'chat') {
-        const typeOpts = WIDGET_TYPE_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === w.type ? 'selected' : ''}>${label}</option>`).join('');
+        const typeOpts = widgetTypeOptions().map(([v, label]) => `<option value="${v}" ${v === w.type ? 'selected' : ''}>${label}</option>`).join('');
         const posOpts = `<option value="hud_left" ${w.position === 'hud_right' ? '' : 'selected'}>左下角</option><option value="hud_right" ${w.position === 'hud_right' ? 'selected' : ''}>右侧</option>`;
         let extra = '';
         if (w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') {
@@ -1146,7 +1097,8 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
                 <div class="mari-hint">条件变回不满足后才会再次触发。${scope === 'preset' ? '预置库会保存两类触发模板；绑定角色等会话信息创建后再填。' : ''}</div>
             </div>`
             : '';
-        const isPinnedMap = isHome || isNode || isRule || isPair;
+        const typeDef = getWidgetType(w.type);
+        const isPinnedMap = !!(typeDef && typeDef.pinned) || isHome || isNode || isRule || isPair;
         const charNames = scope === 'preset' || isRule ? [] : (() => {
             const set = new Set();
             const st = lastState || {};
@@ -2352,7 +2304,7 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
         for (const w of state.hud.widgets) {
             if (!w || w.type !== 'schedule') continue;
             const pt = String(w.prompt || '').trim();
-            if (!pt || pt === DEFAULT_WIDGET_PROMPTS.stat_block) {
+            if (!pt || pt === widgetTypePrompt('stat_block')) {
                 w.prompt = SCHEDULE_DEFAULT_PROMPT;
                 if (!w.icon || w.icon === '📊') w.icon = '🕒';
                 changed = true;
