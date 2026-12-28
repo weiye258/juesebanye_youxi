@@ -5,6 +5,7 @@ import { renderSettings } from './ui/settings-view.js';
 import { createWidgetEditor } from './ui/widget-editor.js';
 import { createStageLayer } from './ui/stage.js';
 import { createHudLayer } from './ui/hud-layer.js';
+import { createChrome } from './ui/chrome.js';
 import { createPanelBody } from './ui/panel-body.js';
 export { renderWidgetBody, renderWidget, renderMap, renderCharCards, renderQuestCard, renderClocks } from './ui/widgets-view.js';
 import { renderWorldPanel, renderPartyPanel, renderStagePanel, renderDirectorPanel, renderArchivePanel, renderLogPanel, renderLlmLogEntries } from './panels.js';
@@ -83,9 +84,8 @@ export const DEFAULT_SETTINGS = {
 
 export function createUI(handlers) {
     const settings = handlers.settings;
-    let activeTab = 'hud';
-    // Start collapsed so the panel never covers SillyTavern's own character panel before the user opens it.
-    let collapsed = true;
+    // 外壳共享状态：当前标签页 + 面板是否折叠（chrome 模块与本闭包通过同一个对象读写）
+    const uiState = { activeTab: 'hud', collapsed: true };
     let lastState = null;
     let lastEvents = [];
     // HUD 控件运行时（倒计时本地运行时已拆到 src/ui/hud-layer.js；折叠记忆 / ✎ 手动编辑仍在本闭包）
@@ -261,213 +261,18 @@ export function createUI(handlers) {
     const stageBg = stage.querySelector('.mari-stage-bg');
     const stageSprites = stage.querySelector('.mari-stage-sprites');
 
-    // ─── 工具栏可拖动：按住按钮拖到任意位置，松手记住位置（localStorage）；横竖屏切换会自动夹回屏幕内 ───
-    const POS_KEY = 'marinara_toolbar_pos';
-    let dragState = null;
-    let suppressClick = false;
-    function clampPos(x, y) {
-        const w = bar.offsetWidth || 96;
-        const h = bar.offsetHeight || 34;
-        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
-        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
-        const pad = 4;
-        return {
-            x: Math.min(Math.max(pad, x), Math.max(pad, vw - w - pad)),
-            y: Math.min(Math.max(pad, y), Math.max(pad, vh - h - pad)),
-        };
-    }
-    function applyToolbarPos(x, y, save = false) {
-        const p = clampPos(x, y);
-        bar.style.left = p.x + 'px';
-        bar.style.top = p.y + 'px';
-        bar.style.right = 'auto';
-        bar.style.bottom = 'auto';
-        if (save) { try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch (_) { /* ignore */ } }
-    }
-    try {
-        const saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
-        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) applyToolbarPos(saved.x, saved.y, false);
-    } catch (_) { /* ignore */ }
-    window.addEventListener('resize', () => {
-        if (bar.style.left && bar.style.top) applyToolbarPos(parseFloat(bar.style.left), parseFloat(bar.style.top), false);
+    // 工具栏拖动 / 模式菜单 / 面板折叠与拖动 / openTab 已拆到 src/ui/chrome.js（P3）
+    const chrome = createChrome({
+        settings, handlers, bar, panel, menu, modeBtn, hudRoot, uiState,
+        loadLlmLogs: (...a) => loadLlmLogs(...a),
+        renderTabs: (...a) => renderTabs(...a),
+        render: (...a) => render(...a),
+        getLastState: () => lastState,
+        getLastEvents: () => lastEvents,
+        showToast: (...a) => showToast(...a),
     });
-    bar.addEventListener('pointerdown', e => {
-        if (e.target.closest('.mari-mode-menu')) return;
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        dragState = {
-            id: e.pointerId,
-            sx: e.clientX,
-            sy: e.clientY,
-            ox: bar.offsetLeft,
-            oy: bar.offsetTop,
-            moved: false,
-        };
-        try { bar.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-    });
-    bar.addEventListener('pointermove', e => {
-        if (!dragState || e.pointerId !== dragState.id) return;
-        const dx = e.clientX - dragState.sx;
-        const dy = e.clientY - dragState.sy;
-        if (!dragState.moved && Math.hypot(dx, dy) < 6) return;
-        dragState.moved = true;
-        bar.classList.add('dragging');
-        modeBtn.textContent = 'Marinara：拖动中…';
-        applyToolbarPos(dragState.ox + dx, dragState.oy + dy, false);
-        if (e.cancelable) e.preventDefault();
-    });
-    function endToolbarDrag(e) {
-        if (!dragState || (e && e.pointerId !== dragState.id)) return;
-        const moved = dragState.moved;
-        try { bar.releasePointerCapture(dragState.id); } catch (_) { /* ignore */ }
-        dragState = null;
-        bar.classList.remove('dragging');
-        try { render(lastState, lastEvents); } catch (_) { /* ignore */ }
-        if (moved) {
-            applyToolbarPos(parseFloat(bar.style.left), parseFloat(bar.style.top), true);
-            suppressClick = true;
-            setTimeout(() => { suppressClick = false; }, 60);
-        }
-    }
-    bar.addEventListener('pointerup', endToolbarDrag);
-    bar.addEventListener('pointercancel', endToolbarDrag);
+    const { togglePanel, openTab } = chrome;
 
-    function positionModeMenu() {
-        const rect = bar.getBoundingClientRect();
-        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
-        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
-        if (rect.top < vh * 0.45) { menu.style.top = '38px'; menu.style.bottom = 'auto'; }
-        else { menu.style.top = 'auto'; menu.style.bottom = '36px'; }
-        if (rect.left > vw - 230) { menu.style.left = 'auto'; menu.style.right = '0'; }
-        else { menu.style.left = '0'; menu.style.right = 'auto'; }
-    }
-
-    modeBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
-        const opening = menu.hidden;
-        if (opening) positionModeMenu();
-        menu.hidden = !opening;
-    });
-    document.addEventListener('click', e => {
-        if (!menu.hidden && !menu.contains(e.target) && e.target !== modeBtn) menu.hidden = true;
-    });
-    menu.addEventListener('click', async e => {
-        const btn = e.target.closest('button');
-        if (!btn) return;
-        menu.hidden = true;
-        try {
-            if (btn.dataset.mode) await handlers.setMode(btn.dataset.mode);
-            else if (btn.dataset.action === 'new') handlers.openWizard();
-            else if (btn.dataset.action === 'presets-widgets') { if (handlers.openPresetWidgets) await handlers.openPresetWidgets(); }
-            else if (btn.dataset.action === 'settings') openTab('settings');
-            else if (btn.dataset.action === 'panel') togglePanel();
-            else if (btn.dataset.action === 'checkpoint') await handlers.checkpoint();
-            else if (btn.dataset.action === 'world') {
-                activeTab = 'world';
-                if (collapsed) togglePanel();
-                renderTabs();
-            }
-        } catch (err) {
-            showToast(`Marinara: ${err.message}`);
-        }
-    });
-    panel.querySelector('#mari-collapse').addEventListener('click', (e) => {
-        e.stopPropagation();
-        // 全屏游戏界面里：面板是浮层，「−」= 收起整块面板（回到游戏界面）；普通模式 = 折叠/展开面板
-        if (document.body.classList.contains('mari-game-open')) {
-            collapsed = true;
-            panel.classList.add('collapsed');
-            const cb = panel.querySelector('#mari-collapse');
-            if (cb) cb.textContent = '+';
-            hudRoot.classList.remove('panel-open');
-            if (handlers.onCloseGamePanel) handlers.onCloseGamePanel();
-            return;
-        }
-        togglePanel();
-    });
-    panel.querySelector('#mari-tabs').addEventListener('click', e => {
-        const btn = e.target.closest('button[data-tab]');
-        if (!btn) return;
-        activeTab = btn.dataset.tab;
-        renderTabs();
-    });
-
-    function togglePanel(force) {
-        if (!settings.enabled) return; // 总开关关着：面板不可打开
-        const wantOpen = typeof force === 'boolean' ? force : undefined;
-        collapsed = wantOpen === undefined ? !collapsed : !wantOpen;
-        if (!collapsed && !settings.showPanel) {
-            settings.showPanel = true;
-            handlers.saveSettings();
-        }
-        panel.style.display = settings.showPanel ? '' : 'none';
-        panel.classList.toggle('collapsed', collapsed);
-        panel.querySelector('#mari-collapse').textContent = collapsed ? '+' : '−';
-        // 展开面板时如果正停在「日志」页，顺手刷新一下大模型请求日志（不然显示的是上次打开时的旧内容）
-        if (!collapsed && activeTab === 'log') { try { loadLlmLogs(); } catch (_) { /* ignore */ } }
-        // 面板展开时暂时收起 HUD，避免左下角互相遮挡
-        hudRoot.classList.toggle('panel-open', !collapsed);
-        requestAnimationFrame(() => {
-            if (panel.style.left && panel.style.top) applyPanelPos(parseFloat(panel.style.left), parseFloat(panel.style.top), false);
-        });
-    }
-
-    // ─── 主面板可拖动：按住面板标题栏拖动，位置记在 localStorage；展开/收起/转屏自动夹回屏幕内 ───
-    const PANEL_POS_KEY = 'marinara_panel_pos';
-    let panelDrag = null;
-    const panelHead = panel.querySelector('.mari-panel-head');
-    function clampPanelPos(x, y) {
-        const w = panel.offsetWidth || 340;
-        const h = panel.offsetHeight || 40;
-        const vw = window.innerWidth || document.documentElement.clientWidth || 400;
-        const vh = window.innerHeight || document.documentElement.clientHeight || 700;
-        const pad = 4;
-        return {
-            x: Math.min(Math.max(pad, x), Math.max(pad, vw - w - pad)),
-            y: Math.min(Math.max(pad, y), Math.max(pad, vh - h - pad)),
-        };
-    }
-    function applyPanelPos(x, y, save = false) {
-        const p = clampPanelPos(x, y);
-        panel.style.left = p.x + 'px';
-        panel.style.top = p.y + 'px';
-        panel.style.right = 'auto';
-        panel.style.bottom = 'auto';
-        if (save) { try { localStorage.setItem(PANEL_POS_KEY, JSON.stringify(p)); } catch (_) { /* ignore */ } }
-    }
-    try {
-        const saved = JSON.parse(localStorage.getItem(PANEL_POS_KEY) || 'null');
-        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) applyPanelPos(saved.x, saved.y, false);
-    } catch (_) { /* ignore */ }
-    window.addEventListener('resize', () => {
-        if (panel.style.left && panel.style.top) applyPanelPos(parseFloat(panel.style.left), parseFloat(panel.style.top), false);
-    });
-    if (panelHead) {
-        panelHead.addEventListener('pointerdown', e => {
-            if (e.target.closest('button')) return;
-            if (e.pointerType === 'mouse' && e.button !== 0) return;
-            panelDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: panel.offsetLeft, oy: panel.offsetTop, moved: false };
-            try { panelHead.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-        });
-        panelHead.addEventListener('pointermove', e => {
-            if (!panelDrag || e.pointerId !== panelDrag.id) return;
-            const dx = e.clientX - panelDrag.sx;
-            const dy = e.clientY - panelDrag.sy;
-            if (!panelDrag.moved && Math.hypot(dx, dy) < 5) return;
-            panelDrag.moved = true;
-            applyPanelPos(panelDrag.ox + dx, panelDrag.oy + dy, false);
-            if (e.cancelable) e.preventDefault();
-        });
-        const endPanelDrag = e => {
-            if (!panelDrag || (e && e.pointerId !== panelDrag.id)) return;
-            const moved = panelDrag.moved;
-            try { panelHead.releasePointerCapture(panelDrag.id); } catch (_) { /* ignore */ }
-            panelDrag = null;
-            if (moved) applyPanelPos(parseFloat(panel.style.left), parseFloat(panel.style.top), true);
-        };
-        panelHead.addEventListener('pointerup', endPanelDrag);
-        panelHead.addEventListener('pointercancel', endPanelDrag);
-    }
 
     // 「日志」页：异步读取大模型请求日志（发给模型的内容 / 模型返回 / tokens / 花费）
     async function loadLlmLogs() {
@@ -485,9 +290,9 @@ export function createUI(handlers) {
     }
 
     function renderTabs() {
-        panel.querySelectorAll('#mari-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+        panel.querySelectorAll('#mari-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === uiState.activeTab));
         // 设置页不依赖当前会话：刚进酒馆还没选角色 / 没进入任何 Marinara 会话时也能打开，管理预置 HUD 控件和全局设置。
-        if (!lastState && activeTab === 'settings') {
+        if (!lastState && uiState.activeTab === 'settings') {
             body.innerHTML = renderSettings(settings, handlers.rulesets || [], null);
             bindBody();
             return;
@@ -497,14 +302,14 @@ export function createUI(handlers) {
             bindBody();
             return;
         }
-        if (activeTab === 'hud') body.innerHTML = renderHud(lastState, lastEvents);
-        else if (activeTab === 'world') body.innerHTML = renderWorldPanel(lastState);
-        else if (activeTab === 'party') body.innerHTML = renderPartyPanel(lastState);
-        else if (activeTab === 'stage') body.innerHTML = renderStagePanel(lastState);
-        else if (activeTab === 'director') body.innerHTML = renderDirectorPanel(lastState);
-        else if (activeTab === 'archive') body.innerHTML = renderArchivePanel(lastState);
-        else if (activeTab === 'log') { body.innerHTML = renderLogPanel(lastState); loadLlmLogs(); }
-        else if (activeTab === 'settings') body.innerHTML = renderSettings(settings, handlers.rulesets || [], lastState);
+        if (uiState.activeTab === 'hud') body.innerHTML = renderHud(lastState, lastEvents);
+        else if (uiState.activeTab === 'world') body.innerHTML = renderWorldPanel(lastState);
+        else if (uiState.activeTab === 'party') body.innerHTML = renderPartyPanel(lastState);
+        else if (uiState.activeTab === 'stage') body.innerHTML = renderStagePanel(lastState);
+        else if (uiState.activeTab === 'director') body.innerHTML = renderDirectorPanel(lastState);
+        else if (uiState.activeTab === 'archive') body.innerHTML = renderArchivePanel(lastState);
+        else if (uiState.activeTab === 'log') { body.innerHTML = renderLogPanel(lastState); loadLlmLogs(); }
+        else if (uiState.activeTab === 'settings') body.innerHTML = renderSettings(settings, handlers.rulesets || [], lastState);
         bindBody();
     }
 
@@ -582,7 +387,7 @@ export function createUI(handlers) {
 
     function setRulesets(list) {
         handlers.rulesets = list;
-        if (activeTab === 'settings') renderTabs();
+        if (uiState.activeTab === 'settings') renderTabs();
     }
 
     function showToast(msg) {
@@ -598,12 +403,7 @@ export function createUI(handlers) {
         t._timer = setTimeout(() => t.classList.remove('show'), 3500);
     }
 
-    function openTab(tab) {
-        activeTab = ['hud', 'world', 'party', 'stage', 'director', 'archive', 'log', 'settings'].includes(tab) ? tab : activeTab;
-        togglePanel(true);
-        renderTabs();
-    }
-    return { render, setEnabled, setRulesets, togglePanel, showToast, openWidgetEditor, openNewWidgetEditor, openWidgetList, openTab, refreshLlmLog: () => { try { if (activeTab === 'log' && !collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return activeTab; } };
+    return { render, setEnabled, setRulesets, togglePanel, showToast, openWidgetEditor, openNewWidgetEditor, openWidgetList, openTab, refreshLlmLog: () => { try { if (uiState.activeTab === 'log' && !uiState.collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return uiState.activeTab; } };
 }
 
 
