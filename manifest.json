@@ -1,6 +1,6 @@
 {
     "display_name": "言渊台 · Marinara 重构版",
-    "loading_order": 200,
+    "loading_order": 210,
     "requires": [],
     "optional": [],
     "js": "index.js",

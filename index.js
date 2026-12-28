@@ -21,6 +21,7 @@ function mariFatalBox(msg) {
 let getContext = null;
 let extension_settings = {};
 let saveSettingsDebounced = null;
+let saveSettingsNow = null;
 let updateMessageBlock = null;
 let doNewChat = null;
 let generateQuietPrompt = null;
@@ -44,6 +45,7 @@ try {
     try {
         const m = await import('/script.js');
         saveSettingsDebounced = m.saveSettingsDebounced || null;
+        saveSettingsNow = m.saveSettings || null;
         updateMessageBlock = m.updateMessageBlock || null;
         doNewChat = m.doNewChat || null;
         generateQuietPrompt = m.generateQuietPrompt || null;
@@ -78,6 +80,7 @@ import { defaultPresetWidgets } from './src/widget-presets.js';
 import { makeDraggable } from './src/draggable.js';
 import { applyTheme } from './src/ui/theme.js';
 import { esc } from './src/core/dom.js';
+import { disableLegacyAndEnableCopy, hasDuplicateInstances } from './src/core/conflict.js';
 
 const ctx = getContext();
 if (!extension_settings || typeof extension_settings !== 'object') extension_settings = {};
@@ -105,6 +108,70 @@ if (!eventSource || !event_types) {
     mariFatalBox('找不到酒馆事件总线（events.js），无法初始化');
     throw new Error('eventSource missing');
 }
+// ─── 双实例冲突（原版 marinara-engine 没停用，和副本同时在跑）───────────────────────────
+// 两个扩展都会往 body 挂 #mari-toolbar / #mari-panel / #mari-game / #mari-game-toggle 这批同名 id，
+// 浏览器 getElementById 只认先挂载的那个：典型症状就是退出全屏游戏界面后，点「🎮 游戏界面」没反应。
+// 处理方式：副本发现原版已经挂载（或启动后数到两套 DOM）时，不再挂自己的界面，只弹一个「一键停用原版」的提示。
+let yyConflictShown = false;
+function showDuoConflictModal() {
+    if (yyConflictShown) return;
+    yyConflictShown = true;
+    console.warn('[yanyuantai] 检测到原版 marinara-engine 与副本同时启用（两套同名 DOM 会互相干扰），已暂停副本界面挂载');
+    const paint = () => {
+        if (document.getElementById('yanyuantai-conflict')) return;
+        const box = document.createElement('div');
+        box.id = 'yanyuantai-conflict';
+        box.style.cssText = 'position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(4,6,16,.74);backdrop-filter:blur(8px);font-family:system-ui,"Microsoft YaHei","PingFang SC",sans-serif;';
+        box.innerHTML = `<div style="width:min(520px,100%);padding:22px 24px;border-radius:18px;background:linear-gradient(165deg,rgba(26,30,64,.98),rgba(9,11,26,.99));border:1px solid rgba(140,160,255,.35);box-shadow:0 24px 80px rgba(0,0,0,.6),0 0 60px -20px #6d8bff;color:#eef1ff;">
+            <div style="font-size:12px;letter-spacing:.18em;color:#8fa2ff;font-weight:700;">YANYUANTAI · 冲突提示</div>
+            <div style="margin:8px 0 10px;font-size:19px;font-weight:800;">检测到两个 Marinara 在同时运行</div>
+            <div style="font-size:13px;line-height:1.75;color:#c3cbe8;">
+                原版 <b style="color:#fff;">Marinara Engine (RP + GM)</b> 和副本 <b style="color:#fff;">言渊台 · Marinara 重构版</b> 都处于启用状态。<br>
+                两套界面会抢占同一个悬浮按钮和全屏游戏窗口，所以会出现「退出游戏界面后，点 🎮 游戏界面进不去」。<br><br>
+                推荐只保留<b style="color:#fff;">言渊台副本</b>（新皮肤与后续重构都在它这边）。点下面按钮后，原版会被放进「已停用」列表（不会删除，随时可在扩展管理里重新勾选），页面自动刷新。
+            </div>
+            <div id="yanyuantai-conflict-note" style="display:none;margin-top:10px;font-size:12px;line-height:1.6;color:#ffb4c0;"></div>
+            <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap;">
+                <button type="button" id="yanyuantai-conflict-later" style="padding:8px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:#c3cbe8;font-size:13px;cursor:pointer;">暂不处理，继续用原版</button>
+                <button type="button" id="yanyuantai-conflict-fix" style="padding:8px 16px;border-radius:10px;border:1px solid transparent;background:linear-gradient(135deg,#5b7cff,#9a6bff 55%,#35e0c2);color:#080b18;font-size:13px;font-weight:800;cursor:pointer;">停用原版 · 启用言渊台（刷新页面）</button>
+            </div>
+        </div>`;
+        document.body.appendChild(box);
+        const note = box.querySelector('#yanyuantai-conflict-note');
+        box.querySelector('#yanyuantai-conflict-later').addEventListener('click', () => box.remove());
+        const fixBtn = box.querySelector('#yanyuantai-conflict-fix');
+        fixBtn.addEventListener('click', async () => {
+            fixBtn.disabled = true;
+            fixBtn.style.opacity = '.7';
+            fixBtn.textContent = '正在保存设置…';
+            try {
+                disableLegacyAndEnableCopy(extension_settings);
+                if (typeof saveSettingsNow === 'function') await saveSettingsNow();
+                if (typeof saveSettingsDebounced === 'function') saveSettingsDebounced();
+            } catch (err) {
+                console.warn('[yanyuantai] 保存冲突修复设置失败', err);
+                note.style.display = '';
+                note.textContent = '保存设置失败：' + (err && err.message ? err.message : err) + '。也可以手动到酒馆「扩展 → 管理扩展」里取消勾选 Marinara Engine (RP + GM)，再刷新页面。';
+                fixBtn.disabled = false;
+                fixBtn.style.opacity = '';
+                fixBtn.textContent = '停用原版 · 启用言渊台（刷新页面）';
+                return;
+            }
+            fixBtn.textContent = '已保存，正在刷新…';
+            // 留一点时间让 debounced 保存也落盘（若 saveSettings 当时还没 ready，会走防抖路径）
+            setTimeout(() => location.reload(), 1600);
+        });
+    };
+    if (document.body) paint(); else document.addEventListener('DOMContentLoaded', paint, { once: true });
+}
+
+// 副本加载时如果原版已经先挂载了界面（原版 loading_order 更小，正常都会先到），直接停在这里：
+// 后续的 createUI / gameUI.mount / 事件注册全部不执行，避免产生第二套同名 DOM。
+if (document.getElementById('mari-toolbar') || document.getElementById('mari-game')) {
+    showDuoConflictModal();
+    throw new Error('yanyuantai: 原版 marinara-engine 正在运行，已暂停本副本挂载（请停用原版后刷新）');
+}
+
 // 命名空间迁移（P0）：本副本独立为 yanyuantai 之后，首次启动时把原版 marinara-engine 键下的设置完整拷一份过来。
 // 只拷一次、只读旧键（旧键继续留给原版扩展使用），拷贝后由新键独立演进。
 if (!extension_settings[MODULE] || typeof extension_settings[MODULE] !== 'object') {
@@ -2840,7 +2907,7 @@ function setupSettingsBlock() {
     block.id = 'yanyuantai-settings';
     block.className = 'extension_settings_block';
     block.innerHTML = `
-        <div class="extensions_settings_title">Marinara 扮演 / 主持</div>
+        <div class="extensions_settings_title">言渊台 · Marinara 重构版（副本）</div>
         <div class="mari-master-box">
             <button type="button" id="mari-master-toggle" class="menu_button mari-master-btn"></button>
             <div class="mari-hint">一键总开关：关掉后这个插件的全部功能都停用——左下角 Marinara 菜单、面板、HUD、舞台立绘、全屏游戏界面、「下一步」按钮条、开局画面、提示词注入、标签解析、自动生图 / 头像、倒计时；酒馆回到普通聊天，存档 / 聊天记录不受影响。再点一下全部恢复。</div>
@@ -2895,6 +2962,7 @@ document.addEventListener('click', e => {
 });
 
 ctx.eventSource.on(ctx.eventTypes.APP_READY, async () => {
+    if (hasDuplicateInstances(document)) { showDuoConflictModal(); return; }
     setupSettingsBlock();
     setupGameToggle();
     await refreshPresetCache();
@@ -2913,6 +2981,7 @@ ctx.eventSource.on(ctx.eventTypes.CHAT_LOADED, async () => { await refresh(); })
 if (ctx.eventTypes.GENERATION_STARTED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STARTED, () => { stGenerating = true; refreshNextBar(); });
 if (ctx.eventTypes.GENERATION_STOPPED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STOPPED, () => { stGenerating = false; setTimeout(refreshNextBar, 150); });
 ctx.eventSource.on(ctx.eventTypes.EXTENSION_SETTINGS_LOADED, async () => {
+    if (hasDuplicateInstances(document)) { showDuoConflictModal(); return; }
     setupSettingsBlock();
     setupGameToggle();
     try { availableRulesets = (await api.rulesets()).rulesets; ui.setRulesets(availableRulesets); } catch (_) { /* plugin offline */ }

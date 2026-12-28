@@ -66,3 +66,4 @@ npm run lint      # eslint index.js src（当前 0 error / 19 warning 基线）
 - 后端接口仍走 `/api/plugins/marinara-engine`（P5 再拆命名空间）；后端存档文件位于 `plugins/marinara-engine/data/`，本次未改动其格式。
 - 日志前缀：`[yanyuantai]`；设置块 DOM id：`#yanyuantai-settings`。
 - 运行提醒：在酒馆「扩展管理」中**停用原版 `marinara-engine` 扩展**，只启用本副本，避免两套界面叠加。
+- 双实例冲突自检（`src/core/conflict.js`）：若原版仍处于启用状态，副本加载时会检测到已挂载的 `#mari-toolbar` / `#mari-game`，暂停自身挂载并弹出「停用原版 · 启用言渊台」一键提示（写入 `extension_settings.disabledExtensions` 的 `third-party/marinara-engine` 并保存刷新），避免同名 DOM 抢占导致「退出游戏界面后点 🎮 游戏界面没反应」。副本 `loading_order` 设为 210，保证原版（200）先挂载以便检测。
