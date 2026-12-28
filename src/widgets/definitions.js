@@ -229,3 +229,18 @@ export function worldgenWidgetTypes() {
         .sort((a, b) => a.order - b.order)
         .map(t => ({ type: t.type, worldgen: t.worldgen }));
 }
+
+/**
+ * 按类型键查行为类别 kind（大小写不敏感）；未知类型返回 ''。
+ * 前端各处需要「按 kind 判断」而不想硬编码类型清单时统一走这里（与后端 widgetRegistry.widgetKind 同义）。
+ */
+export function widgetKindOf(type) {
+    const key = String(type || '').trim().toLowerCase();
+    const def = WIDGET_SPEC.types.find(t => t.type === key);
+    return def ? String(def.kind || '') : '';
+}
+
+/** 该类型是否数值条（meter：value / max / dangerBelow）——等价于 kind === 'meter' */
+export function isMeterWidgetType(type) {
+    return widgetKindOf(type) === 'meter';
+}

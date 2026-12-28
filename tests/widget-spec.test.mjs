@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
-    WIDGET_SPEC, widgetSpecForBackend, worldgenWidgetTypes,
+    WIDGET_SPEC, widgetSpecForBackend, worldgenWidgetTypes, widgetKindOf, isMeterWidgetType,
 } from '../src/widgets/definitions.js';
 import {
     registerWidgetType, listWidgetTypes, getWidgetType, widgetTypeOptions, widgetTypeDefaults,
@@ -103,6 +103,18 @@ test('前端注册表与 definitions 一致：顺序 / 文案 / 提示词 / 初�
     registerWidgetType({ type: 'my_meter', label: '🧪 试验控件', order: 999, defaults: () => ({ value: 1 }) });
     assert.equal(widgetTypeDefaults('my_meter', {}).value, 1);
     assert.equal(widgetTypeOptions().at(-1)[0], 'my_meter');
+});
+
+test('widgetKindOf / isMeterWidgetType：按类型查 kind，未知类型返回空（前端按 kind 判断的唯一入口）', () => {
+    assert.equal(widgetKindOf('gauge'), 'meter');
+    assert.equal(widgetKindOf('PROGRESS_BAR'), 'meter', '大小写不敏感');
+    assert.equal(widgetKindOf('counter'), 'counter');
+    assert.equal(widgetKindOf('schedule'), 'schedule');
+    assert.equal(widgetKindOf('not_a_type'), '');
+    assert.equal(widgetKindOf(null), '');
+    assert.equal(isMeterWidgetType('relationship_meter'), true);
+    assert.equal(isMeterWidgetType('stat_block'), false);
+    assert.equal(isMeterWidgetType('my_meter'), false, '未注册的第三方类型不算内置 meter');
 });
 
 test('后端 engine/widget-spec.js 与 definitions 导出逐字一致（跑 npm run build 可同步）', { skip: !backendAvailable && '找不到服务端插件 engine/widget-spec.js' }, () => {

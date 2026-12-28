@@ -2,6 +2,7 @@
 // 这里只放可编辑的默认示例；实际生效内容以设置页「事件规则插件」里保存的 JSON 为准。
 
 import { readScheduleField } from './schedule.js';
+import { widgetKindOf } from './widgets/definitions.js';
 
 export const DEFAULT_RULE_CONFIG = {
     version: 1,
@@ -252,8 +253,9 @@ export function ruleWidgetStatus(state, widget) {
 }
 
 // ---------- 数值控件自带的阈值触发（与 ruleEngine.collectWidgetTriggerRules 对应） ----------
-const THRESHOLD_TYPES = ['progress_bar', 'gauge', 'relationship_meter', 'counter', 'timer', 'stat_block', 'schedule'];
-export function isThresholdWidgetType(type) { return THRESHOLD_TYPES.includes(String(type || '').toLowerCase()); }
+// 可阈值触发的类型不再手写清单：按控件规格（src/widgets/definitions.js）的 kind 判定
+const THRESHOLD_KINDS = ['meter', 'counter', 'timer', 'stat_block', 'schedule'];
+export function isThresholdWidgetType(type) { return THRESHOLD_KINDS.includes(widgetKindOf(type)); }
 function normThrOp(raw) {
     const s = String(raw == null ? '>=' : raw).trim();
     if (s === '=' || s === '==' || s === 'eq') return '==';
@@ -268,12 +270,12 @@ function thrOpLabel(op) {
     return ({ '>': '>', '>=': '≥', '<': '<', '<=': '≤', '==': '=', '!=': '≠' })[op] || op;
 }
 export function thresholdFieldKey(widget, t) {
-    const type = String(widget && widget.type || '').toLowerCase();
-    if (type === 'counter') return 'count';
-    if (type === 'timer') return 'seconds';
-    if (type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter') return 'value';
-    if (type === 'schedule') return String(t && t.field || 'noise').trim() || 'noise';
-    if (type === 'stat_block') {
+    const kind = widgetKindOf(widget && widget.type);
+    if (kind === 'counter') return 'count';
+    if (kind === 'timer') return 'seconds';
+    if (kind === 'meter') return 'value';
+    if (kind === 'schedule') return String(t && t.field || 'noise').trim() || 'noise';
+    if (kind === 'stat_block') {
         let name = String(t && t.field || '').trim();
         if (name.startsWith('stats.')) name = name.slice(6);
         if (!name) {

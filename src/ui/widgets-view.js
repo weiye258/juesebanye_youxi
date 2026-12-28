@@ -4,6 +4,7 @@ import { esc } from '../core/dom.js';
 import { icon } from './icons.js';
 import { isThresholdWidgetType, ruleWidgetStatus, widgetTriggerStatus } from '../rules.js';
 import { clamp100, renderWidgetBodyFromRegistry } from '../widgets/render-body.js';
+import { widgetKindOf } from '../widgets/definitions.js';
 export const widgetCollapsed = new Set();
 
 export function renderWidgetBody(w, accent, icon, state) {
@@ -14,7 +15,7 @@ export function renderWidget(w, state) {
     const accent = w.accent || '#e05a8a';
     const iconHtml = w.icon ? `${esc(w.icon)} ` : '';
     const collapsed = widgetCollapsed.has(w.id);
-    const meterMeta = (w.type === 'progress_bar' || w.type === 'relationship_meter')
+    const meterMeta = widgetKindOf(w.type) === 'meter' && w.type !== 'gauge'
         ? `<b>${esc(w.value ?? 0)}/${esc(w.max ?? 100)}</b>` : '';
     const ruleSt = w.type === 'rules' ? ruleWidgetStatus(state, w) : null;
     return `<div class="mari-wg ${collapsed ? 'collapsed' : ''} ${w.type === 'gauge' ? 'mari-wg-gauge' : ''} ${w.type === 'timer' ? 'mari-wg-timer' : ''} ${w.type === 'rules' ? 'mari-wg-rule-widget' : ''} ${ruleSt && ruleSt.active ? 'triggered' : ''}" data-wg-id="${esc(w.id)}" data-wg-type="${esc(w.type)}">

@@ -3,6 +3,7 @@ import { isThresholdWidgetType } from '../rules.js';
 import { pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
 import { hmApplyPeepRows } from '../widgets/editor-fields.js';
+import { widgetKindOf } from '../widgets/definitions.js';
 import { wes } from './widget-editor-state.js';
 
 export function createWidgetSave(deps) {
@@ -142,7 +143,7 @@ export function createWidgetSave(deps) {
                 next.pose = next.pose || DEFAULT_PAIR_CFG.pose;
             }
             next.position = 'hud_left';
-        } else if (next.type === 'progress_bar' || next.type === 'gauge' || next.type === 'relationship_meter') {
+        } else if (widgetKindOf(next.type) === 'meter') {
             const v = Number(val('value'));
             next.value = Number.isFinite(v) ? v : 0;
             const m = Number(val('max'));

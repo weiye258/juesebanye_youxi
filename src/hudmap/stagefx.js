@@ -2,10 +2,11 @@
 import { esc } from '../core/dom.js';
 import { matchRoom } from './occupants.js';
 import { tokenColor, leakChars } from './scene.js';
+import { widgetKindOf } from '../widgets/definitions.js';
 
 export function findStageRiskWidget(state) {
     const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
-    const meter = w => w && ['gauge', 'progress_bar', 'relationship_meter'].includes(String(w.type || ''));
+    const meter = w => w && widgetKindOf(w.type) === 'meter';
     const nums = widgets.filter(meter).map(w => {
         const val = Number(w.value);
         if (!Number.isFinite(val)) return null;

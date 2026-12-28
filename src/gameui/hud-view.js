@@ -9,6 +9,7 @@ import { ruleWidgetStatus } from '../rules.js';
 import { scheduleSnapshot } from '../schedule.js';
 import { makeDraggable } from '../draggable.js';
 import { clamp100, fmtTimer, periodLabel } from './util.js';
+import { widgetKindOf } from '../widgets/definitions.js';
 
 export function createHudView(gs) {
     const { handlers, getState, getSettings, hiddenSet, visibleWidgets, R } = gs;
@@ -25,8 +26,7 @@ export function createHudView(gs) {
             const snap = scheduleSnapshot(state || getState() || {}, w);
             return `${snap.time.time} 动${snap.maxNoise}`;
         }
-        if (w.type === 'gauge' || w.type === 'progress_bar') return String(w.value ?? '—');
-        if (w.type === 'relationship_meter') return String(w.value ?? '—');
+        if (widgetKindOf(w.type) === 'meter') return String(w.value ?? '—');
         if (w.type === 'stat_block') {
             const first = (w.stats || [])[0];
             return first ? `${first.name} ${first.value}` : '—';

@@ -2,6 +2,7 @@
 import { esc } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { parseScheduleConfig } from '../schedule.js';
+import { widgetKindOf } from '../widgets/definitions.js';
 import {
     MODES, GENRES, TONES, DIFFICULTIES, LANGUAGES, HEAT_LABEL, opts, heatOpts, genParts, parseCustomHud,
 } from './constants.js';
@@ -77,7 +78,7 @@ export function createWizardRender(deps) {
         }
         if (t === 'timer') { const s = Number(pick('seconds')) || 0; return `倒计时 · ${s} 秒${pick('running') ? ' · 正在倒数' : ''}`; }
         if (t === 'counter') return `计数器 · 当前 ${pick('count') ?? 0}`;
-        if (t === 'progress_bar' || t === 'gauge' || t === 'relationship_meter') return `${typeZh} · ${pick('value') ?? pick('startingValue') ?? 0}/${pick('max') ?? 100}`;
+        if (widgetKindOf(t) === 'meter') return `${typeZh} · ${pick('value') ?? pick('startingValue') ?? 0}/${pick('max') ?? 100}`;
         if (t === 'stat_block') { const st = pick('stats') || (w && w.stats) || []; return `数值块 · ${(st || []).map(x => `${x.name} ${x.value}`).join(' / ') || '（空）'}`; }
         if (t === 'list') { const it = pick('items') || (w && w.items) || []; return `清单 · ${(it || []).length} 条`; }
         if (t === 'inventory_grid') { const ct = pick('contents') || (w && w.contents) || []; return `背包 · ${(ct || []).length} 件`; }

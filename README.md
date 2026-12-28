@@ -9,10 +9,10 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 |---|---|---|
 | P0 | 独立命名空间（`yanyuantai`）、旧设置一次性迁移、删冗余产物、git 基线 `pre-refactor`、工程化脚手架 | ✅ |
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
-| P2 | HUD 控件插件化：registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；控件规格单一事实来源 `src/widgets/definitions.js` → 构建同步为后端 `engine/widget-spec.js`（`engine/widgetRegistry.js` 供 hud / ruleEngine / prompt-presets 读 kind 与世界生成清单，后端不再手写类型表） | ✅ |
+| P2 | HUD 控件插件化：registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；控件规格单一事实来源 `src/widgets/definitions.js` → 构建同步为后端 `engine/widget-spec.js`（`engine/widgetRegistry.js` 供 hud / ruleEngine / prompt-presets 读 kind 与世界生成清单，后端不再手写类型表）；前端阈值字段 / 保存分流 / meter 判断也统一走 `widgetKindOf(type)`（`rules.js`、`widget-save.js`、`stagefx.js`、`hud-view.js`、`widgets-view.js`、`wizard/render.js`） | ✅ |
 | P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 拆目录 + barrel；`ui.js` 2397→410 行（子模块在 `src/ui/`）；`gameui.js` 1044→343 行（子模块在 `src/gameui/`，运行态集中在 `gs`） | ✅ |
 | P4 | 视觉组件化：Lucide 内联 SVG 图标系统 `src/ui/icons.js`（界面 emoji 全替换，控件数据自身的 `icon` 字段保持任意字符兼容）；a11y 统一 `src/ui/a11y.js`（弹窗焦点陷阱 / Esc 弹窗栈 / 焦点归还）；z-index 阶梯 token（`--yy-z-*`）；面板 8 个 tab 并 3 组（状态 / 剧情 / 系统）；移动端（≤768px）底部抽屉 + 遮罩 + HUD 横向胶囊条；`:focus-visible` 统一焦点环；危险操作统一走 ConfirmDialog；Toast 右上角堆叠 | ✅ |
-| P5 | 后端与收尾：`plugins/marinara-engine` 路由按域拆到 `routes/*.js`（41 个路由，`index.js` 只剩 34 行注册）+ `routes/kit.js` 的 `guard` 统一 500 JSON 契约；`engine/storage.js` 原子写（临时文件 + rename）+ `.bak` 备份 + 损坏隔离；`engine/migrations.js` 状态迁移链（`v1 → v2` 自动升级）；`build/build-local-engine.mjs` 把后端 `index.js + engine/ + routes/` 同源打进 `vendor/marinara-engine.local.js`（垫片补 `copyFileSync` / `renameSync`）；后端 `tests/` 27 条、扩展单测 56 条；`shot10` 离线端到端回归 | ✅ |
+| P5 | 后端与收尾：`plugins/marinara-engine` 路由按域拆到 `routes/*.js`（41 个路由，`index.js` 只剩 34 行注册）+ `routes/kit.js` 的 `guard` 统一 500 JSON 契约；`engine/storage.js` 原子写（临时文件 + rename）+ `.bak` 备份 + 损坏隔离；`engine/migrations.js` 状态迁移链（`v1 → v2` 自动升级）；`build/build-local-engine.mjs` 把后端 `index.js + engine/ + routes/` 同源打进 `vendor/marinara-engine.local.js`（垫片补 `copyFileSync` / `renameSync`）；后端 `tests/` 37 条（含规则引擎阈值触发）、扩展单测 67 条（含作息时间 / 偏差）；`shot10` 离线端到端回归 | ✅ |
 
 ## 目录
 
@@ -122,7 +122,9 @@ build/build-widget-spec.mjs   ★ 控件规格同源（P2）：src/widgets/defin
 build/build-local-engine.mjs  ★ 同源构建（P5）：后端 index.js + engine/ + routes/ → vendor/marinara-engine.local.js
 build/local-engine-shim.js    ★ 本地引擎运行时垫片源（fs / path / crypto / express / Buffer 的浏览器实现；含 copyFileSync / renameSync）
 build/local-engine-boot.js    ★ 本地引擎启动器（模块加载器 + 假 express router + __call 请求分发）
-tests/                     单元测试（node --test，56 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验）
+tests/                     单元测试（node --test，67 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发）
+docs/ARCHITECTURE.md       架构与数据流（请求链路 / 同源构建 / 持久化与迁移 / 约定速查 / 测试矩阵）
+docs/adding-a-widget.md    ★ 新增 HUD 控件教程（内置路线 + 第三方运行时注册 + 常见坑）
 dev/skin-preview.html      皮肤静态预览页（开发验色用）
 vendor/                    本地离线引擎（勿手改；改后端后 npm run build 同源重建，见 P5 约定）
 style.css                  ★ 构建产物，请勿直接编辑
@@ -144,7 +146,7 @@ style.css                  ★ 构建产物，请勿直接编辑
 ```bash
 npm run build     # 样式 → style.css，并同源重建 vendor 本地引擎（纯 node 内置模块，无需依赖；--no-engine 只建样式）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 56 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 67 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差）
 npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
@@ -155,7 +157,8 @@ npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning
 - **唯一事实来源**：控件类型的元数据（`type` / 行为类别 `kind` / `order` / `icon` / `label` / `prompt` / `pinned` / 新建默认字段 `defaults` / 世界生成说明 `worldgen`）只写在 `src/widgets/definitions.js`。前端 `builtin.js` 只是注册适配层（再挂 `render-body.js` / `editor-fields.js` 的渲染函数）；依赖上下文的初始值放 `defaultsWithContext`（只在前端用，不进后端 JSON）。
 - **同步到后端**：`npm run build` 会先跑 `build/build-widget-spec.mjs`，把 `widgetSpecForBackend()` 写成 `plugins/marinara-engine/engine/widget-spec.js`（CommonJS，自动生成、勿手改），再重建本地引擎（vendor）；也可以单独 `node build/build-widget-spec.mjs [--engine=<dir>]`。`tests/widget-spec.test.mjs` 逐字比对后端文件与源，忘记同步即单测失败（找不到后端时自动跳过）。
 - **后端怎么用**：`engine/widgetRegistry.js` 从规格派生 `WIDGET_TYPES` 集合、`widgetKind(type)`、`isMeterType(type)`、`widgetTypesOfKind(kind)`、`worldgenTypes()`；`hud.js` / `ruleEngine.js` 用 `kind` 判断字段语义与 `[widget]` 指令，`prompt-presets.js` 的默认 `worldgenWidgetTypes` / `worldgenWidgetSchema` 类型清单由规格生成。后端不要再手写控件类型数组或 `progress_bar || gauge || relationship_meter` 这类判断。
-- **新增控件类型**：在 `definitions.js` 加一项（`type` + `kind` + 文案 + `prompt` + `defaults`，需要世界生成再加 `worldgen`）→ 在 `render-body.js` / `editor-fields.js` 补渲染（若需要）→ `npm run build` → 前后端测试。后端无需改类型清单即可 `normalizeWidget` 认识新类型；若要新的字段语义，优先扩展 `kind` 并同步 `hud.js` / `ruleEngine.js` 的 `kind` 分支。
+- **前端也按 `kind` 判定**：`definitions.js` 导出 `widgetKindOf(type)` / `isMeterWidgetType(type)`；`src/rules.js`（可阈值类型 / `thresholdFieldKey`）、`src/ui/widget-save.js`（meter 字段保存）、`src/hudmap/stagefx.js`、`src/gameui/hud-view.js`、`src/ui/widgets-view.js`、`src/wizard/render.js` 都改用它，不要再写 `progress_bar || gauge || relationship_meter` 这类清单。
+- **新增控件类型**（保姆教程：[docs/adding-a-widget.md](docs/adding-a-widget.md)）：在 `definitions.js` 加一项（`type` + `kind` + 文案 + `prompt` + `defaults`，需要世界生成再加 `worldgen`）→ 在 `render-body.js` / `editor-fields.js` 补渲染 → `npm run build` → 更新测试计数。后端无需改类型清单即可 `normalizeWidget` 认识新类型（**在线后端需重启酒馆后才读到新 `widget-spec.js`**）；若要新的字段语义，优先扩展 `kind` 并同步 `hud.js` / `ruleEngine.js` 的 `kind` 分支。
 
 ### P4 约定（图标 / 层级 / 可访问性）
 
@@ -191,13 +194,14 @@ plugins/marinara-engine/
     widgetRegistry.js   ★ 控件类型运行时查询：WIDGET_TYPES / widgetKind / isMeterType / worldgenTypes
     template.js         新聊天继承同群组设置的逻辑
     state.js …          原有引擎（state / tags / prompts / perception / ruleEngine / schedule / hud / world …）
-  tests/                node --test（27 条：storage / migrations / routes 契约 / widgets 控件行为）
-  package.json          仅提供 "npm test"
+  tests/                node --test（37 条：storage / migrations / routes 契约 / widgets 控件行为 / rules 阈值触发）
+  eslint.config.mjs    后端 lint 配置（CommonJS + Node 全局）
+  package.json         提供 "npm test" 与 "npm run lint"（lint 用 yanyuantai-dev 里装的 eslint）
 ```
 
 ```bash
-cd D:/SillyTavern/plugins/marinara-engine && npm test   # 27 条后端单测
-# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 56 条
+cd D:/SillyTavern/plugins/marinara-engine && npm test && npm run lint   # 37 条后端单测 + lint（0 error / 11 warning 基线）
+# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 67 条
 ```
 
 ### P5 约定（后端 / 持久化 / 本地引擎）
@@ -222,7 +226,19 @@ cd D:/SillyTavern/plugins/marinara-engine && npm test   # 27 条后端单测
 
 ## 控件插件机制（P2）
 
-新增一种 HUD 控件，只需给类型注册一份声明，不用改 `ui.js`：
+完整教程（含字段语义表、测试要改哪里、常见坑）见 [docs/adding-a-widget.md](docs/adding-a-widget.md)。两种加控件的方式：
+
+### 内置控件（随扩展发布，前后端同源）
+
+1. `src/widgets/definitions.js` 的 `WIDGET_SPEC.types` 加一项（`type` / `kind` / `order` / `icon` / `label` / `prompt` / `pinned` / `defaults`，可选 `worldgen`；依赖上下文的初始值放 `defaultsWithContext`）。
+2. `src/widgets/render-body.js` 的 `builtinRenderBodies` 挂正文渲染 `({ widget, accent, icon, state }) => html`（纯函数，只返回 HTML）。
+3. `src/widgets/editor-fields.js` 的 `editorFieldRenderers` 挂编辑字段 `(w, ctx) => html`（字段用 `data-wg-field="…"` 标记；复用 meter 字段可直接写 `my_type: meterFields`）。
+4. `npm run build`：同步后端 `engine/widget-spec.js`（`hud.js` / `ruleEngine.js` / `prompt-presets.js` 通过 `widgetRegistry` 按 `kind` 认识新类型，复用已有 `kind` 时后端不用改）并重建本地引擎。新增专属字段时在 `src/ui/widget-save.js` 加一段保存分支。
+5. 更新测试里的类型计数：`tests/widget-spec.test.mjs`（13 种 / 7 种 worldgen）、`tests/widgets.test.mjs`、`tests/widgets-render.test.mjs`、后端 `tests/widgets.test.mjs`。
+
+现有 13 种内置控件都走这条路；`kind` 取值与后端行为对应见教程表格与 `src/widgets/definitions.js` 顶部注释。
+
+### 第三方运行时注册（只前端，不改仓库）
 
 ```js
 window.YanyuantaiWidgets.register({
@@ -231,15 +247,16 @@ window.YanyuantaiWidgets.register({
     icon: '🧪',                  // 新建时的默认图标
     prompt: '……',               // 新建时的默认提示词
     pinned: false,               // true = 常驻左上角地图区（编辑器不显示「位置」）
-    order: 200,                  // 下拉排序
+    order: 200,                  // 下拉排序（内置 10~90，第三方默认 100）
     defaults: () => ({ value: 0, max: 100 }),   // 新建时的初始字段
     renderBody: ({ widget, accent }) => `<b>${widget.value}/${widget.max}</b>`,  // HUD 正文 HTML（可选，缺省显示 widget.value）
     editorFields: (w, ctx) => `<label>当前值<input type="number" data-wg-field="value" value="${w.value ?? 0}"></label>`, // 编辑弹窗专属字段（可选）
 });
 ```
 
-- 编辑器外壳字段（标题 / 图标 / 位置 / 主题色 / 绑定角色 / 阈值触发 / 提示词）由 `widgetEditorHtml` 统一提供。
-- `ctx` 含水合上下文：`{ settings, state, scope, isNew }` 供 `defaults` / `editorFields` 使用。
+- 编辑器外壳字段（标题 / 图标 / 位置 / 主题色 / 绑定角色 / 阈值触发 / 提示词）由 `widgetEditorHtml` 统一提供；`ctx` 是水合上下文 `{ settings, state, scope, isNew }`。
+- **第三方类型只在前端生效**：服务端与本地引擎的 `widget-spec.js` 不知道它，`[widget]` 字段语义 / 阈值字段 / 世界生成清单都不认；要这些能力请走内置路线。
+- `window.YanyuantaiWidgets` 另外暴露 `get(type)` / `list()` / `options()`（`registerWidgetType` 的别名），注册按 `order` 排序。
 - `src/widgets/*` 为纯数据 + 纯函数（不碰 DOM 事件），`tests/widgets*.test.mjs` 直接覆盖；`tests/imports.test.mjs` 静态校验所有本地 import 的命名导出存在（防「漏 export 导致整页不加载」）。
 
 ## 数据与兼容
