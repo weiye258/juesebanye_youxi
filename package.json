@@ -2,16 +2,12 @@
     "name": "yanyuantai",
     "private": true,
     "version": "2.0.0",
-    "description": "言渊台 · Marinara 重构版（SillyTavern 扩展副本）",
+    "description": "言渊台 · Marinara 重构版（SillyTavern 扩展副本；本文件只含零依赖脚本）",
     "type": "module",
     "scripts": {
         "build": "node build/build.mjs",
         "watch": "node build/build.mjs --watch",
         "test": "node --test \"tests/*.test.mjs\"",
-        "lint": "eslint index.js src"
-    },
-    "devDependencies": {
-        "esbuild": "^0.24.2",
-        "eslint": "^9.16.0"
+        "lint": "node ../../../../yanyuantai-dev/node_modules/eslint/bin/eslint.js --config ../../../../yanyuantai-dev/eslint.config.js index.js src tests"
     }
 }

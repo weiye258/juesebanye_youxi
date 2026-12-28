@@ -39,11 +39,13 @@ style.css                  ★ 构建产物，请勿直接编辑
 
 需要 Node ≥ 20（本机在 `C:\Users\admin\AppData\Local\Programs\node-v22.20.0-win-x64`，当前 shell PATH 里没有 `node` 时可直接用全路径）。
 
+**扩展目录内不放 `node_modules`**（`esbuild` / `eslint` 等开发依赖已移到 `D:\SillyTavern\yanyuantai-dev\`，那里有独立的 `package.json`、`node_modules`、`package-lock.json`、`eslint.config.js`；扩展目录只保留零依赖的 `build/`、`tests/` 与 `package.json` 脚本）。
+
 ```bash
-npm run build     # 合并样式 → style.css
+npm run build     # 合并样式 → style.css（纯 node 内置模块，无需依赖）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs
-npm run lint      # eslint index.js src（当前 0 error / 19 warning 基线）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置）
+npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 19 warning 基线）
 ```
 
 改样式的规矩：**只改 `src/styles/*.css`，再 `npm run build`**；颜色一律用 `var(--yy-*)`，不要在业务样式里写死色值。
