@@ -3,14 +3,14 @@
 SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后端插件运行，缺后端时自动降级到浏览器本地引擎）。
 本目录是原版 `marinara-engine` 扩展的**独立重构副本**：命名空间、设置键、样式与构建均已分离，可与原版并存，但请勿同时启用两个（会挂两套界面）。
 
-## 当前状态（P0 + P1 + P2 + P3 前半）
+## 当前状态（P0 + P1 + P2 + P3）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 独立命名空间（`yanyuantai`）、旧设置一次性迁移、删冗余产物、git 基线 `pre-refactor`、工程化脚手架 | ✅ |
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
 | P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端同源定义并入 P5） | ✅ 前端完成 |
-| P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~580 行（引导/装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`） | ✅ 进行中（`schedule.js` / `gameui.js` / `hudmap.js` / `ui.js` 待继续） |
+| P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（引导/装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 按职责拆目录 + barrel；`ui.js` 外围渲染 / 控件编辑弹窗 / 舞台层已拆（2397→1141 行） | ✅ 前端基本完成（剩 `ui.js` createUI 闭包内 HUD 层 + `gameui.js` 待续） |
 | P4 | 全界面按新组件库重排（图标、面板分组、移动端抽屉、可访问性） | ⏳ |
 | P5 | 后端路由拆分 / 原子写 / 共享引擎同源构建 | ⏳ |
 
@@ -47,11 +47,31 @@ src/
     builtin.js             13 个内置类型的声明（默认值 / renderBody / editorFields）
     render-body.js         内置控件的 HUD 正文渲染（按类型独立函数）
     editor-fields.js       编辑弹窗的类型专属字段 + 户型图窥视点编辑器 DOM 辅助
-  ui/theme.js              主题控制（<html data-yy-theme>）
+  ui/                      ★ ui.js 拆出的子模块（P3）
+    theme.js               主题控制（<html data-yy-theme>）
+    widgets-view.js        renderWidget / renderMap / renderCharCards / renderQuestCard / renderClocks / widgetCollapsed / SPRITE_ALIASES
+    hud-view.js            renderHud（面板「HUD」页）
+    settings-view.js       renderSettings（面板「设置」页）+ openSettingsGroups
+    widget-editor.js       createWidgetEditor(deps)：✎ 控件编辑 / 新建弹窗、阈值与地图事件行编辑器、
+                           预置控件增删改、HUD 控件提示词列表（openWidgetList）
+    stage.js               createStageLayer(deps)：面板舞台层（背景 + 立绘 + 表情立绘解析）
+  hudmap/                  ★ hudmap.js 拆出的子模块（P3；hudmap.js 为 barrel，对外 API 不变）
+    config.js              默认地图数据 / 控件查找 / 配置解析 / 房间匹配
+    occupants.js           房间占用与在场分布（matchRoom / roomOccupants / roomView）
+    scene.js               家具前景后景 / 半景遮罩 / 小人 / 漏音 SVG
+    size.js                尺寸记忆 / 拖拽缩放 / 全屏切换
+    stagefx.js             舞台窥视特效
+    render.js              主渲染 renderHudHomeMap
+  schedule/                ★ schedule.js 拆出的子模块（P3；schedule.js 为 barrel，对外 API 不变）
+    model.js               默认配置 / normalize / 时间换算 / 角色匹配
+    gen.js                 AI 生成作息（提示词 + 解析校验 + 修复报告）
+    runtime.js             scheduleSnapshot / readScheduleField / 提示词渲染 / HUD 卡片
+    mapinfo.js             房间来源解析（家庭户型图 / 节点地图 / 自定义）
+    panel.js               全屏可拖拽编辑面板（时间轴 / 检查器 / AI / 提示词 / JSON）
   styles/tokens.css        ★ 设计变量（三层：基础 / 语义 / 主题）
   styles/legacy.css        旧样式（待 P4 按组件迁出）
   styles/skin.css          ★ 幻夜皮肤层（只覆盖外观属性，不改布局）
-  api.js commands.js segments.js rules.js schedule.js hudmap.js pairstage.js
+  api.js commands.js segments.js rules.js hudmap.js schedule.js pairstage.js
   ui.js gameui.js wizard.js panels.js start.js nextbar.js draggable.js
   widget-presets.js zh.js
 build/build.mjs            构建：tokens + legacy + skin → style.css
