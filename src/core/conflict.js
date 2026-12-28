@@ -42,15 +42,19 @@ export function disableLegacyAndEnableCopy(extensionSettings) {
 }
 
 /**
- * 判断页面上是否存在多套 Marinara 界面（挂载了不止一个 .mari-mode-btn / #mari-toolbar）。
- * 用 querySelectorAll 而不是 getElementById：重名 id 时前者能数出全部。
+ * 判断页面上是否存在多套 Marinara 界面：同一个 id 出现了不止一次。
+ * 注意不能把「#mari-toolbar 1 个 + #mari-game 1 个」加总当成重复——单实例正常运行时
+ * 这两个节点本来就会各有一个（toolbar 常驻，game 根节点进过一次全屏游戏后也留在 DOM 里），
+ * 加总会恒等于 2 导致误报。
  * @param {Document} doc
  * @returns {boolean}
  */
 export function hasDuplicateInstances(doc) {
     try {
         if (!doc || typeof doc.querySelectorAll !== 'function') return false;
-        return doc.querySelectorAll('#mari-toolbar, #mari-game').length > 1;
+        const toolbar = doc.querySelectorAll('#mari-toolbar');
+        const game = doc.querySelectorAll('#mari-game');
+        return (toolbar && toolbar.length > 1) || (game && game.length > 1);
     } catch (_) {
         return false;
     }

@@ -36,13 +36,15 @@ test('disableLegacyAndEnableCopy: 坏输入不抛异常', () => {
     assert.equal(disableLegacyAndEnableCopy('x'), false);
 });
 
-test('hasDuplicateInstances: 单套挂载返回 false，两套返回 true', () => {
-    const doc = (count) => ({
-        querySelectorAll: () => new Array(count).fill({}),
+test('hasDuplicateInstances: 单套挂载（toolbar 1 + game 1）不算重复，同 id 出现两个才算', () => {
+    const doc = (counts) => ({
+        querySelectorAll: sel => new Array(counts[sel] || 0).fill({}),
     });
-    assert.equal(hasDuplicateInstances(doc(0)), false);
-    assert.equal(hasDuplicateInstances(doc(1)), false);
-    assert.equal(hasDuplicateInstances(doc(2)), true);
+    assert.equal(hasDuplicateInstances(doc({})), false);
+    assert.equal(hasDuplicateInstances(doc({ '#mari-toolbar': 1 })), false);
+    assert.equal(hasDuplicateInstances(doc({ '#mari-toolbar': 1, '#mari-game': 1 })), false, '单实例正常状态：各 1 个');
+    assert.equal(hasDuplicateInstances(doc({ '#mari-toolbar': 2, '#mari-game': 1 })), true);
+    assert.equal(hasDuplicateInstances(doc({ '#mari-toolbar': 1, '#mari-game': 2 })), true);
     assert.equal(hasDuplicateInstances(null), false);
 });
 
