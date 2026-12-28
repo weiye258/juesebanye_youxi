@@ -10,7 +10,7 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 | P0 | 独立命名空间（`yanyuantai`）、旧设置一次性迁移、删冗余产物、git 基线 `pre-refactor`、工程化脚手架 | ✅ |
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
 | P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端同源定义并入 P5） | ✅ 前端完成 |
-| P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（引导/装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 按职责拆目录 + barrel；`ui.js` 外围渲染 / 控件编辑弹窗 / 舞台层已拆（2397→1141 行） | ✅ 前端基本完成（剩 `ui.js` createUI 闭包内 HUD 层 + `gameui.js` 待续） |
+| P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 拆目录 + barrel；`ui.js` 2397→410 行（子模块在 `src/ui/`）；`gameui.js` 1044→343 行（子模块在 `src/gameui/`，运行态集中在 `gs`） | ✅ |
 | P4 | 全界面按新组件库重排（图标、面板分组、移动端抽屉、可访问性） | ⏳ |
 | P5 | 后端路由拆分 / 原子写 / 共享引擎同源构建 | ⏳ |
 
@@ -55,6 +55,19 @@ src/
     widget-editor.js       createWidgetEditor(deps)：✎ 控件编辑 / 新建弹窗、阈值与地图事件行编辑器、
                            预置控件增删改、HUD 控件提示词列表（openWidgetList）
     stage.js               createStageLayer(deps)：面板舞台层（背景 + 立绘 + 表情立绘解析）
+    hud-layer.js           createHudLayer(deps)：倒计时运行时、地图控件迁移、HUD 卡片拖拽、双人姿势舞台、
+                           作息控件修复、applyHud / stopTimers / migrateHudState
+    panel-body.js          createPanelBody(deps)：面板各 tab 的 [data-mari-action] 点击、设置项 change、
+                           单价输入防抖保存、聊天标记 / 文本覆盖、控件显隐勾选等事件绑定（bindBody）
+    chrome.js              createChrome(deps)：工具栏拖动与模式菜单、面板折叠 togglePanel 与标题栏拖动、openTab
+                           （共享的 activeTab / collapsed 放在宿主传进来的 uiState 对象上）
+  gameui/                  ★ gameui.js 拆出的子模块（P3；gameui.js 保留 DOM 挂载 / 主点击委托 / 开关与 update 入口）
+    state.js               createGameState(handlers)：全屏游戏界面共享运行态 gs（root/els/opened/lastState/
+                           播放状态/计时器/弹窗状态 + getSettings/getState/getChat/visibleWidgets/R）
+    util.js                clamp100 / fmtTimer / nl2br / periodLabel
+    hud-view.js            createHudView(gs)：pills、地图区、四角图标、角色气泡、舞台、倒计时走字、角落弹层、applyMapZoom
+    playback.js            createPlayback(gs, deps)：分段解析、打字机、下一步 / 自动播放 / 选项、回复完成后同步（syncFromChat）
+    modals.js              createModals(gs, deps)：记录 / 背包 / 角色资料弹窗（openModal / closeModal）
   hudmap/                  ★ hudmap.js 拆出的子模块（P3；hudmap.js 为 barrel，对外 API 不变）
     config.js              默认地图数据 / 控件查找 / 配置解析 / 房间匹配
     occupants.js           房间占用与在场分布（matchRoom / roomOccupants / roomView）
