@@ -877,7 +877,7 @@ __def("engine/hud.js", function (module, exports, require, __dirname, Buffer) {
 
 const scheduleEngine = require('./schedule');
 
-const WIDGET_TYPES = new Set(['progress_bar', 'gauge', 'relationship_meter', 'counter', 'stat_block', 'list', 'timer', 'inventory_grid', 'homemap', 'nodemap', 'rules', 'pairstage', 'schedule']);
+const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
 function num(v, fallback = null) {
     if (v == null || v === '') return fallback;
@@ -1024,7 +1024,7 @@ function normalizeWidget(raw, idx = 0) {
     if (Array.isArray(contents)) w.contents = contents.slice(0, 30).map(c => c && typeof c === 'object' ? { name: String(c.name || '').slice(0, 80), quantity: Math.max(1, num(c.quantity, 1) || 1), slot: String(c.slot || '').slice(0, 40) } : null).filter(c => c && c.name);
     if (Array.isArray(pick('categories'))) w.categories = pick('categories').slice(0, 12).map(x => String(x).slice(0, 40));
     // 初始值落到运行值上（Marinara: startingValue 是开局值，value 是当前值）
-    const isMeter = type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter';
+    const isMeter = isMeterType(type);
     if (isMeter) {
         if (w.max == null) w.max = 100;
         if (w.value == null) w.value = w.startingValue != null ? w.startingValue : 0;
@@ -1047,18 +1047,18 @@ function findWidget(state, key) {
 }
 
 function widgetBrief(w) {
-    const isMeter = w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter';
-    if (isMeter) return `${w.value}/${w.max}${w.dangerBelow != null ? ` (危险线 ${w.dangerBelow})` : ''}`;
-    if (w.type === 'stat_block') return (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') || '（空）';
-    if (w.type === 'list') return (w.items || []).join(' / ') || '（空）';
-    if (w.type === 'timer') return `${Math.max(0, Number(w.seconds) || 0)} 秒${w.running ? '（计时中）' : ''}`;
-    if (w.type === 'counter') return String(w.count ?? 0);
-    if (w.type === 'inventory_grid') return (w.contents || []).map(c => `${c.name}${c.quantity > 1 ? `×${c.quantity}` : ''}`).join('、') || '（空）';
-    if (w.type === 'homemap') return '半景家庭户型图';
-    if (w.type === 'nodemap') return '节点地图（当前区域地点节点与连线）';
-    if (w.type === 'rules') return '事件规则插件（阈值触发器，后台执行；HUD 只显示触发状态与进度，不接收 [widget] 更新；支持地图动作、改控件、注入事件与绑定角色主动回复）';
-    if (w.type === 'pairstage') return `双人姿势（${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}）`;
-    if (w.type === 'schedule') return '多角色作息时间轴 / 动静调度台';
+    const kind = widgetKind(w.type);
+    if (kind === 'meter') return `${w.value}/${w.max}${w.dangerBelow != null ? ` (危险线 ${w.dangerBelow})` : ''}`;
+    if (kind === 'stat_block') return (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') || '（空）';
+    if (kind === 'list') return (w.items || []).join(' / ') || '（空）';
+    if (kind === 'timer') return `${Math.max(0, Number(w.seconds) || 0)} 秒${w.running ? '（计时中）' : ''}`;
+    if (kind === 'counter') return String(w.count ?? 0);
+    if (kind === 'inventory_grid') return (w.contents || []).map(c => `${c.name}${c.quantity > 1 ? `×${c.quantity}` : ''}`).join('、') || '（空）';
+    if (kind === 'homemap') return '半景家庭户型图';
+    if (kind === 'nodemap') return '节点地图（当前区域地点节点与连线）';
+    if (kind === 'rules') return '事件规则插件（阈值触发器，后台执行；HUD 只显示触发状态与进度，不接收 [widget] 更新；支持地图动作、改控件、注入事件与绑定角色主动回复）';
+    if (kind === 'pairstage') return `双人姿势（${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}）`;
+    if (kind === 'schedule') return '多角色作息时间轴 / 动静调度台';
     return String(w.value ?? '');
 }
 
@@ -1066,22 +1066,24 @@ function widgetPromptLines(state) {
     const widgets = (state.hud.widgets || []);
     if (!widgets.length) return [];
     const lines = widgets.map(w => {
-        if (!w || w.type === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
+        if (!w) return null;
+        const kind = widgetKind(w.type);
+        if (kind === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
         // 作息调度台：整块替换为按当前游戏时间计算出的硬事实 + 可编辑提示词模板
-        if (w.type === 'schedule') return scheduleEngine.renderPrompt(w, state);
-        if (w.type === 'pairstage') {
+        if (kind === 'schedule') return scheduleEngine.renderPrompt(w, state);
+        if (kind === 'pairstage') {
             const line = `- [${w.id}] ${w.icon || '🎎'}${w.label} (pairstage) = 双人姿势舞台（展示中：${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}，由玩家在控件里手动切换，不需要更新这个控件）`;
             const customPrompt = String(w.prompt || '').trim();
             return customPrompt ? `${line} | 提示词：${customPrompt}` : line;
         }
         const customPrompt = String(w.prompt || '').trim();
-        if (w.type === 'nodemap') {
+        if (kind === 'nodemap') {
             let desc = `- [${w.id}] ${w.icon || '🗺'}${w.label} (nodemap) = 节点地图（左上角地点节点与连线）`;
             desc += ` | 用 [map_update: new_location="地点名", connected_to="相邻地点", node_emoji="📍", description="一句话"] 补全/连接当前区域的地点`;
             if (customPrompt) desc += ` | 提示词：${customPrompt}`;
             return desc;
         }
-        if (w.type === 'homemap') {
+        if (kind === 'homemap') {
             let rooms = [];
             try {
                 const cfg = JSON.parse(w.homeMapConfig || '{}');
@@ -1096,21 +1098,21 @@ function widgetPromptLines(state) {
         if (w.type === 'relationship_meter' && Array.isArray(w.milestones) && w.milestones.length) {
             desc += ` | 里程碑：${w.milestones.map(m => `${m.at}=${m.label}`).join(' / ')}（达到阈值自动显示当前阶段）`;
         }
-        if ((w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') && w.dangerBelow != null) {
+        if (kind === 'meter' && w.dangerBelow != null) {
             desc += ` | 低于 ${w.dangerBelow} 进入危险（变红告警）`;
         }
-        if (w.type === 'stat_block' && (w.stats || []).length) {
+        if (kind === 'stat_block' && (w.stats || []).length) {
             desc += ` | 用 [widget: ${w.id}, stat: "名字", value: 新值] 更新某人`;
             const hintNames = Object.keys(w.valueHints || {});
             if (hintNames.length) {
                 desc += `；可选值：${hintNames.map(k => `${k}=${w.valueHints[k]}`).join('；')}`;
             }
         }
-        if (w.type === 'list') desc += ` | 用 [widget: ${w.id}, add: "条目"] / [widget: ${w.id}, remove: "条目"] 增删（最多保留 5 条）`;
-        if (w.type === 'inventory_grid') desc += ` | 背包（${w.slots || 8} 格${(w.categories || []).length ? `，分类：${w.categories.join('/')}` : ''}）；用 [widget: ${w.id}, add: "物品"] / [widget: ${w.id}, remove: "物品"] 增删`;
-        if (w.type === 'timer') desc += ` | 用 [widget: ${w.id}, running: true, seconds: 60] 开始/重置倒计时，running: false 暂停；归零后系统会提示你`;
-        if (w.type === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
-        if (w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
+        if (kind === 'list') desc += ` | 用 [widget: ${w.id}, add: "条目"] / [widget: ${w.id}, remove: "条目"] 增删（最多保留 5 条）`;
+        if (kind === 'inventory_grid') desc += ` | 背包（${w.slots || 8} 格${(w.categories || []).length ? `，分类：${w.categories.join('/')}` : ''}）；用 [widget: ${w.id}, add: "物品"] / [widget: ${w.id}, remove: "物品"] 增删`;
+        if (kind === 'timer') desc += ` | 用 [widget: ${w.id}, running: true, seconds: 60] 开始/重置倒计时，running: false 暂停；归零后系统会提示你`;
+        if (kind === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
+        if (kind === 'meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
         if (customPrompt) desc += ` | 提示词：${customPrompt}`;
         return desc;
     }).filter(Boolean);
@@ -1123,7 +1125,7 @@ function expiredTimersBetween(before, after) {
     const next = Array.isArray(after) ? after : [];
     const fired = [];
     for (const nw of next) {
-        if (!nw || nw.type !== 'timer') continue;
+        if (!nw || widgetKind(nw.type) !== 'timer') continue;
         const old = prev.find(w => w && w.id === nw.id);
         if (!old) continue;
         if (old.running === true && nw.running !== true && (Number(nw.seconds) || 0) <= 0) {
@@ -1155,7 +1157,7 @@ function applyWidgetUpdate(state, p, raw) {
     const seconds = read('seconds');
     const delta = read('delta');
 
-    if (stat !== undefined && widget.type === 'stat_block') {
+    if (stat !== undefined && widgetKind(widget.type) === 'stat_block') {
         const name = String(stat).trim();
         if (!name) return { ok: false, reason: '缺少 stat 名字' };
         let entry = (widget.stats || []).find(s => String(s.name).toLowerCase() === name.toLowerCase());
@@ -1179,8 +1181,8 @@ function applyWidgetUpdate(state, p, raw) {
         widget.count = clamp(Math.round(Number(count) || 0), 0, 999999);
         changes.push(`${widget.label}: ${prev} → ${widget.count}`);
     }
-    if (val !== undefined && widget.type !== 'stat_block') {
-        const isMeter = widget.type === 'progress_bar' || widget.type === 'gauge' || widget.type === 'relationship_meter';
+    if (val !== undefined && widgetKind(widget.type) !== 'stat_block') {
+        const isMeter = isMeterType(widget.type);
         const numeric = Number(val);
         if (isMeter && Number.isFinite(numeric)) {
             const max = widget.max || 100;
@@ -1190,7 +1192,7 @@ function applyWidgetUpdate(state, p, raw) {
         }
     }
     if (add !== undefined) {
-        if (widget.type === 'list') {
+        if (widgetKind(widget.type) === 'list') {
             widget.items = Array.isArray(widget.items) ? widget.items : [];
             const item = String(add).slice(0, 120);
             if (item && !widget.items.some(x => String(x).toLowerCase() === item.toLowerCase())) {
@@ -1199,7 +1201,7 @@ function applyWidgetUpdate(state, p, raw) {
                 while (widget.items.length > 5) widget.items.shift();
                 changes.push(`${widget.label} + ${item}`);
             }
-        } else if (widget.type === 'inventory_grid') {
+        } else if (widgetKind(widget.type) === 'inventory_grid') {
             widget.contents = Array.isArray(widget.contents) ? widget.contents : [];
             const name = String(add).slice(0, 80);
             const existing = widget.contents.find(c => c.name.toLowerCase() === name.toLowerCase());
@@ -1209,11 +1211,11 @@ function applyWidgetUpdate(state, p, raw) {
     }
     if (remove !== undefined) {
         const key = String(remove).toLowerCase();
-        if (widget.type === 'list') {
+        if (widgetKind(widget.type) === 'list') {
             const before = (widget.items || []).length;
             widget.items = (widget.items || []).filter(x => String(x).toLowerCase() !== key);
             if (widget.items.length !== before) changes.push(`${widget.label} − ${remove}`);
-        } else if (widget.type === 'inventory_grid') {
+        } else if (widgetKind(widget.type) === 'inventory_grid') {
             const before = (widget.contents || []).length;
             widget.contents = (widget.contents || []).filter(c => c.name.toLowerCase() !== key);
             if (widget.contents.length !== before) changes.push(`${widget.label} − ${remove}`);
@@ -1223,7 +1225,7 @@ function applyWidgetUpdate(state, p, raw) {
         widget.running = String(running).toLowerCase() === 'true' || running === true;
         changes.push(`${widget.label}: ${widget.running ? '开始计时' : '暂停'}`);
     }
-    if (seconds !== undefined && widget.type === 'timer') {
+    if (seconds !== undefined && widgetKind(widget.type) === 'timer') {
         widget.seconds = clamp(Math.round(Number(seconds) || 0), 0, 86400);
         changes.push(`${widget.label} 设为 ${widget.seconds} 秒`);
     }
@@ -2121,9 +2123,16 @@ __def("engine/prompt-presets.js", function (module, exports, require, __dirname,
 const fs = require('fs');
 const path = require('path');
 const storage = require('./storage');
+const widgetRegistry = require('./widgetRegistry');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const FILE = path.join(DATA_DIR, 'prompt-presets.json');
+
+// 世界生成可用的 HUD 控件类型：来自 engine/widget-spec.js（由扩展 src/widgets/definitions.js 生成），
+// 新增控件只要在 definitions.js 里写了 worldgen 说明，这里的默认提示词会自动跟上。
+const worldgenTypes = widgetRegistry.worldgenTypes();
+const worldgenTypeLines = worldgenTypes.map(t => `  ${t.type}: ${t.worldgen}`).join('\n');
+const worldgenTypeEnum = worldgenTypes.map(t => t.type).join('|');
 
 const DEFAULTS = {
     // ───────────── 主持模式（GM） ─────────────
@@ -2379,13 +2388,7 @@ campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, st
 
     worldgenWidgetTypes: `<blueprint_widget_types>
 可用的 HUD 控件类型：
-  progress_bar: config = { startingValue: 数字, value: 数字, max: 数字 }
-  gauge: config = { startingValue: 数字, value: 数字, max: 数字, dangerBelow?: 数字 }
-  relationship_meter: config = { startingValue: 数字, value: 数字, max: 数字, milestones?: [{ at: 数字, label: 字符串 }] }
-  counter: config = { count: 数字 }
-  stat_block: config = { stats: [{ name: 字符串, value: 字符串|数字 }] }
-  list: config = { items: 字符串[] }
-  timer: config = { seconds: 数字, running: 布尔 }
+${worldgenTypeLines}
 
 列表类控件当作最多 5 条的紧凑轮换列表：挑此刻值得显示的条目，情况变了就换掉旧的。每条尽量短、像标签，不要写很长的多从句句子（后面要靠同样的文字来删除或替换）。
 每个控件都必须写一个 prompt 字段（1~3 句中文），说明这个控件的**生成 / 运行逻辑**：它代表什么、为什么存在、什么时候该更新、数值变化 / 归零 / 到危险线 / 达到阶段时会触发什么剧情后果。这段文字会在开局前原样显示在控件编辑框里供玩家查看和修改，之后每回合也会随控件发给主持人，所以要写成直接可执行的说明，并贴合本世界题材；这里只规定字段与写法，不提供任何具体剧情 / 数值模板。
@@ -2407,7 +2410,7 @@ campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, st
     worldgenWidgetSchema: `    "hudWidgets": [
       {
         "id": "widget_unique_id",
-        "type": "progress_bar|gauge|relationship_meter|counter|stat_block|list|timer",
+        "type": "${worldgenTypeEnum}",
         "label": "显示名",
         "icon": "emoji 图标",
         "position": "hud_left|hud_right",
@@ -3002,6 +3005,7 @@ __def("engine/ruleEngine.js", function (module, exports, require, __dirname, Buf
 const perception = require('./perception');
 const hud = require('./hud');
 const scheduleEngine = require('./schedule');
+const { widgetKind } = require('./widgetRegistry');
 
 const norm = v => String(v == null ? '' : v).trim().toLowerCase();
 const finiteNum = v => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -3471,12 +3475,13 @@ function thrOpLabel(op) {
 // - mapTriggers（地图事件）：条件满足只在地图上执行动作（移动 / 到门缝窥视 / 改控件），不调用模型
 // - sendTriggers（发送触发）：条件满足才生成发给模型的提示词事件（扮演模式可自动续写；主持模式下一轮注入）
 function thresholdField(widget, t) {
-    const type = String(widget && widget.type || '').toLowerCase();
-    if (type === 'counter') return 'count';
-    if (type === 'timer') return 'seconds';
-    if (type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter') return 'value';
-    if (type === 'schedule') return String(t && t.field || 'noise').trim() || 'noise';
-    if (type === 'stat_block') {
+    // 行为类别来自控件规格（engine/widget-spec.js），不再手写控件类型清单
+    const kind = widgetKind(widget && widget.type);
+    if (kind === 'counter') return 'count';
+    if (kind === 'timer') return 'seconds';
+    if (kind === 'meter') return 'value';
+    if (kind === 'schedule') return String(t && t.field || 'noise').trim() || 'noise';
+    if (kind === 'stat_block') {
         let name = String(t && t.field || '').trim();
         if (name.startsWith('stats.')) name = name.slice(6);
         if (!name) {
@@ -6198,6 +6203,317 @@ function applyTemplateState(state, donor) {
 }
 
 module.exports = { findTemplateState, applyTemplateState };
+});
+
+__def("engine/widget-spec.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 自动生成，请勿手改：由 yanyuantai 扩展 build/build-widget-spec.mjs 生成。
+// 源头：src/widgets/definitions.js（npm run build 时同步，或直接运行 node build/build-widget-spec.mjs）。
+module.exports = {
+    "version": 1,
+    "types": [
+        {
+            "type": "stat_block",
+            "kind": "stat_block",
+            "order": 10,
+            "icon": "📊",
+            "label": "📊 数值块（一行行名字 + 数值，如 好感 50 / 欲望 30）",
+            "prompt": "记录角色核心数值（好感 / 欲望 / 状态等）：剧情里关系或状态发生变化时，用控件的更新指令写回新值，并在叙事里表现出数值变化带来的态度差异。",
+            "pinned": false,
+            "defaults": {
+                "stats": [
+                    {
+                        "name": "数值",
+                        "value": 50
+                    }
+                ],
+                "valueHints": {}
+            },
+            "worldgen": "config = { stats: [{ name: 字符串, value: 字符串|数字 }] }"
+        },
+        {
+            "type": "progress_bar",
+            "kind": "meter",
+            "order": 20,
+            "icon": "▰",
+            "label": "▰ 进度条（当前值 / 上限）",
+            "prompt": "核心进度条：剧情里的行动与后果会推进或拖慢它；接近上限 / 下限时在叙事里写出相应的机会或压力。",
+            "pinned": false,
+            "defaults": {
+                "value": 50,
+                "max": 100,
+                "dangerBelow": null,
+                "milestones": []
+            },
+            "worldgen": "config = { startingValue: 数字, value: 数字, max: 数字 }"
+        },
+        {
+            "type": "gauge",
+            "kind": "meter",
+            "order": 30,
+            "icon": "⚠️",
+            "label": "⚠️ 仪表（带危险线，如 风险值）",
+            "prompt": "风险 / 状态仪表：每次冒险举动或环境变化后增减数值；接近或越过危险线时本回合必须写出迫近的危机或失控感。",
+            "pinned": false,
+            "defaults": {
+                "value": 10,
+                "max": 100,
+                "dangerBelow": 20,
+                "milestones": []
+            },
+            "worldgen": "config = { startingValue: 数字, value: 数字, max: 数字, dangerBelow?: 数字 }"
+        },
+        {
+            "type": "relationship_meter",
+            "kind": "meter",
+            "order": 40,
+            "icon": "💗",
+            "label": "💗 关系条（带阶段里程碑）",
+            "prompt": "关系进度条：按互动增减数值；跨过里程碑阶段时让角色态度发生对应的变化，并在描写里体现出来。",
+            "pinned": false,
+            "defaults": {
+                "value": 50,
+                "max": 100,
+                "dangerBelow": null,
+                "milestones": [
+                    {
+                        "at": 0,
+                        "label": "陌生"
+                    },
+                    {
+                        "at": 30,
+                        "label": "暧昧"
+                    },
+                    {
+                        "at": 70,
+                        "label": "亲近"
+                    }
+                ]
+            },
+            "worldgen": "config = { startingValue: 数字, value: 数字, max: 数字, milestones?: [{ at: 数字, label: 字符串 }] }"
+        },
+        {
+            "type": "counter",
+            "kind": "counter",
+            "order": 50,
+            "icon": "🔢",
+            "label": "🔢 计数器（单个数字）",
+            "prompt": "计数器：记录某件可数的事（次数 / 剩余份额等）；每次发生就用控件指令加一或减一，并让剧情反映数量变化。",
+            "pinned": false,
+            "defaults": {
+                "count": 0
+            },
+            "worldgen": "config = { count: 数字 }"
+        },
+        {
+            "type": "timer",
+            "kind": "timer",
+            "order": 60,
+            "icon": "⏳",
+            "label": "⏳ 倒计时（可每秒自动走）",
+            "prompt": "倒计时：用控件指令开始 / 重置倒计时；归零立刻演对应的后果并决定停下还是重新计时；未归零前用叙事维持紧迫感。",
+            "pinned": false,
+            "defaults": {
+                "seconds": 60,
+                "running": false
+            },
+            "worldgen": "config = { seconds: 数字, running: 布尔 }"
+        },
+        {
+            "type": "list",
+            "kind": "list",
+            "order": 70,
+            "icon": "📝",
+            "label": "📝 清单（多行条目）",
+            "prompt": "线索 / 条目清单：发现新内容时添加简短条目，失效或解决后删除；最多保留 5 条，优先换掉已经用完的旧条目。",
+            "pinned": false,
+            "defaults": {
+                "items": []
+            },
+            "worldgen": "config = { items: 字符串[] }"
+        },
+        {
+            "type": "inventory_grid",
+            "kind": "inventory_grid",
+            "order": 80,
+            "icon": "🎒",
+            "label": "🎒 背包（格子 + 分类 + 物品）",
+            "prompt": "背包：角色获得、丢失或消耗物品时用控件指令增删；物品要在剧情里实际可用、可丢失。",
+            "pinned": false,
+            "defaults": {
+                "slots": 8,
+                "categories": [],
+                "contents": []
+            }
+        },
+        {
+            "type": "homemap",
+            "kind": "homemap",
+            "order": 90,
+            "icon": "🏠",
+            "label": "🏠 HUD 家庭户型图（半景：房间 / 遮挡 / 漏字听感 / 随时插入剧情）",
+            "prompt": "用 [char: who=\"角色名\", location=\"房间名\"] 标出其他角色所在的房间；用 [time: location=\"房间名\"] 切换玩家当前所在地点（房间名用户型图里的名字，如 客厅 / 父母卧室 / 我的卧室 / 浴室 / 厕所 / 厨房 / 阳台 / 走廊）。每回合人物进出、躲藏、换房间时都要如实更新位置；半景房间（门缝 / 磨砂 / 半开 / 半帘）只写在场角色能听到或看到的细节，听不清的声音用省略和模糊感表现。",
+            "pinned": true,
+            "defaults": {
+                "label": "HUD 家庭户型图",
+                "icon": "🏠",
+                "prompt": "用 [char: who=\"角色名\", location=\"房间名\"] 标出其他角色所在的房间；用 [time: location=\"房间名\"] 切换玩家当前所在地点（房间名用户型图里的名字，如 客厅 / 父母卧室 / 我的卧室 / 浴室 / 厕所 / 厨房 / 阳台 / 走廊）。每回合人物进出、躲藏、换房间时都要如实更新位置；半景房间（门缝 / 磨砂 / 半开 / 半帘）只写在场角色能听到或看到的细节，听不清的声音用省略和模糊感表现。",
+                "homeMapConfig": ""
+            }
+        },
+        {
+            "type": "nodemap",
+            "kind": "nodemap",
+            "order": 100,
+            "icon": "🗺",
+            "label": "🗺 节点地图（当前区域地点节点与连线，可拖到任意位置）",
+            "prompt": "用 [map_update: new_location=\"地点名\", connected_to=\"相邻地点\", node_emoji=\"📍\", description=\"一句话\"] 更新/补全当前区域的节点地图（最多 6 个节点，名字尽量短）；玩家移动到新地点时在旁白里写清地点，并把新发现的地点连到已有节点上。",
+            "pinned": true,
+            "defaults": {
+                "label": "节点地图",
+                "icon": "🗺",
+                "prompt": "用 [map_update: new_location=\"地点名\", connected_to=\"相邻地点\", node_emoji=\"📍\", description=\"一句话\"] 更新/补全当前区域的节点地图（最多 6 个节点，名字尽量短）；玩家移动到新地点时在旁白里写清地点，并把新发现的地点连到已有节点上。"
+            }
+        },
+        {
+            "type": "rules",
+            "kind": "rules",
+            "order": 110,
+            "icon": "⚡",
+            "label": "⚡ 事件规则（阈值触发器：值到阈值 → 选目标 → 移动/窥视/改控件/旁白）",
+            "prompt": "事件规则由程序按配置自动执行（值到阈值 → 选目标 → 做动作），不需要用 [widget] 更新这个控件。",
+            "pinned": true,
+            "defaults": {
+                "label": "事件规则（阈值触发）",
+                "icon": "⚡",
+                "position": "hud_right",
+                "accent": "#fbbf24",
+                "mapWidgetId": "",
+                "ruleConfig": "",
+                "prompt": "事件规则由程序按配置自动执行（值到阈值 → 选目标 → 做动作），不需要用 [widget] 更新这个控件。"
+            }
+        },
+        {
+            "type": "pairstage",
+            "kind": "pairstage",
+            "order": 120,
+            "icon": "🎎",
+            "label": "🎎 双人姿势（简易 2D 小人舞台：本地 Canvas 绘制，不加载模型）",
+            "prompt": "简易双人姿势舞台：只展示两人当前姿势，由玩家在控件里手动切换，不需要用提示词更新。",
+            "pinned": true,
+            "defaults": {
+                "label": "双人姿势",
+                "icon": "🎎",
+                "position": "hud_left",
+                "actorA": "",
+                "actorB": "",
+                "pose": "standing_holding",
+                "poseLabel": "站立拥抱",
+                "prompt": "简易双人姿势舞台：只展示两人当前姿势，由玩家在控件里手动切换，不需要用提示词更新。"
+            }
+        },
+        {
+            "type": "schedule",
+            "kind": "schedule",
+            "order": 130,
+            "icon": "🕒",
+            "label": "🕒 多角色作息 · 动静调度台（24h 时间轴 / 角色轨 / 房间·动作·动静·门状态 / 地图同步 / 阈值触发）",
+            "prompt": "【多角色作息 · 动静调度台】\n以下内容由程序计算，是当前场景的硬事实，不要自行改时间、改位置或补写不存在的日程。\n\n当前时间：{{time}}\n回合推进：{{step}}\n当前动静：{{noise}}\n当前在场：{{present}}\n\n角色作息快照：\n{{char_schedules}}\n\n即将触发：\n{{upcoming_events}}\n\n当前位置 / 日程偏差：\n{{deviations}}\n\n写作要求：\n1. 当前时段正在发生的事必须体现在正文里：角色在应在的位置做对应的事；到了切换时间再出场、离场或换房间，不要无故瞬移。\n2. 角色可以临时改变计划，但必须写出原因；改动后的安排视为新的作息，不要嘴上说去厨房、下一段人还在卧室。\n3. 还没到时间的未来日程属于幕后安排，不要提前剧透；只有角色主动说出来或剧情明确揭示时才能让玩家知道。\n4. 动静值和门状态会影响角色听见什么：听不到的角色不能对相关内容作出反应，不能把隔壁的动静当成自己看见的。\n5. 实际位置和日程冲突时，按“偏差”里给出的原因演，不要当作没发生。\n6. 只写剧情正文和角色对话，不要输出时间轴 JSON、控件字段或系统说明。",
+            "pinned": false,
+            "defaults": {
+                "label": "多角色作息 · 动静调度台",
+                "icon": "🕒",
+                "position": "hud_left",
+                "accent": "#38bdf8",
+                "scheduleConfig": "{\n  \"version\": 1,\n  \"stepMinutes\": 10,\n  \"autoAdvance\": true,\n  \"autoPlace\": true,\n  \"lookaheadMinutes\": 120,\n  \"baselineNoise\": 10,\n  \"mapSource\": \"auto\",\n  \"rooms\": [],\n  \"characters\": [\n    {\n      \"id\": \"char_a\",\n      \"name\": \"角色A\",\n      \"color\": \"#4f8cff\",\n      \"role\": \"主要角色\",\n      \"blocks\": [\n        {\n          \"id\": \"a_sleep\",\n          \"start\": \"00:00\",\n          \"end\": \"06:30\",\n          \"room\": \"主卧\",\n          \"action\": \"睡觉\",\n          \"noise\": 5,\n          \"door\": \"closed\",\n          \"locked\": true,\n          \"note\": \"睡得很沉，闹钟响之前不会主动出门\"\n        },\n        {\n          \"id\": \"a_wash\",\n          \"start\": \"06:30\",\n          \"end\": \"08:00\",\n          \"room\": \"客卫\",\n          \"action\": \"洗漱\",\n          \"noise\": 20,\n          \"door\": \"ajar\",\n          \"locked\": false,\n          \"note\": \"水声、电动牙刷声\"\n        },\n        {\n          \"id\": \"a_morning\",\n          \"start\": \"08:00\",\n          \"end\": \"12:00\",\n          \"room\": \"客厅\",\n          \"action\": \"看早间新闻 / 喝茶\",\n          \"noise\": 30,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"电视开着，偶尔自言自语\"\n        },\n        {\n          \"id\": \"a_lunch\",\n          \"start\": \"12:00\",\n          \"end\": \"13:00\",\n          \"room\": \"餐厅\",\n          \"action\": \"吃午饭\",\n          \"noise\": 25,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"a_afternoon\",\n          \"start\": \"13:00\",\n          \"end\": \"17:00\",\n          \"room\": \"客厅\",\n          \"action\": \"午休 / 看报\",\n          \"noise\": 25,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"偶尔起身倒水\"\n        },\n        {\n          \"id\": \"a_cook\",\n          \"start\": \"17:00\",\n          \"end\": \"19:00\",\n          \"room\": \"厨房\",\n          \"action\": \"做晚饭\",\n          \"noise\": 45,\n          \"door\": \"ajar\",\n          \"locked\": false,\n          \"note\": \"抽油烟机、锅铲声\"\n        },\n        {\n          \"id\": \"a_evening\",\n          \"start\": \"19:00\",\n          \"end\": \"22:30\",\n          \"room\": \"客厅\",\n          \"action\": \"看晚间电视\",\n          \"noise\": 30,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"a_night\",\n          \"start\": \"22:30\",\n          \"end\": \"24:00\",\n          \"room\": \"主卧\",\n          \"action\": \"睡觉\",\n          \"noise\": 5,\n          \"door\": \"closed\",\n          \"locked\": true,\n          \"note\": \"房门反锁\"\n        }\n      ]\n    },\n    {\n      \"id\": \"char_b\",\n      \"name\": \"角色B\",\n      \"color\": \"#ff6f91\",\n      \"role\": \"主要角色\",\n      \"blocks\": [\n        {\n          \"id\": \"b_sleep\",\n          \"start\": \"00:00\",\n          \"end\": \"07:00\",\n          \"room\": \"客房\",\n          \"action\": \"睡觉\",\n          \"noise\": 5,\n          \"door\": \"closed\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"b_wash\",\n          \"start\": \"07:00\",\n          \"end\": \"08:30\",\n          \"room\": \"主卫\",\n          \"action\": \"洗漱 / 化妆\",\n          \"noise\": 20,\n          \"door\": \"closed\",\n          \"locked\": true,\n          \"note\": \"吹风机声\"\n        },\n        {\n          \"id\": \"b_breakfast\",\n          \"start\": \"08:30\",\n          \"end\": \"09:30\",\n          \"room\": \"餐厅\",\n          \"action\": \"吃早饭\",\n          \"noise\": 20,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"b_work\",\n          \"start\": \"09:30\",\n          \"end\": \"12:00\",\n          \"room\": \"书房\",\n          \"action\": \"处理工作 / 上网\",\n          \"noise\": 15,\n          \"door\": \"closed\",\n          \"locked\": false,\n          \"note\": \"键盘声，不太注意客厅\"\n        },\n        {\n          \"id\": \"b_lunch\",\n          \"start\": \"12:00\",\n          \"end\": \"13:30\",\n          \"room\": \"餐厅\",\n          \"action\": \"吃午饭\",\n          \"noise\": 25,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"b_rest\",\n          \"start\": \"13:30\",\n          \"end\": \"16:30\",\n          \"room\": \"客房\",\n          \"action\": \"午睡\",\n          \"noise\": 5,\n          \"door\": \"closed\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"b_chores\",\n          \"start\": \"16:30\",\n          \"end\": \"19:00\",\n          \"room\": \"客厅\",\n          \"action\": \"收拾屋子 / 看综艺\",\n          \"noise\": 35,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"音乐声\"\n        },\n        {\n          \"id\": \"b_dinner\",\n          \"start\": \"19:00\",\n          \"end\": \"20:30\",\n          \"room\": \"餐厅\",\n          \"action\": \"吃晚饭\",\n          \"noise\": 25,\n          \"door\": \"open\",\n          \"locked\": false,\n          \"note\": \"\"\n        },\n        {\n          \"id\": \"b_shower\",\n          \"start\": \"20:30\",\n          \"end\": \"21:30\",\n          \"room\": \"主卫\",\n          \"action\": \"洗澡\",\n          \"noise\": 55,\n          \"door\": \"closed\",\n          \"locked\": true,\n          \"note\": \"持续水声\"\n        },\n        {\n          \"id\": \"b_night\",\n          \"start\": \"21:30\",\n          \"end\": \"24:00\",\n          \"room\": \"客房\",\n          \"action\": \"刷手机 / 准备睡\",\n          \"noise\": 5,\n          \"door\": \"closed\",\n          \"locked\": false,\n          \"note\": \"\"\n        }\n      ]\n    }\n  ]\n}",
+                "prompt": "【多角色作息 · 动静调度台】\n以下内容由程序计算，是当前场景的硬事实，不要自行改时间、改位置或补写不存在的日程。\n\n当前时间：{{time}}\n回合推进：{{step}}\n当前动静：{{noise}}\n当前在场：{{present}}\n\n角色作息快照：\n{{char_schedules}}\n\n即将触发：\n{{upcoming_events}}\n\n当前位置 / 日程偏差：\n{{deviations}}\n\n写作要求：\n1. 当前时段正在发生的事必须体现在正文里：角色在应在的位置做对应的事；到了切换时间再出场、离场或换房间，不要无故瞬移。\n2. 角色可以临时改变计划，但必须写出原因；改动后的安排视为新的作息，不要嘴上说去厨房、下一段人还在卧室。\n3. 还没到时间的未来日程属于幕后安排，不要提前剧透；只有角色主动说出来或剧情明确揭示时才能让玩家知道。\n4. 动静值和门状态会影响角色听见什么：听不到的角色不能对相关内容作出反应，不能把隔壁的动静当成自己看见的。\n5. 实际位置和日程冲突时，按“偏差”里给出的原因演，不要当作没发生。\n6. 只写剧情正文和角色对话，不要输出时间轴 JSON、控件字段或系统说明。",
+                "sendTriggers": [
+                    {
+                        "id": "sched_noise_peak",
+                        "field": "noise",
+                        "op": ">=",
+                        "value": 55,
+                        "enabled": true,
+                        "auto": true,
+                        "prompt": "【作息调度台 · 动静阈值】{{widgetLabel}} 的当前动静峰值到了 {{value}}（阈值 {{threshold}}）。本轮必须让附近角色对这个动静做出与位置相符的反应：听见的人可以停下手里的动作、皱眉、朝声源看或问一句；隔着关门的角色只能觉得「隐约有声音」，不能知道具体发生了什么。"
+                    }
+                ],
+                "thresholds": [
+                    {
+                        "id": "sched_noise_peak",
+                        "field": "noise",
+                        "op": ">=",
+                        "value": 55,
+                        "enabled": true,
+                        "auto": true,
+                        "prompt": "【作息调度台 · 动静阈值】{{widgetLabel}} 的当前动静峰值到了 {{value}}（阈值 {{threshold}}）。本轮必须让附近角色对这个动静做出与位置相符的反应：听见的人可以停下手里的动作、皱眉、朝声源看或问一句；隔着关门的角色只能觉得「隐约有声音」，不能知道具体发生了什么。"
+                    }
+                ]
+            }
+        }
+    ]
+};
+});
+
+__def("engine/widgetRegistry.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 控件类型的统一运行时视图（P2 · 前后端同源）
+// 类型清单 / 行为类别 kind / 默认值 / 世界生成说明都来自 engine/widget-spec.js——
+// 它由 yanyuantai 扩展的 build/build-widget-spec.mjs 从 src/widgets/definitions.js 生成，
+// 请勿手改 widget-spec.js。本文件只负责把它整理成查询函数，供 hud.js / ruleEngine.js / prompt-presets.js 使用。
+
+const spec = require('./widget-spec');
+
+const TYPES = Array.isArray(spec && spec.types) ? spec.types : [];
+const BY_TYPE = new Map();
+for (const def of TYPES) {
+    if (!def || !def.type) continue;
+    BY_TYPE.set(String(def.type).toLowerCase(), def);
+}
+const WIDGET_TYPES = new Set(BY_TYPE.keys());
+
+/** 类型定义（未知类型返回 null） */
+function widgetTypeDef(type) {
+    return BY_TYPE.get(String(type || '').toLowerCase()) || null;
+}
+
+/** 行为类别：meter / stat_block / counter / timer / list / inventory_grid / homemap / nodemap / rules / pairstage / schedule；未知返回 '' */
+function widgetKind(type) {
+    const def = widgetTypeDef(type);
+    return def ? String(def.kind || '') : '';
+}
+
+/** 是否数值仪表类控件（value / max / dangerBelow） */
+function isMeterType(type) {
+    return widgetKind(type) === 'meter';
+}
+
+/** 某个 kind 下的全部类型键（按 order 升序） */
+function widgetTypesOfKind(kind) {
+    return TYPES
+        .filter(t => t && t.kind === kind)
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+        .map(t => t.type);
+}
+
+/** 世界生成支持的类型（spec 里带 worldgen 字段的，按 order 升序） */
+function worldgenTypes() {
+    return TYPES
+        .filter(t => t && t.worldgen)
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+}
+
+module.exports = {
+    SPEC_VERSION: Number(spec && spec.version) || 0,
+    WIDGET_TYPES,
+    widgetTypeDef,
+    widgetKind,
+    isMeterType,
+    widgetTypesOfKind,
+    worldgenTypes,
+};
 });
 
 __def("engine/world.js", function (module, exports, require, __dirname, Buffer) {

@@ -8,11 +8,14 @@
  *
  * 本地引擎（同源）：build/build-local-engine.mjs 把服务端插件 index.js + engine/ + routes/
  * 逐文件包进 vendor/marinara-engine.local.js；服务端改完跑一次 npm run build 即可。
+ * 控件规格（同源）：build/build-widget-spec.mjs 把 src/widgets/definitions.js 导出成
+ * 服务端 engine/widget-spec.js（先于本地引擎，保证 vendor 里是最新规格）。
  */
 import { existsSync, readFileSync, writeFileSync, watch } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildLocalEngine, resolveEngineDir } from './build-local-engine.mjs';
+import { buildWidgetSpec } from './build-widget-spec.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STYLE_PARTS = ['src/styles/tokens.css', 'src/styles/legacy.css', 'src/styles/skin.css'];
@@ -45,6 +48,7 @@ function buildEngine() {
         return;
     }
     try {
+        buildWidgetSpec({ engineDir: dir });
         buildLocalEngine({ engineDir: dir });
     } catch (err) {
         console.error('[build] 本地引擎构建失败：' + (err && err.message ? err.message : err));
