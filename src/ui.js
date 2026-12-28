@@ -1,13 +1,13 @@
 import { esc } from './core/dom.js';
 import { renderWorldPanel, renderPartyPanel, renderStagePanel, renderDirectorPanel, renderArchivePanel, renderLogPanel, renderLlmLogEntries } from './panels.js';
 import { zhState, zhDifficulty, zhWeather, zhPool, zhCondition, zhRulesetName } from './zh.js';
-import { renderHudHomeMap, defaultHudHomeMapJson, DEFAULT_HUD_HOME_MAP_PROMPT, DEFAULT_NODEMAP_PROMPT, homemapWidget, nodemapWidget, applyHudHomeMapSize } from './hudmap.js';
+import { renderHudHomeMap, defaultHudHomeMapJson, homemapWidget, nodemapWidget, applyHudHomeMapSize } from './hudmap.js';
 import { defaultRuleConfigJson, hostRuleExampleJson, isThresholdWidgetType, rulesWidget, ruleWidgetStatus, replyRuleExampleJson, widgetTriggerStatus } from './rules.js';
 import { makeDraggable } from './draggable.js';
 import { PAIR_POSES, pairPoseName, mountPairStage, DEFAULT_PAIR_CFG } from './pairstage.js';
 import { defaultPresetWidgets } from './widget-presets.js';
 import { themeOptionsHtml, applyTheme } from './ui/theme.js';
-import { scheduleBodyHtml, openSchedulePanel, closeSchedulePanel, SCHEDULE_DEFAULT_PROMPT, SCHEDULE_GEN_DEFAULT_PROMPT, SCHEDULE_DEFAULT_CONFIG, scheduleDefaultConfigJson, resolveScheduleCharactersForState, scheduleSnapshot, scheduleDefaultTrigger } from './schedule.js';
+import { scheduleBodyHtml, openSchedulePanel, closeSchedulePanel, SCHEDULE_DEFAULT_PROMPT, SCHEDULE_GEN_DEFAULT_PROMPT, SCHEDULE_DEFAULT_CONFIG, scheduleDefaultConfigJson, resolveScheduleCharactersForState, scheduleSnapshot } from './schedule.js';
 import { registerBuiltinWidgetTypes } from './widgets/builtin.js';
 import { registerWidgetType, getWidgetType, listWidgetTypes, widgetTypeOptions, widgetTypePrompt, widgetTypeDefaults } from './widgets/registry.js';
 

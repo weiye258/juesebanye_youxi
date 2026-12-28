@@ -28,6 +28,8 @@ test('内置 13 种控件类型按 order 注册，下拉选项与旧版一致', 
 test('默认提示词与初始字段由类型定义提供', () => {
     assert.ok(widgetTypePrompt('gauge').includes('风险 / 状态仪表'));
     assert.equal(widgetTypePrompt('no_such_type'), '');
+    assert.equal(getWidgetType('gauge').type, 'gauge');
+    assert.equal(getWidgetType('no_such_type'), null);
     const g = widgetTypeDefaults('gauge', {});
     assert.equal(g.value, 10);
     assert.equal(g.max, 100);
