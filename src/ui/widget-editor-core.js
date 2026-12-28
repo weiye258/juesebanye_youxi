@@ -1,0 +1,299 @@
+// 控件编辑弹窗 · 骨架与开关（ensureEditor 建 DOM + 事件委托、打开编辑/新建、关闭、删除）
+import { makeDraggable } from '../draggable.js';
+import { defaultHudHomeMapJson } from '../hudmap.js';
+import { defaultRuleConfigJson, hostRuleExampleJson, replyRuleExampleJson, isThresholdWidgetType } from '../rules.js';
+import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
+import { getWidgetType, widgetTypeDefaults } from '../widgets/registry.js';
+import { statRowHtml, hmParseConfigText, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea } from '../widgets/editor-fields.js';
+import { wes } from './widget-editor-state.js';
+
+export function createWidgetEditorCore(deps) {
+    const {
+        getLastState, settings, handlers, applyHud, showToast, openScheduleFor,
+        widgetEditorHtml, mapTriggerRowHtml, sendTriggerRowHtml, readMapTriggerRows, readSendTriggerRows, syncMapRow,
+        saveWidgetEditor, refreshWidgetListModal,
+    } = deps;
+
+    function blankWidget(type = 'stat_block') {
+        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [] };
+        Object.assign(w, widgetTypeDefaults(type, { state: getLastState(), settings }));
+        // 未注册的类型（历史数据或第三方卸载后残留）：退回「一个数值块」的兜底形态
+        if (!getWidgetType(type)) {
+            w.stats = [{ name: '数值', value: 50 }];
+            w.valueHints = {};
+        }
+        return w;
+    }
+    function newWidgetId(type) {
+        const base = String(type || 'widget').replace(/[^\w-]+/g, '_');
+        return `${base}_${Date.now().toString(36)}${Math.floor(Math.random() * 90 + 10)}`;
+    }
+    function ensureEditor() {
+        if (wes.editorEl) return wes.editorEl;
+        wes.editorEl = document.createElement('div');
+        wes.editorEl.id = 'mari-wg-editor';
+        wes.editorEl.className = 'mari-wg-editor';
+        wes.editorEl.hidden = true;
+        wes.editorEl.innerHTML = `<div class="mari-wg-editor-card">
+            <div class="mari-wg-editor-head"><b id="mari-wg-editor-title">编辑控件</b><button class="mari-wg-btn" data-wg-ed-close="1" title="关闭">✕</button></div>
+            <div class="mari-wg-editor-body" id="mari-wg-editor-body"></div>
+            <div class="mari-wg-editor-foot">
+                <button class="danger" data-wg-ed-del="1">删除控件</button>
+                <span style="flex:1"></span>
+                <button data-wg-ed-close="1">取消</button>
+                <button class="primary" data-wg-ed-save="1">保存</button>
+            </div>
+        </div>`;
+        document.body.appendChild(wes.editorEl);
+        wes.editorDrag = makeDraggable(wes.editorEl.querySelector('.mari-wg-editor-head'), wes.editorEl.querySelector('.mari-wg-editor-card'), 'mari.winpos.wgeditor');
+        wes.editorEl.addEventListener('click', e => {
+            if (e.target === wes.editorEl || e.target.closest('[data-wg-ed-close]')) { closeWidgetEditor(); return; }
+            if (e.target.closest('[data-wg-ed-save]')) { saveWidgetEditor(); return; }
+            if (e.target.closest('[data-wg-ed-del]')) { deleteWidgetEditor(); return; }
+            if (e.target.closest('[data-hm-peep-add]')) {
+                const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+                const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
+                if (!body || !ta) return;
+                hmSyncPeepTextarea(body);
+                let obj = null;
+                try { obj = JSON.parse(String(ta.value || '')); } catch (_) { obj = null; }
+                if (!obj || typeof obj !== 'object') obj = hmParseConfigText(defaultHudHomeMapJson());
+                if (!Array.isArray(obj.peepPoints)) obj.peepPoints = [];
+                const rooms = Array.isArray(obj.rooms) ? obj.rooms : [];
+                const from = (rooms[0] && rooms[0].id) || '';
+                const to = (rooms[1] && rooms[1].id) || from;
+                let id = `peep_${Date.now().toString(36)}`, n = 2;
+                while (obj.peepPoints.some(p => p && String(p.id || '') === id)) id = `peep_${Date.now().toString(36)}_${n++}`;
+                obj.peepPoints.push({ id, name: '新窥视点', from, to, via: '门缝', level: 'partial', parts: [], visible: '', clarity: 0.5, sound: '', x: 0, y: 0 });
+                ta.value = JSON.stringify(obj, null, 2);
+                hmSyncPeepEditorFromTextarea(body);
+                return;
+            }
+            const delPeep = e.target.closest('[data-hm-peep-del]');
+            if (delPeep) {
+                const row = delPeep.closest('[data-hm-peep-row]');
+                if (row) row.remove();
+                const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+                hmSyncPeepTextarea(body);
+                hmSyncPeepEditorFromTextarea(body);
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-fillschedule]')) {
+                const ta = wes.editorEl.querySelector('[data-wg-field="scheduleConfig"]');
+                if (ta) ta.value = JSON.stringify(resolveScheduleCharactersForState(SCHEDULE_DEFAULT_CONFIG, getLastState()), null, 2);
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-openschedule]')) {
+                const wid = wes.editorEl.dataset.wid;
+                closeWidgetEditor();
+                if (wid) openScheduleFor(wid);
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-fillmap]')) {
+                const ta = wes.editorEl.querySelector('[data-wg-field="homeMapConfig"]');
+                if (ta) ta.value = defaultHudHomeMapJson();
+                hmSyncPeepEditorFromTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-fillrules]')) {
+                const ta = wes.editorEl.querySelector('[data-wg-field="ruleConfig"]');
+                const gameMode = !!(getLastState() && getLastState().mode === 'game');
+                if (ta) ta.value = gameMode ? hostRuleExampleJson() : defaultRuleConfigJson();
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-addreply]')) {
+                const ta = wes.editorEl.querySelector('[data-wg-field="ruleConfig"]');
+                if (ta) {
+                    let obj = null;
+                    try { obj = JSON.parse(ta.value || '{}'); } catch (_) { obj = null; }
+                    if (!obj || !Array.isArray(obj.rules)) {
+                        try { obj = JSON.parse(defaultRuleConfigJson()); } catch (_) { obj = { version: 1, rules: [] }; }
+                    }
+                    let rule = JSON.parse(replyRuleExampleJson());
+                    let id = rule.id, n = 2;
+                    while (obj.rules.some(r => r && String(r.id || '') === id)) id = `${rule.id}_${n++}`;
+                    rule.id = id;
+                    obj.rules.push(rule);
+                    ta.value = JSON.stringify(obj, null, 2);
+                    showToast('已追加发送触发器示例规则：改 when.widget / 绑定角色 / 阈值 / 提示词即可');
+                }
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-addmap]')) {
+                const box = wes.editorEl.querySelector('.mari-wg-ed-thrs-map');
+                if (box) {
+                    const hint = box.querySelector('.mari-hint');
+                    if (hint) hint.remove();
+                    box.insertAdjacentHTML('beforeend', mapTriggerRowHtml({ type: wes.editorEl.dataset.wtype || 'gauge' }, {}));
+                }
+                return;
+            }
+            if (e.target.closest('[data-wg-ed-addsend]')) {
+                const box = wes.editorEl.querySelector('.mari-wg-ed-thrs-send');
+                if (box) {
+                    const hint = box.querySelector('.mari-hint');
+                    if (hint) hint.remove();
+                    box.insertAdjacentHTML('beforeend', sendTriggerRowHtml({ type: wes.editorEl.dataset.wtype || 'gauge' }, {}));
+                }
+                return;
+            }
+            const delmap = e.target.closest('[data-wg-ed-delmap]');
+            if (delmap) { const row = delmap.closest('[data-map-row]'); if (row) row.remove(); return; }
+            const delsend = e.target.closest('[data-wg-ed-delsend]');
+            if (delsend) { const row = delsend.closest('[data-send-row]'); if (row) row.remove(); return; }
+            if (e.target.closest('[data-wg-ed-addstat]')) {
+                const box = wes.editorEl.querySelector('.mari-wg-ed-stats');
+                if (box) box.insertAdjacentHTML('beforeend', statRowHtml('', ''));
+                return;
+            }
+            const del = e.target.closest('[data-wg-ed-delstat]');
+            if (del) { const row = del.closest('.mari-wg-ed-stat'); if (row) row.remove(); }
+        });
+        wes.editorEl.addEventListener('input', e => {
+            const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+            if (!body) return;
+            if (e.target && e.target.matches && e.target.matches('[data-wg-field="homeMapConfig"]')) {
+                hmSyncPeepEditorFromTextarea(body);
+                return;
+            }
+            const pf = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
+            if (pf) {
+                hmSyncPeepTextarea(body);
+                const row = pf.closest('[data-hm-peep-row]');
+                const nameEl = row && row.querySelector('[data-hm-peep="name"]');
+                const titleEl = row && row.querySelector('[data-hm-peep-title]');
+                if (nameEl && titleEl) titleEl.textContent = nameEl.value || '窥视点';
+            }
+        });
+        wes.editorEl.addEventListener('change', e => {
+            const hmPeepField = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
+            if (hmPeepField) {
+                hmSyncPeepTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                return;
+            }
+            const mapField = e.target.closest('[data-map-field]');
+            if (mapField) {
+                const row = mapField.closest('[data-map-row]');
+                if (row) { syncMapRow(row); return; }
+            }
+            const sel = e.target.closest('[data-wg-type]');
+            if (!sel || wes.editorEl.dataset.isNew !== '1') return;
+            const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+            const fieldVal = k => {
+                const inp = body.querySelector(`[data-wg-field="${k}"]`);
+                return inp ? String(inp.value || '').trim() : '';
+            };
+            const prevLabel = fieldVal('label');
+            const prevIcon = fieldVal('icon');
+            const prevPos = fieldVal('position');
+            const prevAccent = fieldVal('accent');
+            const prevPrompt = fieldVal('prompt');
+            const prevType = wes.editorEl.dataset.wtype || 'stat_block';
+            const prevBlank = blankWidget(prevType);
+            const nextType = sel.value;
+            let draft = blankWidget(nextType);
+            // 只保留用户在上一类型里真正改过的字段；切换类型时不要把上一类型的默认标题 / 图标 / 默认提示词盖到新类型上
+            if (prevLabel && prevLabel !== prevBlank.label) draft.label = prevLabel;
+            if (prevIcon && prevIcon !== prevBlank.icon) draft.icon = prevIcon;
+            if (prevPos && prevPos !== prevBlank.position) draft.position = prevPos;
+            if (prevAccent && prevAccent !== prevBlank.accent) draft.accent = prevAccent;
+            if (prevPrompt && prevPrompt !== prevBlank.prompt) draft.prompt = prevPrompt;
+            // 只有旧类型本身支持阈值触发时才沿用旧表单里的触发行，否则保留新类型的默认示例触发
+            if (isThresholdWidgetType(prevType)) {
+                draft.mapTriggers = readMapTriggerRows(body);
+                draft.sendTriggers = readSendTriggerRows(body);
+                draft.thresholds = draft.sendTriggers;
+            }
+            wes.editorEl.dataset.wtype = nextType;
+            body.innerHTML = widgetEditorHtml(draft, true, wes.editorEl.dataset.scope === 'preset' ? 'preset' : 'chat');
+        });
+        return wes.editorEl;
+    }
+
+    function presetWidgetList() {
+        if (!Array.isArray(settings.presetWidgets)) settings.presetWidgets = [];
+        return settings.presetWidgets;
+    }
+    function openWidgetEditor(id, scope = 'chat') {
+        if (!settings.enabled) return;
+        const isPreset = scope === 'preset';
+        if (!isPreset && !getLastState()) return;
+        const list = isPreset ? presetWidgetList() : ((getLastState().hud && getLastState().hud.widgets) || []);
+        const w = list.find(x => x.id === id);
+        if (!w) return;
+        const ed = ensureEditor();
+        ed.dataset.wid = id;
+        ed.dataset.scope = isPreset ? 'preset' : 'chat';
+        ed.dataset.isNew = '0';
+        ed.dataset.wtype = w.type;
+        ed.hidden = false;
+        const delBtn = ed.querySelector('[data-wg-ed-del]');
+        if (delBtn) delBtn.style.display = '';
+        ed.querySelector('#mari-wg-editor-title').textContent = `${isPreset ? '编辑预置控件' : '编辑控件'} · ${w.label || w.id}`;
+        ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(w, false, scope);
+        if (wes.editorDrag) wes.editorDrag.restore();
+    }
+    function openNewWidgetEditor(type = 'stat_block', scope = 'chat') {
+        const isPreset = scope === 'preset';
+        if (!settings.enabled || (!isPreset && !getLastState())) return;
+        const ed = ensureEditor();
+        ed.dataset.wid = '';
+        ed.dataset.scope = isPreset ? 'preset' : 'chat';
+        ed.dataset.isNew = '1';
+        ed.dataset.wtype = type;
+        ed.hidden = false;
+        const delBtn = ed.querySelector('[data-wg-ed-del]');
+        if (delBtn) delBtn.style.display = 'none';
+        ed.querySelector('#mari-wg-editor-title').textContent = isPreset ? '新增预置 HUD 控件' : '新增 HUD 控件';
+        ed.querySelector('#mari-wg-editor-body').innerHTML = widgetEditorHtml(blankWidget(type), true, scope);
+        if (wes.editorDrag) wes.editorDrag.restore();
+    }
+    function closeWidgetEditor() {
+        if (!wes.editorEl) return;
+        wes.editorEl.hidden = true;
+        wes.editorEl.dataset.wid = '';
+        wes.editorEl.dataset.isNew = '0';
+        wes.editorEl.dataset.scope = '';
+    }
+
+    async function deleteWidgetEditor() {
+        const id = wes.editorEl && wes.editorEl.dataset.wid;
+        const scope = wes.editorEl && wes.editorEl.dataset.scope === 'preset' ? 'preset' : 'chat';
+        if (!id) return;
+        if (scope === 'preset') {
+            const next = presetWidgetList().filter(w => w.id !== id);
+            closeWidgetEditor();
+            try {
+                if (handlers.savePresetWidgets) await handlers.savePresetWidgets(next);
+                showToast('预置控件已删除（创建世界时也不会再出现）');
+            } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
+            return;
+        }
+        if (!getLastState()) return;
+        const all = (getLastState().hud && getLastState().hud.widgets) || [];
+        const removed = all.find(w => w.id === id);
+        const next = all.filter(w => w.id !== id);
+        if (removed && removed.type === 'homemap' && next.some(w => w && w.type === 'rules') && (!getLastState() || getLastState().mode !== 'game')) {
+            showToast('扮演模式的事件规则依赖家庭户型图，请先删除事件规则控件再删户型图（或切到主持模式后删除）');
+            return;
+        }
+        closeWidgetEditor();
+        try {
+            if (handlers.saveWidgets) await handlers.saveWidgets(next);
+            refreshWidgetListModal();
+            // 删掉地图类控件后关掉旧的兼容开关，避免又被旧逻辑重新显示出来
+            if (removed && (removed.type === 'homemap' || removed.type === 'nodemap' || removed.type === 'rules')) {
+                const flagKey = removed.type === 'homemap' ? 'hudHomeMap' : removed.type === 'nodemap' ? 'hudNodeMap' : 'hudRuleEngine';
+                if (settings[flagKey] !== false) {
+                    settings[flagKey] = false;
+                    await handlers.saveSettings();
+                    if (getLastState()) applyHud(getLastState());
+                    if (handlers.refreshGameUI) handlers.refreshGameUI();
+                }
+            }
+            showToast('控件和它的提示词已删除');
+        } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
+    }
+
+    return { blankWidget, newWidgetId, presetWidgetList, openWidgetEditor, openNewWidgetEditor, closeWidgetEditor, deleteWidgetEditor };
+}
