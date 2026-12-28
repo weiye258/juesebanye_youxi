@@ -3,6 +3,8 @@
 const rulesets = require('./rulesets');
 const stateUtil = require('./state');
 const hud = require('./hud');
+const perception = require('./perception');
+const ruleEngine = require('./ruleEngine');
 const presets = require('./prompt-presets');
 
 // 所有大段提示词都从 prompt-presets.js 读取（默认中文；设置页可改、可落盘、立即生效）。
@@ -33,7 +35,8 @@ function ratingBlock(state) {
 }
 
 function trackerTagLines(state = {}) {
-    const lines = [P('trackerTagLinesBase')];
+    // HUD 控件更新标签单独成项（设置页「HUD 控件」分组可改），这里拼回每回合的追踪标签里。
+    const lines = [P('trackerTagLinesBase'), P('widgetTagLines')];
     lines.push(state && state.autoChoices === false ? P('choicesOptionalLine') : P('choicesTagLine'));
     lines.push(P('sessionEndLine'));
     return lines.join('\n');
@@ -83,11 +86,17 @@ function bagLines(state) {
 }
 
 // 在场角色 / 关系追踪块（Character Tracker + Relationship Tracker）
-function charsBlock(state) {
+function charsBlock(state, opts = {}) {
     const chars = Array.isArray(state.hud.chars) ? state.hud.chars : [];
     const present = chars.filter(c => c.present !== false);
     if (!present.length) return '';
+    const viewer = opts && opts.viewer ? String(opts.viewer) : '';
+    const detailNames = Array.isArray(opts && opts.sceneDetailNames) ? opts.sceneDetailNames.map(String) : null;
     return present.map(c => {
+        // 单角色视角：只给当前生成角色自己的完整信息；同场旁白视角：只给当前房间在场 NPC 的详细信息。
+        // 不在场 / 其他角色的内心、备注、好感等私密数据不能进提示词，只保留名字。
+        if (viewer && c.name !== viewer) return `- ${c.name}`;
+        if (!viewer && detailNames && !detailNames.includes(String(c.name))) return `- ${c.name}`;
         const bits = [];
         if (c.stage) bits.push(`关系：${c.stage}`);
         bits.push(`好感 ${Number(c.affection) || 0}/100`);
@@ -155,11 +164,12 @@ ${P('roleplayGroupNote')}`);
     return parts.join('\n\n');
 }
 
-function buildTurnPrompt(state, mode) {
+function buildTurnPrompt(state, mode, opts = {}) {
     const ruleset = rulesets.getRuleset(state);
     const a = state.active;
     const w = state.world;
-    const chars = charsBlock(state);
+    const viewer = opts && opts.viewer ? String(opts.viewer) : '';
+    const chars = charsBlock(state, opts);
     const widgets = hud.widgetPromptLines(state).join('\n');
     const quests = questBlock(state);
     const map = mapBlock(state);
@@ -171,20 +181,31 @@ function buildTurnPrompt(state, mode) {
             parts.push(`登场的群聊角色：${roster.members.map(m => m.name).join('、')}`);
         }
         parts.push(`场景：${a.location || '未设定'} | ${stateUtil.formatTime(state)} | 天气：${a.weather}`);
+        // 户型物理感知：每个在场角色只看得到 / 听得到自己的那部分；没有感知到的内容不能知道。
+        // 单角色生成（只以 X 的身份回复）时只注入 X 自己的感知，不泄露别人的位置 / 感知。
+        const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
+        if (perceptionBlock) parts.push(perceptionBlock);
+        const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
+        if (ruleEventsBlock) parts.push(ruleEventsBlock);
         if (chars) parts.push(`在场角色（追踪）：\n${chars}`);
-        if (quests) parts.push(`任务：\n${quests}`);
+        if (quests && !viewer && !opts.hideQuests) parts.push(`任务：\n${quests}`);
         if (map) parts.push(`地图（已标出当前位置）：\n${map}`);
         if (widgets) parts.push(`HUD 控件：\n${widgets}`);
-        const whispers = (state.journal && state.journal.whispers) || [];
+        let whispers = (state.journal && state.journal.whispers) || [];
+        if (viewer) whispers = whispers.filter(x => x && (x.target === viewer || x.from === viewer));
+        else if (opts.hideQuests || opts.sceneDetailNames) whispers = [];
         if (whispers.length) {
             parts.push(`私下低语（每条只有被点名的对象知道，不是全群都知道的）：\n${whispers.slice(-6).map(x => `- → ${x.target}: ${String(x.text || '').slice(0, 200)}`).join('\n')}`);
         }
         if (Object.keys(state.hud.trackers || {}).length) parts.push(`追踪表：${JSON.stringify(state.hud.trackers)}`);
-        if (state.stage.sprites && state.stage.sprites.length) parts.push(`舞台立绘：${state.stage.sprites.map(s => `${s.name}（${s.side || 'left'}${s.expression ? `，${s.expression}` : ''}）`).join('；')}`);
+        if (state.stage.sprites && state.stage.sprites.length) {
+            const sprites = viewer ? state.stage.sprites.filter(s => s && s.name === viewer) : state.stage.sprites;
+            if (sprites.length) parts.push(`舞台立绘：${sprites.map(s => `${s.name}（${s.side || 'left'}${s.expression ? `，${s.expression}` : ''}）`).join('；')}`);
+        }
         if (state.director.pushStory) {
             parts.push(state.director.pushStory.style === 'random' ? P('directorPushRandom') : P('directorPushNatural'));
         }
-        if (state.director.secretPlot.enabled && state.director.secretPlot.arc) {
+        if (state.director.secretPlot.enabled && state.director.secretPlot.arc && !opts.hideQuests) {
             parts.push(`隐藏的长期主线（不要揭晓）：${state.director.secretPlot.arc.slice(0, 2000)}`);
         }
         return parts.join('\n\n');
@@ -214,6 +235,8 @@ function buildTurnPrompt(state, mode) {
     if (quests) lines.push(`任务：\n${quests}`);
     if (map) lines.push(`地图（已标出当前位置）：\n${map}`);
     if (widgets) lines.push(`HUD 控件：\n${widgets}`);
+    const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
+    if (ruleEventsBlock) lines.push(ruleEventsBlock);
     const expiredTimers = (state.hud && Array.isArray(state.hud.expiredTimers)) ? state.hud.expiredTimers : [];
     if (expiredTimers.length) {
         lines.push(`刚走完的倒计时（时机已到——本回合把后果演出来，然后按剧情让计时器停下或重新计时）：\n${expiredTimers.slice(-6).map(t => `- ${t.label || t.id}`).join('\n')}`);

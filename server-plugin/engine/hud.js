@@ -4,7 +4,7 @@
 // progress_bar / gauge / relationship_meter / counter / stat_block / list / timer
 // 数据由世界生成写入、由 AI 回复里的 [widget: ...] 指令更新、玩家也可以在面板里手改。
 
-const WIDGET_TYPES = new Set(['progress_bar', 'gauge', 'relationship_meter', 'counter', 'stat_block', 'list', 'timer', 'inventory_grid']);
+const WIDGET_TYPES = new Set(['progress_bar', 'gauge', 'relationship_meter', 'counter', 'stat_block', 'list', 'timer', 'inventory_grid', 'homemap', 'nodemap', 'rules', 'pairstage']);
 
 function num(v, fallback = null) {
     if (v == null || v === '') return fallback;
@@ -50,7 +50,73 @@ function normalizeWidget(raw, idx = 0) {
         categories: [],
         contents: [],
         valueHints: {},
+        // 每个控件自己的「提示词」：会跟着控件一起进入模型提示词；控件删除后对应提示词也会一起消失
+        prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
+        // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
+        boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
+        // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
+        thresholds: [],
     };
+    const thresholdsRaw = pick('thresholds');
+    const sendRaw = Array.isArray(pick('sendTriggers')) ? pick('sendTriggers') : thresholdsRaw;
+    const mapRaw = Array.isArray(pick('mapTriggers')) ? pick('mapTriggers') : [];
+    const normTrigger = (t, i, kind) => {
+        if (!t || typeof t !== 'object') return null;
+        const value = num(t.value, null);
+        if (value == null) return null;
+        let op = String(t.op == null ? '>=' : t.op).trim();
+        if (op === '=') op = '==';
+        if (!['>', '>=', '<', '<=', '==', '!='].includes(op)) op = '>=';
+        const base = {
+            id: String(t.id || `thr_${kind}_${i + 1}`).slice(0, 40),
+            field: String(t.field || '').slice(0, 60),
+            op, value, enabled: t.enabled !== false,
+        };
+        if (kind === 'map') {
+            const action = ['move_to_peep', 'move_to_room', 'set_widget'].includes(String(t.action || '')) ? String(t.action) : 'move_to_peep';
+            const whoMode = ['nearest', 'bound', 'name', 'all'].includes(String(t.whoMode || '')) ? String(t.whoMode) : 'nearest';
+            const setOp = ['add', 'sub', 'set'].includes(String(t.setOp || '')) ? String(t.setOp) : 'add';
+            return Object.assign(base, {
+                action, whoMode,
+                whoName: String(t.whoName || '').slice(0, 60),
+                room: String(t.room || '').slice(0, 40),
+                setWidget: String(t.setWidget || '').slice(0, 80),
+                setOp, setValue: num(t.setValue, 0) || 0,
+            });
+        }
+        return Object.assign(base, {
+            prompt: String(t.prompt == null ? '' : t.prompt).slice(0, 2000),
+            auto: t.auto !== false,
+        });
+    };
+    w.mapTriggers = Array.isArray(mapRaw) ? mapRaw.slice(0, 12).map((t, i) => normTrigger(t, i, 'map')).filter(Boolean) : [];
+    w.sendTriggers = Array.isArray(sendRaw) ? sendRaw.slice(0, 12).map((t, i) => normTrigger(t, i, 'send')).filter(t => t && String(t.prompt || '').trim()) : [];
+    // 兼容旧字段 thresholds（现在等价于 sendTriggers）
+    w.thresholds = w.sendTriggers;
+    if (type === 'homemap') {
+        let hm = pick('homeMapConfig');
+        if (hm && typeof hm === 'object') {
+            try { hm = JSON.stringify(hm); } catch (_) { hm = ''; }
+        }
+        w.homeMapConfig = String(hm || '').slice(0, 30000);
+    }
+    if (type === 'rules') {
+        let rc = pick('ruleConfig');
+        if (rc && typeof rc === 'object') {
+            try { rc = JSON.stringify(rc); } catch (_) { rc = ''; }
+        }
+        w.ruleConfig = String(rc || '').slice(0, 40000);
+        w.mapWidgetId = String(pick('mapWidgetId') || '').slice(0, 60);
+    }
+    if (type === 'pairstage') {
+        // 简易 2D 双人姿势舞台：只存角色名与姿势预设，画面由前端 Canvas 本地绘制
+        w.actorA = String(pick('actorA') || '').slice(0, 40);
+        w.actorB = String(pick('actorB') || '').slice(0, 40);
+        w.pose = String(pick('pose') || 'standing_holding').slice(0, 60);
+        w.poseLabel = String(pick('poseLabel') || '').slice(0, 40);
+        w.icon = w.icon || '🎎';
+        w.position = 'hud_left';
+    }
     const hints = pick('valueHints');
     if (hints && typeof hints === 'object' && !Array.isArray(hints)) {
         for (const [k, v] of Object.entries(hints).slice(0, 16)) {
@@ -105,6 +171,10 @@ function widgetBrief(w) {
     if (w.type === 'timer') return `${Math.max(0, Number(w.seconds) || 0)} 秒${w.running ? '（计时中）' : ''}`;
     if (w.type === 'counter') return String(w.count ?? 0);
     if (w.type === 'inventory_grid') return (w.contents || []).map(c => `${c.name}${c.quantity > 1 ? `×${c.quantity}` : ''}`).join('、') || '（空）';
+    if (w.type === 'homemap') return '半景家庭户型图';
+    if (w.type === 'nodemap') return '节点地图（当前区域地点节点与连线）';
+    if (w.type === 'rules') return '事件规则插件（阈值触发器，后台执行；HUD 只显示触发状态与进度，不接收 [widget] 更新；支持地图动作、改控件、注入事件与绑定角色主动回复）';
+    if (w.type === 'pairstage') return `双人姿势（${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}）`;
     return String(w.value ?? '');
 }
 
@@ -112,6 +182,30 @@ function widgetPromptLines(state) {
     const widgets = (state.hud.widgets || []);
     if (!widgets.length) return [];
     const lines = widgets.map(w => {
+        if (!w || w.type === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
+        if (w.type === 'pairstage') {
+            const line = `- [${w.id}] ${w.icon || '🎎'}${w.label} (pairstage) = 双人姿势舞台（展示中：${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}，由玩家在控件里手动切换，不需要更新这个控件）`;
+            const customPrompt = String(w.prompt || '').trim();
+            return customPrompt ? `${line} | 提示词：${customPrompt}` : line;
+        }
+        const customPrompt = String(w.prompt || '').trim();
+        if (w.type === 'nodemap') {
+            let desc = `- [${w.id}] ${w.icon || '🗺'}${w.label} (nodemap) = 节点地图（左上角地点节点与连线）`;
+            desc += ` | 用 [map_update: new_location="地点名", connected_to="相邻地点", node_emoji="📍", description="一句话"] 补全/连接当前区域的地点`;
+            if (customPrompt) desc += ` | 提示词：${customPrompt}`;
+            return desc;
+        }
+        if (w.type === 'homemap') {
+            let rooms = [];
+            try {
+                const cfg = JSON.parse(w.homeMapConfig || '{}');
+                rooms = (Array.isArray(cfg.rooms) ? cfg.rooms : []).map(r => r && r.name).filter(Boolean);
+            } catch (_) { /* 配置为空或格式不对时用通用说明 */ }
+            let desc = `- [${w.id}] ${w.icon || '🏠'}${w.label} (homemap) = 半景家庭户型图${rooms.length ? `（房间：${rooms.join('、')}）` : ''}`;
+            desc += ` | 用 [char: who="角色名", location="房间名"] 更新其他角色所在房间；用 [time: location="房间名"] 切换玩家当前所在地点`;
+            if (customPrompt) desc += ` | 提示词：${customPrompt}`;
+            return desc;
+        }
         let desc = `- [${w.id}] ${w.icon || ''}${w.label} (${w.type}) = ${widgetBrief(w)}`;
         if (w.type === 'relationship_meter' && Array.isArray(w.milestones) && w.milestones.length) {
             desc += ` | 里程碑：${w.milestones.map(m => `${m.at}=${m.label}`).join(' / ')}（达到阈值自动显示当前阶段）`;
@@ -131,8 +225,9 @@ function widgetPromptLines(state) {
         if (w.type === 'timer') desc += ` | 用 [widget: ${w.id}, running: true, seconds: 60] 开始/重置倒计时，running: false 暂停；归零后系统会提示你`;
         if (w.type === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
         if (w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
+        if (customPrompt) desc += ` | 提示词：${customPrompt}`;
         return desc;
-    });
+    }).filter(Boolean);
     return lines;
 }
 

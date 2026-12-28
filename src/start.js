@@ -1,5 +1,6 @@
 // 开局「开始游戏」全屏画面（对齐 Marinara 原版 Start Game 准备界面）：
 // 世界生成完 / 新聊天打开时出现，只给玩家一个按钮：点一下自动生成开场场景（主持人第一段叙事 + 场景图 / 人物头像）。
+import { makeDraggable } from './draggable.js';
 
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -53,15 +54,19 @@ export function showStartScreen(state, opts = {}) {
         <div class="mari-start-hint">点一下就行：自动生成开场场景（主持人的第一段叙事，并配好场景图与人物头像），不需要你先开口。</div>
         <div class="mari-start-foot">
             <button type="button" class="mari-start-link" data-start-skip>跳过开场，我自己先开口</button>
+            <button type="button" class="mari-start-link" data-start-widgets>🧩 HUD 控件提示词（开局前可看可改）</button>
             <button type="button" class="mari-start-link" data-start-presets>🎛 提示词预设（开场前可改，马上生效）</button>
         </div>
     </div>`;
     document.body.appendChild(root);
+    makeDraggable(root.querySelector('.mari-start-title'), root.querySelector('.mari-start-card'), 'mari.winpos.start').restore();
 
     const goBtn = root.querySelector('[data-start-go]');
     const skipBtn = root.querySelector('[data-start-skip]');
     const presetsBtn = root.querySelector('[data-start-presets]');
+    const widgetsBtn = root.querySelector('[data-start-widgets]');
     if (presetsBtn) presetsBtn.addEventListener('click', () => { if (opts.onOpenPresets) opts.onOpenPresets(); });
+    if (widgetsBtn) widgetsBtn.addEventListener('click', () => { if (opts.onOpenWidgets) opts.onOpenWidgets(); });
     goBtn.addEventListener('click', async () => {
         goBtn.disabled = true;
         skipBtn.disabled = true;

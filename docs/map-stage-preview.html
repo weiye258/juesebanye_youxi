@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>地图舞台预览</title>
+<style>
+html, body { margin: 0; padding: 0; background: radial-gradient(circle at 30% 10%, #2a1626 0%, #0c0a12 58%, #050508 100%); }
+body { min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+.stage-wrap { width: 1080px; padding: 26px; box-sizing: border-box; color: #ffe6ef; }
+.stage-wrap .mari-hud-homemap { width: 100%; max-width: 100%; }
+.stage-wrap .mari-hm-card { background: rgba(10, 9, 15, 0.88); border: 1px solid rgba(255, 170, 205, 0.26); border-radius: 18px; padding: 10px 12px 8px; box-shadow: 0 30px 90px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.04) inset; backdrop-filter: none; }
+.stage-wrap .mari-hm-head { padding: 2px 5px 8px; }
+.stage-wrap .mari-hm-head b { font-size: 17px; color: #ffe0ec; }
+.stage-wrap .mari-hm-head span { font-size: 11.5px; opacity: .62; }
+.stage-wrap .mari-hm-fullbtn { width: 26px; height: 22px; font-size: 14px; }
+.stage-wrap .mari-hm-foot { font-size: 11.5px; padding: 7px 6px 2px; opacity: .86; gap: 10px; }
+.stage-wrap .mari-hm-svg { border-radius: 12px; }
+/* HUD 家庭户型图插件（半景） */
+.mari-hud-homemap { width: 232px; max-width: 100%; }
+.mari-hm-card {
+    position: relative;
+    background: rgba(12, 12, 18, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 5px 6px 4px;
+    backdrop-filter: blur(6px);
+    box-sizing: border-box;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+.mari-hm-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 1px 3px 4px; flex: none; }
+.mari-hm-head b { font-size: 10.5px; color: #ffd0e2; white-space: nowrap; flex: none; }
+.mari-hm-head span { font-size: 8.5px; opacity: 0.62; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.mari-hm-fullbtn { flex: none; width: 19px; height: 17px; padding: 0; margin: 0 0 0 2px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.18); border-radius: 4px; background: rgba(12,12,18,.72); color: rgba(255,255,255,.86); font-size: 11px; line-height: 1; cursor: pointer; }
+.mari-hm-fullbtn:hover { border-color: #ff8ab5; color: #fff; }
+.mari-hm-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; }
+.mari-hm-svg { display: block; width: 100%; height: auto; aspect-ratio: 300 / 196; border-radius: 8px; }
+.mari-hm-peep { cursor: help; }
+.mari-hm-peep circle { filter: drop-shadow(0 0 2px rgba(255,138,181,.45)); }
+[data-hm-resized="1"] .mari-hm-svg { height: 100%; }
+.mari-hm-resize { position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; z-index: 4; opacity: .62; border-bottom-right-radius: 10px; background: linear-gradient(135deg, transparent 0 42%, rgba(255,255,255,.66) 42% 49%, transparent 49% 60%, rgba(255,255,255,.66) 60% 67%, transparent 67% 78%, rgba(255,255,255,.66) 78% 85%, transparent 85%); }
+.mari-hm-resize:hover, .mari-hm-resize:active { opacity: 1; }
+/* 占满屏幕：固定盖住整个视口，地图按比例尽量铺满，退出后还原原来的大小与位置 */
+[data-hm-fullscreen="1"].mari-game-homemap, [data-hm-fullscreen="1"].mari-hud-homemap { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; margin: 0 !important; z-index: 99999 !important; }
+[data-hm-fullscreen="1"] .mari-hm-card { width: 100vw; height: 100vh; border-radius: 0; border: none; background: rgba(9, 10, 16, 0.97); padding: 8px 10px 6px; backdrop-filter: none; }
+[data-hm-fullscreen="1"] .mari-hm-head { padding: 2px 4px 6px; }
+[data-hm-fullscreen="1"] .mari-hm-head b { font-size: 15px; }
+[data-hm-fullscreen="1"] .mari-hm-head span { font-size: 11px; }
+[data-hm-fullscreen="1"] .mari-hm-fullbtn { width: 26px; height: 24px; font-size: 15px; }
+[data-hm-fullscreen="1"] .mari-hm-svg { height: 100%; max-height: 100%; border-radius: 10px; }
+[data-hm-fullscreen="1"] .mari-hm-foot { font-size: 12px; padding: 6px 6px 2px; }
+[data-hm-fullscreen="1"] .mari-hm-resize { display: none; }
+.mari-hm-room-base { fill: rgba(255, 255, 255, 0.045); stroke: rgba(255, 255, 255, 0.24); stroke-width: 1; }
+.mari-hm-room.current .mari-hm-room-base { fill: rgba(224, 90, 138, 0.14); stroke: rgba(255, 138, 181, 0.7); }
+.mari-hm-room text { user-select: none; }
+.mari-hm-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 3px 0; font-size: 9px; opacity: 0.78; }
+.mari-hm-foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mari-hm-foot em { font-style: normal; flex: none; opacity: 0.75; }
+.mari-hm-inject-btn {
+    flex: none;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 138, 181, 0.55);
+    background: rgba(255, 138, 181, 0.16);
+    color: #ffd6e6;
+    font-size: 9px;
+    line-height: 1.35;
+    cursor: pointer;
+    opacity: 1;
+    touch-action: manipulation;
+}
+.mari-hm-inject-btn:hover { background: rgba(255, 138, 181, 0.28); }
+.mari-hm-room[data-mari-hm-room] .mari-hm-room-base { transition: fill .12s, stroke .12s; }
+.mari-hm-room[data-mari-hm-room]:hover .mari-hm-room-base { stroke: rgba(255, 170, 205, 0.75); fill: rgba(255, 138, 181, 0.08); }
+
+
+</style></head>
+<body><div class="stage-wrap"><div class="mari-hud-homemap"><div class="mari-hm-card" data-hm-chat="demo_stage">
+        <div class="mari-hm-head"><b>🏠 家 · 半景大宅</b><span>门缝 / 磨砂 / 半帘 / 镜面 · 漏字越多听得越糊</span><button type="button" class="mari-hm-fullbtn" data-hm-fullscreen-btn="1" title="占满屏幕 / 还原（Esc 退出）">⛶</button></div>
+        <div class="mari-hm-stage">
+        <svg class="mari-hm-svg" viewBox="0 0 422 334" style="aspect-ratio:422 / 334" preserveAspectRatio="xMidYMid meet" role="img" aria-label="家 · 半景大宅：主卧">
+            <defs>
+                <radialGradient id="hm-stage-bg" cx="50%" cy="42%" r="75%">
+                    <stop offset="0%" stop-color="rgba(44,28,54,.96)"/>
+                    <stop offset="55%" stop-color="rgba(20,17,30,.98)"/>
+                    <stop offset="100%" stop-color="rgba(8,8,14,1)"/>
+                </radialGradient>
+                <linearGradient id="hm-cone" x1="0" y1="1" x2="0" y2="0">
+                    <stop offset="0%" stop-color="rgba(255,80,130,.62)"/>
+                    <stop offset="65%" stop-color="rgba(255,110,160,.18)"/>
+                    <stop offset="100%" stop-color="rgba(255,130,170,.02)"/>
+                </linearGradient>
+                <linearGradient id="hm-risk-fill" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="#ffb347"/>
+                    <stop offset="55%" stop-color="#ff5f7e"/>
+                    <stop offset="100%" stop-color="#ff2d55"/>
+                </linearGradient>
+                <pattern id="hm-frost" width="4" height="4" patternUnits="userSpaceOnUse">
+                    <rect width="4" height="4" fill="rgba(210,240,255,.05)"/>
+                    <path d="M0 4 L4 0" stroke="rgba(225,248,255,.5)" stroke-width="0.8"/>
+                    <circle cx="1" cy="1" r="0.5" fill="rgba(255,255,255,.55)"/>
+                </pattern>
+                <pattern id="hm-grid" width="14" height="14" patternUnits="userSpaceOnUse">
+                    <path d="M14 0 L0 0 0 14" fill="none" stroke="rgba(255,255,255,.035)" stroke-width="0.6"/>
+                </pattern>
+                <filter id="hm-blur" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="1.6"/>
+                </filter>
+                <filter id="hm-glow" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="2.2" result="b"/>
+                    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="hm-shadow" x="-30%" y="-30%" width="160%" height="160%">
+                    <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" flood-color="rgba(0,0,0,.7)"/>
+                </filter>
+                <marker id="hm-arrow" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                    <path d="M0 0 L8 4 L0 8 Z" fill="#ffb15c"/>
+                </marker>
+            </defs>
+            <rect x="0" y="0" width="422" height="334" rx="11" fill="url(#hm-stage-bg)"/>
+            <rect x="0" y="0" width="422" height="334" rx="11" fill="url(#hm-grid)"/>
+            <rect x="0.6" y="0.6" width="420.8" height="332.8" rx="10.5" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <g class="hm-stage-top">
+        <rect x="8" y="8" width="252.0" height="24" rx="7" fill="rgba(22,8,15,.9)" stroke="rgba(255,80,120,.8)" stroke-width="1" filter="url(#hm-glow)"/>
+        <text x="16" y="17.2" font-size="6" font-weight="800" letter-spacing="0.8" fill="#ff7d9d">LIVE · 地图演绎</text>
+        <text x="16" y="27.4" font-size="7.4" font-weight="800" fill="#fff2f6">⚠ 暴露风险 78 · 王建国 贴在走廊·主卧门缝偷看！</text>
+        <g class="hm-stage-risk alarm">
+            <rect x="268.0" y="8" width="144" height="24" rx="7" fill="rgba(12,8,15,.88)" stroke="rgba(255,86,120,.75)" stroke-width="0.8"/>
+            <text x="276.0" y="18.2" font-size="6.4" font-weight="800" fill="#ffb3c2">🚨 暴露风险</text>
+            <text x="404.0" y="18.2" text-anchor="end" font-size="8.2" font-weight="900" fill="#ff6b86">78<tspan font-size="5.4" fill="rgba(255,255,255,.55)"> / 100</tspan></text>
+            <rect x="276.0" y="21.6" width="126" height="4.6" rx="2.3" fill="rgba(255,255,255,.12)"/>
+            <rect x="276.0" y="21.6" width="98.3" height="4.6" rx="2.3" fill="url(#hm-risk-fill)"><animate attributeName="opacity" values="1;.55;1" dur="1.15s" repeatCount="indefinite"/></rect>
+        </g>
+    </g>
+            <g transform="translate(0,38)">
+                <g class="mari-hm-room view-open current" data-hm-room="parents" data-mari-hm-room="parents" style="cursor:pointer">
+            <title>主卧（可见）：门虚掩着，只露出床尾和半张床；被子挡着床上的人，只露上半身 · 在：你、王秀兰 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="10" y="14" width="88" height="62" rx="4"/>
+            <rect x="20" y="36" width="62" height="22" rx="2.5" fill="rgba(160,130,190,.36)" stroke="rgba(255,220,240,.38)" stroke-width="0.7"/><rect x="26" y="39" width="11" height="5" rx="1.5" fill="rgba(255,225,240,.42)"/><rect x="40" y="39" width="11" height="5" rx="1.5" fill="rgba(255,225,240,.42)"/><rect x="83" y="33" width="9" height="25" rx="1.5" fill="rgba(255,255,255,.08)" stroke="rgba(255,255,255,.2)" stroke-width="0.7"/><g class="hm-occ self" transform="translate(41.7,58.0)" opacity="1"><g><animateTransform attributeName="transform" type="translate" values="0 0;1.15 -0.63;-0.92 0.52;0.40 0.23;0 0" dur="0.55s" repeatCount="indefinite" begin="-0.05s"/><g class="hm-name-tag"><rect x="-7.5" y="1.8" width="15.0" height="8.6" rx="3.4" fill="rgba(7,8,13,.86)" stroke="#e05a8a" stroke-opacity=".65" stroke-width="0.6"/><text x="0" y="8.1" text-anchor="middle" font-size="5.2" font-weight="700" fill="rgba(255,255,255,.94)">你</text></g><path d="M-6.2 -9.4 Q-6.6 -2.8 0 -1.1 Q6.6 -2.8 6.2 -9.4 Z" fill="#e05a8a" stroke="rgba(255,255,255,.55)" stroke-width="0.6"/><circle cx="0" cy="-13.2" r="5.1" fill="#e05a8a" stroke="rgba(255,255,255,.82)" stroke-width="0.85"/><text x="0" y="-11" text-anchor="middle" font-size="6.4" font-weight="800" fill="#fff">你</text><path d="M-8.8 -12.2 q-1.5 2.4 0 4.8 M8.8 -12.2 q1.5 2.4 0 4.8" fill="none" stroke="rgba(255,170,205,.78)" stroke-width="0.65" stroke-linecap="round" opacity="0"><animate attributeName="opacity" values=".1;.85;.1" dur="0.80s" repeatCount="indefinite" begin="-0.05s"/></path></g></g><g class="hm-occ " transform="translate(66.3,58.0)" opacity="1"><g><animateTransform attributeName="transform" type="translate" values="0 0;1.15 -0.63;-0.92 0.52;0.40 0.23;0 0" dur="0.55s" repeatCount="indefinite" begin="-0.22s"/><g class="hm-name-tag"><rect x="-12.1" y="1.8" width="24.3" height="8.6" rx="3.4" fill="rgba(7,8,13,.86)" stroke="#c56a8b" stroke-opacity=".65" stroke-width="0.6"/><text x="0" y="8.1" text-anchor="middle" font-size="5.2" font-weight="700" fill="rgba(255,255,255,.94)">王秀兰</text></g><g class="hm-bubble" filter="url(#hm-shadow)">
+        <rect x="-32.2" y="-30.5" width="64.4" height="12" rx="4.5" fill="rgba(9,10,16,.94)" stroke="rgba(255,220,180,.65)" stroke-width="0.8"/>
+        <path d="M-3 -18.5 L0 -14 L3 -18.5 Z" fill="rgba(9,10,16,.94)" stroke="rgba(255,220,180,.65)" stroke-width="0.6"/>
+        <text x="0" y="-22.2" text-anchor="middle" font-size="6.1" font-weight="600" fill="#fff6fa">别出声…门缝有人！</text>
+    </g><path d="M-6.2 -9.4 Q-6.6 -2.8 0 -1.1 Q6.6 -2.8 6.2 -9.4 Z" fill="#c56a8b" stroke="rgba(255,255,255,.55)" stroke-width="0.6"/><circle cx="0" cy="-13.2" r="5.1" fill="#c56a8b" stroke="rgba(255,255,255,.82)" stroke-width="0.85"/><text x="0" y="-11" text-anchor="middle" font-size="6.4" font-weight="800" fill="#fff">王</text><path d="M-8.8 -12.2 q-1.5 2.4 0 4.8 M8.8 -12.2 q1.5 2.4 0 4.8" fill="none" stroke="rgba(255,170,205,.78)" stroke-width="0.65" stroke-linecap="round" opacity="0"><animate attributeName="opacity" values=".1;.85;.1" dur="0.80s" repeatCount="indefinite" begin="-0.22s"/></path></g></g><path d="M20 49 Q38 46 82 49 L82 58 L20 58 Z" fill="rgba(52,32,58,.96)" stroke="rgba(255,205,230,.34)" stroke-width="0.7"/><path d="M30 51 Q44 49.5 55 51" fill="none" stroke="rgba(255,220,240,.2)" stroke-width="0.8"/>
+            
+            
+            <rect x="14" y="17" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="18" y="25" font-size="8" font-weight="700" fill="#ffd0e2">主卧</text>
+            <g class="hm-stage-parts" filter="url(#hm-shadow)"><rect x="38.2" y="17" width="55.8" height="10" rx="3" fill="rgba(40,7,18,.94)" stroke="rgba(255,100,150,.85)" stroke-width="0.8"/><text x="91.0" y="24.5" text-anchor="end" font-size="5.4" font-weight="800" fill="#ffd6e3">👁 床尾 / 小腿</text></g>
+            
+            <rect x="10" y="14" width="88" height="62" rx="4" fill="none" stroke="#ff8ab5" stroke-width="1.6"/>
+        </g><g class="mari-hm-room view-ajar" data-hm-room="cloak" data-mari-hm-room="cloak" style="cursor:pointer">
+            <title>衣帽间（门缝半掩）：门半掩着，里面是一排衣柜和换了半截的身影 · 漏音：窸窣…衣架轻响 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="102" y="14" width="46" height="62" rx="4"/>
+            <rect x="107" y="26" width="36" height="44" rx="2" fill="rgba(150,120,190,.2)" stroke="rgba(230,205,255,.32)" stroke-width="0.7"/><line x1="110" y1="28" x2="110" y2="68" stroke="rgba(255,255,255,.14)" stroke-width="0.7"/><line x1="120" y1="28" x2="120" y2="68" stroke="rgba(255,255,255,.14)" stroke-width="0.7"/><line x1="130" y1="28" x2="130" y2="68" stroke="rgba(255,255,255,.14)" stroke-width="0.7"/><line x1="140" y1="28" x2="140" y2="68" stroke="rgba(255,255,255,.14)" stroke-width="0.7"/><rect x="106" y="44" width="18" height="26" rx="2" fill="rgba(58,38,72,.94)" stroke="rgba(255,205,230,.34)" stroke-width="0.7"/>
+            
+            <polygon points="123.16,14 148,14 148,76 128.68,76" fill="rgba(7,8,13,.78)"/>
+            <line x1="123.16" y1="18" x2="128.68" y2="72" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <polygon points="117.64,75 122.24,75 119.48,61" fill="rgba(255,214,150,.32)"/>
+            <text x="107.5" y="71.8" font-size="5" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">窣</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">衣</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">架</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">轻</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">响</tspan></text>
+            <rect x="106" y="17" width="33.4" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="110" y="25" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">衣帽间</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-frosted" data-hm-room="bath" data-mari-hm-room="bath" style="cursor:pointer">
+            <title>主卫（磨砂玻璃）：磨砂玻璃后透出半道模糊人影和水汽 · 漏音：哗啦…嗯… · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="152" y="14" width="50" height="62" rx="4"/>
+            <path d="M166 36 q4 -5 0 -9 M173 36 q4 -5 0 -9 M180 36 q4 -5 0 -9" fill="none" stroke="rgba(220,245,255,.34)" stroke-width="1"/><rect x="160" y="46" width="34" height="11" rx="3" fill="rgba(160,220,255,.16)" stroke="rgba(210,240,255,.32)" stroke-width="0.7"/><line x1="177" y1="30" x2="177" y2="72" stroke="rgba(210,240,255,.24)" stroke-width="0.8" stroke-dasharray="2 2"/><rect x="160" y="48" width="34" height="9" rx="3" fill="rgba(74,116,146,.94)" stroke="rgba(214,242,255,.55)" stroke-width="0.8"/><path d="M164 51 q8 2 16 0" fill="none" stroke="rgba(235,250,255,.35)" stroke-width="0.7"/>
+            
+            <rect x="152" y="14" width="50" height="62" rx="4" fill="rgba(170,220,255,.18)"/>
+            <rect x="152" y="14" width="50" height="62" rx="4" fill="url(#hm-frost)" opacity=".8"/>
+            <line x1="156" y1="22" x2="156" y2="70" stroke="rgba(220,245,255,.44)" stroke-width="1.2"/>
+            <line x1="198" y1="22" x2="198" y2="70" stroke="rgba(220,245,255,.44)" stroke-width="1.2"/>
+            <text x="157.5" y="71.8" font-size="5" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">嗯</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan></text>
+            <rect x="156" y="17" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="160" y="25" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">主卫</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-ajar" data-hm-room="study" data-mari-hm-room="study" style="cursor:pointer">
+            <title>书房（门缝半掩）：门虚掩着，书桌和书架只露出一角 · 漏音：翻书…压低嗓音 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="206" y="14" width="72" height="62" rx="4"/>
+            <rect x="212" y="28" width="60" height="14" rx="1.5" fill="rgba(150,120,80,.32)" stroke="rgba(255,225,180,.34)" stroke-width="0.7"/><rect x="215" y="31" width="7" height="8" fill="rgba(230,200,160,.35)"/><rect x="224" y="31" width="7" height="8" fill="rgba(230,200,160,.25)"/><rect x="218" y="48" width="30" height="16" rx="1.5" fill="rgba(110,150,200,.26)" stroke="rgba(210,230,255,.34)" stroke-width="0.7"/><rect x="222" y="51" width="10" height="6" rx="1" fill="rgba(230,240,255,.35)"/><rect x="216" y="58" width="34" height="8" rx="1.5" fill="rgba(40,34,42,.95)" stroke="rgba(255,225,195,.3)" stroke-width="0.7"/>
+            
+            <polygon points="239.12,14 278,14 278,76 247.76,76" fill="rgba(7,8,13,.78)"/>
+            <line x1="239.12" y1="18" x2="247.76" y2="72" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <polygon points="230.48,75 237.68,75 233.36,61" fill="rgba(255,214,150,.32)"/>
+            <text x="211.5" y="71.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">翻</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">书</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">压</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">音</tspan></text>
+            <rect x="210" y="17" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="214" y="25" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">书房</text>
+            
+            <rect x="253.2" y="17" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="273" y="24.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">虚掩</text>
+            
+        </g><g class="mari-hm-room view-half" data-hm-room="mine" data-mari-hm-room="mine" style="cursor:pointer">
+            <title>我的卧室（半开）：房门开着一条缝，能看到书桌和床尾 · 漏音：别…进来… · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="282" y="14" width="74" height="62" rx="4"/>
+            <rect x="291" y="36" width="31" height="22" rx="2.5" fill="rgba(120,160,210,.3)" stroke="rgba(210,230,255,.36)" stroke-width="0.7"/><rect x="294" y="39" width="10" height="5" rx="1.5" fill="rgba(230,240,255,.4)"/><rect x="327" y="36" width="19" height="12" rx="1.5" fill="rgba(255,255,255,.1)" stroke="rgba(255,255,255,.25)" stroke-width="0.7"/><rect x="331" y="39" width="11" height="6" rx="1" fill="rgba(120,210,255,.45)"/><line x1="337" y1="48" x2="337" y2="55" stroke="rgba(255,255,255,.35)" stroke-width="1"/><rect x="291" y="49" width="31" height="9" rx="2" fill="rgba(34,48,72,.96)" stroke="rgba(180,215,255,.34)" stroke-width="0.7"/><path d="M297 51 Q306 50 316 51.5" fill="none" stroke="rgba(210,230,255,.22)" stroke-width="0.8"/>
+            
+            <rect x="322.7" y="16" width="31.08" height="58" rx="2" fill="rgba(9,10,15,.78)" stroke="rgba(255,255,255,.18)" stroke-width="0.8"/>
+            <line x1="332.32" y1="18" x2="332.32" y2="72" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <line x1="343.42" y1="18" x2="343.42" y2="72" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <text x="287.5" y="71.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">别</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan></text>
+            <rect x="286" y="17" width="41.2" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="290" y="25" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">我的卧室</text>
+            
+            <rect x="331.2" y="17" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="351" y="24.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">半开</text>
+            
+        </g><g class="mari-hm-room view-curtain" data-hm-room="balcony" data-mari-hm-room="balcony" style="cursor:pointer">
+            <title>阳台（拉了一半窗帘）：窗帘只拉了一半，外面晾着衣服 · 漏音：风…滴水… · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="360" y="14" width="50" height="62" rx="4"/>
+            <line x1="366" y1="40" x2="404" y2="40" stroke="rgba(255,255,255,.28)" stroke-width="0.8"/><line x1="366" y1="46" x2="404" y2="46" stroke="rgba(255,255,255,.2)" stroke-width="0.8"/><path d="M376 40 q-2 8 2 12 M387 40 q-2 8 2 12" fill="none" stroke="rgba(255,210,230,.36)" stroke-width="1.2"/><circle cx="396" cy="36" r="5" fill="rgba(120,190,140,.32)"/><rect x="392" y="40" width="8" height="9" rx="1" fill="rgba(200,150,110,.35)"/><rect x="364" y="54" width="42" height="9" rx="1.5" fill="rgba(38,30,52,.96)" stroke="rgba(255,205,230,.3)" stroke-width="0.7"/><line x1="376" y1="54" x2="376" y2="63" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/><line x1="392" y1="54" x2="392" y2="63" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/><line x1="408" y1="54" x2="408" y2="63" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/>
+            
+            <path d="M362 16 L388 16 Q382 45 386 74 L362 74 Z" fill="rgba(30,24,42,.78)"/>
+            <path d="M368 16 q-5 28.52 0 58 M376 16 q-5 28.52 0 58 M383.5 16 q-4 28.52 0 58" fill="none" stroke="rgba(255,210,230,.22)" stroke-width="1.1"/>
+            <text x="365.5" y="71.8" font-size="5" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">滴</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan></text>
+            <rect x="364" y="17" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="368" y="25" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">阳台</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-open" data-hm-room="hall" data-mari-hm-room="hall" style="cursor:pointer">
+            <title>走廊（可见）：感应灯下的一条长过道，两侧都是门 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="10" y="80" width="400" height="18" rx="4"/>
+            <line x1="22" y1="89" x2="398" y2="89" stroke="rgba(255,220,170,.32)" stroke-width="1.5" stroke-dasharray="5 4"/><circle cx="210" cy="89" r="2" fill="rgba(255,220,160,.7)"/>
+            
+            
+            <rect x="14" y="83" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="18" y="91" font-size="7" font-weight="700" fill="rgba(255,255,255,.94)">走廊</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-open" data-hm-room="entry" data-mari-hm-room="entry" style="cursor:pointer">
+            <title>玄关（可见）：鞋柜和换鞋凳堵在门口，能看到进出的人 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="10" y="102" width="48" height="84" rx="4"/>
+            <rect x="16" y="122" width="36" height="14" rx="2" fill="rgba(120,90,70,.32)" stroke="rgba(255,220,180,.32)" stroke-width="0.7"/><rect x="18" y="150" width="32" height="8" rx="2" fill="rgba(255,255,255,.08)" stroke="rgba(255,255,255,.2)" stroke-width="0.7"/><rect x="18" y="156" width="32" height="12" rx="2" fill="rgba(48,34,28,.96)" stroke="rgba(255,220,190,.28)" stroke-width="0.7"/>
+            
+            
+            <rect x="14" y="105" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="18" y="113" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">玄关</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-ajar" data-hm-room="toilet" data-mari-hm-room="toilet" style="cursor:pointer">
+            <title>客卫（门缝半掩）：门没关严，洗手台只露出一角 · 漏音：哗啦…水声 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="62" y="102" width="46" height="84" rx="4"/>
+            <rect x="77" y="134" width="16" height="10" rx="2" fill="rgba(200,230,255,.25)" stroke="rgba(220,240,255,.38)" stroke-width="0.7"/><ellipse cx="85" cy="149" rx="8" ry="6" fill="rgba(200,230,255,.22)" stroke="rgba(220,240,255,.38)" stroke-width="0.7"/><rect x="70" y="164" width="28" height="10" rx="2" fill="rgba(255,255,255,.08)" stroke="rgba(255,255,255,.2)" stroke-width="0.7"/><circle cx="84" cy="168" r="2.2" fill="rgba(180,220,255,.35)"/><path d="M77 149 q8 7 16 0 l0 4 q-8 6 -16 0 z" fill="rgba(52,72,94,.95)" stroke="rgba(220,240,255,.36)" stroke-width="0.7"/>
+            
+            <polygon points="83.16,102 108,102 108,186 88.68,186" fill="rgba(7,8,13,.78)"/>
+            <line x1="83.16" y1="106" x2="88.68" y2="182" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <polygon points="77.64,185 82.24,185 79.48,171" fill="rgba(255,214,150,.32)"/>
+            <text x="67.5" y="181.8" font-size="5" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">声</tspan></text>
+            <rect x="66" y="105" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="70" y="113" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">客卫</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-half" data-hm-room="kitchen" data-mari-hm-room="kitchen" style="cursor:pointer">
+            <title>厨房（半开）：推拉门半开，灶台和冰箱只看得见一半 · 漏音：滋啦…炒菜 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="112" y="102" width="64" height="84" rx="4"/>
+            <rect x="150" y="130" width="17" height="25" rx="1.5" fill="rgba(210,230,255,.18)" stroke="rgba(220,240,255,.34)" stroke-width="0.7"/><rect x="118" y="152" width="52" height="10" rx="1.5" fill="rgba(190,158,124,.38)" stroke="rgba(255,225,190,.4)" stroke-width="0.7"/><circle cx="132" cy="157" r="4.2" fill="none" stroke="rgba(255,220,170,.55)" stroke-width="1"/><circle cx="146" cy="157" r="3.2" fill="none" stroke="rgba(255,220,170,.46)" stroke-width="0.8"/><path d="M156 142 q10 5 16 0" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="1.5"/><rect x="118" y="162" width="52" height="14" rx="1.5" fill="rgba(42,32,26,.96)" stroke="rgba(255,225,190,.3)" stroke-width="0.7"/><line x1="140" y1="163" x2="140" y2="175" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/><line x1="156" y1="163" x2="156" y2="175" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/>
+            
+            <rect x="147.2" y="104" width="26.88" height="80" rx="2" fill="rgba(9,10,15,.78)" stroke="rgba(255,255,255,.18)" stroke-width="0.8"/>
+            <line x1="155.52" y1="106" x2="155.52" y2="182" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <line x1="165.12" y1="106" x2="165.12" y2="182" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <text x="117.5" y="181.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">菜</tspan></text>
+            <rect x="116" y="105" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="120" y="113" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">厨房</text>
+            
+            <rect x="151.2" y="105" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="171" y="112.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">半开</text>
+            
+        </g><g class="mari-hm-room view-open" data-hm-room="dining" data-mari-hm-room="dining" style="cursor:pointer">
+            <title>餐厅（可见）：餐桌椅摆得整齐，桌下视野被桌布挡住 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="180" y="102" width="70" height="84" rx="4"/>
+            <rect x="190" y="132" width="50" height="30" rx="5" fill="rgba(224,90,138,.2)" stroke="rgba(255,180,210,.38)" stroke-width="0.8"/><rect x="197" y="137" width="13" height="13" rx="2" fill="rgba(255,255,255,.08)" stroke="rgba(255,255,255,.2)" stroke-width="0.6"/><path d="M188 148 L242 148 L238 162 L192 162 Z" fill="rgba(56,32,50,.96)" stroke="rgba(255,190,220,.4)" stroke-width="0.7"/>
+            
+            
+            <rect x="184" y="105" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="188" y="113" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">餐厅</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-open" data-hm-room="living" data-mari-hm-room="living" style="cursor:pointer">
+            <title>客厅（可见）：沙发正对电视，沙发上的人被靠背挡住下半身 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="254" y="102" width="96" height="84" rx="4"/>
+            <rect x="266" y="136" width="56" height="15" rx="4" fill="rgba(224,90,138,.24)" stroke="rgba(255,180,210,.44)" stroke-width="0.8"/><line x1="287" y1="137" x2="287" y2="150" stroke="rgba(255,255,255,.16)" stroke-width="0.8"/><line x1="303" y1="137" x2="303" y2="150" stroke="rgba(255,255,255,.16)" stroke-width="0.8"/><rect x="332" y="156" width="26" height="13" rx="3" fill="rgba(255,255,255,.08)" stroke="rgba(255,255,255,.2)" stroke-width="0.7"/><rect x="339" y="160" width="9" height="4" rx="1" fill="rgba(255,255,255,.24)"/><rect x="320" y="146" width="22" height="23" rx="2" fill="rgba(80,170,255,.18)" stroke="rgba(160,220,255,.42)" stroke-width="0.8"/><rect x="324" y="150" width="14" height="12" rx="1.5" fill="rgba(120,200,255,.34)"/><line x1="331" y1="169" x2="331" y2="176" stroke="rgba(255,255,255,.35)" stroke-width="1.2"/><path d="M326 152 l-18 18 l18 0 z" fill="rgba(120,200,255,.12)"/><rect x="266" y="151" width="56" height="20" rx="4" fill="rgba(58,31,48,.97)" stroke="rgba(255,180,210,.46)" stroke-width="0.8"/><line x1="287" y1="152" x2="287" y2="169" stroke="rgba(255,255,255,.15)" stroke-width="0.8"/><line x1="303" y1="152" x2="303" y2="169" stroke="rgba(255,255,255,.15)" stroke-width="0.8"/><path d="M270 154 q10 -2 22 0 M292 154 q8 -2 18 0" fill="none" stroke="rgba(255,210,230,.2)" stroke-width="0.8"/>
+            
+            
+            <rect x="258" y="105" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="262" y="113" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">客厅</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-ajar" data-hm-room="guest" data-mari-hm-room="guest" style="cursor:pointer">
+            <title>客房（门缝半掩）：门缝里能看到床角和书桌 · 漏音：床板…轻响 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="354" y="102" width="56" height="84" rx="4"/>
+            <rect x="363" y="124" width="31" height="22" rx="2.5" fill="rgba(120,160,210,.3)" stroke="rgba(210,230,255,.36)" stroke-width="0.7"/><rect x="366" y="127" width="10" height="5" rx="1.5" fill="rgba(230,240,255,.4)"/><rect x="381" y="124" width="19" height="12" rx="1.5" fill="rgba(255,255,255,.1)" stroke="rgba(255,255,255,.25)" stroke-width="0.7"/><rect x="385" y="127" width="11" height="6" rx="1" fill="rgba(120,210,255,.45)"/><line x1="391" y1="136" x2="391" y2="143" stroke="rgba(255,255,255,.35)" stroke-width="1"/><rect x="363" y="137" width="31" height="9" rx="2" fill="rgba(34,48,72,.96)" stroke="rgba(180,215,255,.34)" stroke-width="0.7"/><path d="M369 139 Q378 138 388 139.5" fill="none" stroke="rgba(210,230,255,.22)" stroke-width="0.8"/>
+            
+            <polygon points="379.76,102 410,102 410,186 386.48,186" fill="rgba(7,8,13,.78)"/>
+            <line x1="379.76" y1="106" x2="386.48" y2="182" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <polygon points="373.04,185 378.64,185 375.28,171" fill="rgba(255,214,150,.32)"/>
+            <text x="359.5" y="181.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">板</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">轻</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">响</tspan></text>
+            <rect x="358" y="105" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="362" y="113" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">客房</text>
+            
+            <rect x="385.2" y="105" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="405" y="112.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">门缝</text>
+            
+        </g><g class="mari-hm-room view-ajar" data-hm-room="storage" data-mari-hm-room="storage" style="cursor:pointer">
+            <title>储物间（门缝半掩）：门缝里堆着纸箱，只能看到脚边 · 漏音：纸箱摩擦…闷响 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="10" y="194" width="64" height="62" rx="4"/>
+            <rect x="16" y="210" width="52" height="10" rx="1" fill="rgba(160,130,100,.24)" stroke="rgba(255,225,190,.3)" stroke-width="0.7"/><rect x="16" y="225" width="52" height="10" rx="1" fill="rgba(160,130,100,.24)" stroke="rgba(255,225,190,.3)" stroke-width="0.7"/><rect x="16" y="240" width="52" height="10" rx="1" fill="rgba(160,130,100,.24)" stroke="rgba(255,225,190,.3)" stroke-width="0.7"/><rect x="20" y="232" width="14" height="12" rx="1" fill="rgba(190,160,120,.28)" stroke="rgba(255,225,190,.3)" stroke-width="0.6"/><rect x="48" y="228" width="20" height="24" rx="1.5" fill="rgba(54,42,32,.94)" stroke="rgba(255,220,180,.28)" stroke-width="0.7"/>
+            
+            <polygon points="39.44,194 74,194 74,256 47.12,256" fill="rgba(7,8,13,.78)"/>
+            <line x1="39.44" y1="198" x2="47.12" y2="252" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <polygon points="31.76,255 38.16,255 34.32,241" fill="rgba(255,214,150,.32)"/>
+            <text x="15.5" y="251.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">箱</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">摩</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">闷</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">响</tspan></text>
+            <rect x="14" y="197" width="33.4" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="18" y="205" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">储物间</text>
+            
+            <rect x="49.2" y="197" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="69" y="204.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">门缝</text>
+            
+        </g><g class="mari-hm-room view-curtain" data-hm-room="laundry" data-mari-hm-room="laundry" style="cursor:pointer">
+            <title>洗衣房（拉了一半窗帘）：半截门帘后面是洗衣机和水盆 · 漏音：水盆…喘息 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="78" y="194" width="60" height="62" rx="4"/>
+            <circle cx="94" cy="222" r="8" fill="rgba(190,220,255,.18)" stroke="rgba(220,245,255,.36)" stroke-width="0.8"/><circle cx="94" cy="222" r="4" fill="rgba(200,235,255,.24)"/><line x1="84" y1="238" x2="132" y2="238" stroke="rgba(255,255,255,.22)" stroke-width="0.8"/><rect x="84" y="240" width="48" height="10" rx="2" fill="rgba(36,46,64,.95)" stroke="rgba(180,220,255,.3)" stroke-width="0.7"/>
+            
+            <path d="M80 196 L111.6 196 Q104.4 225 109.2 254 L80 254 Z" fill="rgba(30,24,42,.78)"/>
+            <path d="M87.6 196 q-5 28.52 0 58 M97.2 196 q-5 28.52 0 58 M106.2 196 q-4 28.52 0 58" fill="none" stroke="rgba(255,210,230,.22)" stroke-width="1.1"/>
+            <text x="83.5" y="251.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">喘</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan></text>
+            <rect x="82" y="197" width="33.4" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="86" y="205" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">洗衣房</text>
+            
+            
+            
+        </g><g class="mari-hm-room view-half" data-hm-room="den" data-mari-hm-room="den" style="cursor:pointer">
+            <title>影音室（半开）：双门半开，里面只亮着投影的蓝光 · 漏音：音响…压抑的声音 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="142" y="194" width="82" height="62" rx="4"/>
+            <rect x="150" y="208" width="66" height="10" rx="2" fill="rgba(90,160,255,.18)" stroke="rgba(160,220,255,.34)" stroke-width="0.7"/><rect x="154" y="226" width="58" height="6" rx="2" fill="rgba(224,90,138,.16)" stroke="rgba(255,180,210,.28)" stroke-width="0.6"/><rect x="194" y="234" width="20" height="12" rx="3" fill="rgba(52,34,64,.94)" stroke="rgba(255,205,230,.3)" stroke-width="0.7"/>
+            
+            <rect x="187.1" y="196" width="34.44" height="58" rx="2" fill="rgba(9,10,15,.78)" stroke="rgba(255,255,255,.18)" stroke-width="0.8"/>
+            <line x1="197.76" y1="198" x2="197.76" y2="252" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <line x1="210.06" y1="198" x2="210.06" y2="252" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <text x="147.5" y="251.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">响</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">压</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">的</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">声</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">音</tspan></text>
+            <rect x="146" y="197" width="33.4" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="150" y="205" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">影音室</text>
+            
+            <rect x="199.2" y="197" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="219" y="204.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">半开</text>
+            
+        </g><g class="mari-hm-room view-ajar" data-hm-room="maid" data-mari-hm-room="maid" style="cursor:pointer">
+            <title>佣人房（门缝半掩）：门缝里只能看到床角和背影 · 漏音：布料…低喘 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="228" y="194" width="64" height="62" rx="4"/>
+            <rect x="237" y="216" width="31" height="22" rx="2.5" fill="rgba(120,160,210,.3)" stroke="rgba(210,230,255,.36)" stroke-width="0.7"/><rect x="240" y="219" width="10" height="5" rx="1.5" fill="rgba(230,240,255,.4)"/><rect x="263" y="216" width="19" height="12" rx="1.5" fill="rgba(255,255,255,.1)" stroke="rgba(255,255,255,.25)" stroke-width="0.7"/><rect x="267" y="219" width="11" height="6" rx="1" fill="rgba(120,210,255,.45)"/><line x1="273" y1="228" x2="273" y2="235" stroke="rgba(255,255,255,.35)" stroke-width="1"/><rect x="237" y="229" width="31" height="9" rx="2" fill="rgba(34,48,72,.96)" stroke="rgba(180,215,255,.34)" stroke-width="0.7"/><path d="M243 231 Q252 230 262 231.5" fill="none" stroke="rgba(210,230,255,.22)" stroke-width="0.8"/>
+            
+            <polygon points="257.44,194 292,194 292,256 265.12,256" fill="rgba(7,8,13,.78)"/>
+            <line x1="257.44" y1="198" x2="265.12" y2="252" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+            <polygon points="249.76,255 256.16,255 252.32,241" fill="rgba(255,214,150,.32)"/>
+            <text x="233.5" y="251.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">布</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">低</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan></text>
+            <rect x="232" y="197" width="33.4" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="236" y="205" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">佣人房</text>
+            
+            <rect x="267.2" y="197" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="287" y="204.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">门缝</text>
+            
+        </g><g class="mari-hm-room view-curtain" data-hm-room="backporch" data-mari-hm-room="backporch" style="cursor:pointer">
+            <title>后廊（拉了一半窗帘）：后廊挂着晾衣架，半截帘子挡着 · 漏音：风…衣袖摩擦 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="296" y="194" width="58" height="62" rx="4"/>
+            <line x1="302" y1="220" x2="348" y2="220" stroke="rgba(255,255,255,.28)" stroke-width="0.8"/><line x1="302" y1="226" x2="348" y2="226" stroke="rgba(255,255,255,.2)" stroke-width="0.8"/><path d="M312 220 q-2 8 2 12 M323 220 q-2 8 2 12" fill="none" stroke="rgba(255,210,230,.36)" stroke-width="1.2"/><circle cx="340" cy="216" r="5" fill="rgba(120,190,140,.32)"/><rect x="336" y="220" width="8" height="9" rx="1" fill="rgba(200,150,110,.35)"/><rect x="300" y="234" width="50" height="9" rx="1.5" fill="rgba(38,30,52,.96)" stroke="rgba(255,205,230,.3)" stroke-width="0.7"/><line x1="312" y1="234" x2="312" y2="243" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/><line x1="328" y1="234" x2="328" y2="243" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/><line x1="344" y1="234" x2="344" y2="243" stroke="rgba(255,255,255,.12)" stroke-width="0.8"/>
+            
+            <path d="M298 196 L328.48 196 Q321.52 225 326.16 254 L298 254 Z" fill="rgba(30,24,42,.78)"/>
+            <path d="M305.28 196 q-5 28.52 0 58 M314.56 196 q-5 28.52 0 58 M323.26 196 q-4 28.52 0 58" fill="none" stroke="rgba(255,210,230,.22)" stroke-width="1.1"/>
+            <text x="301.5" y="251.8" font-size="5.6" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">衣</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">擦</tspan></text>
+            <rect x="300" y="197" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="304" y="205" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">后廊</text>
+            
+            <rect x="329.2" y="197" width="20.8" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="349" y="204.7" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">半帘</text>
+            
+        </g><g class="mari-hm-room view-half" data-hm-room="garage" data-mari-hm-room="garage" style="cursor:pointer">
+            <title>车库（半开）：卷帘门半开，车体挡住了车旁的人下半身 · 漏音：工具轻碰…闷响 · 点击可在这里插入剧情</title>
+            <rect class="mari-hm-room-base" x="358" y="194" width="52" height="62" rx="4"/>
+            <path d="M366 232 l10 -10 l24 0 l8 10 z" fill="rgba(120,160,200,.22)" stroke="rgba(210,235,255,.36)" stroke-width="0.8"/><rect x="366" y="232" width="36" height="13" rx="3" fill="rgba(100,140,190,.2)" stroke="rgba(210,235,255,.32)" stroke-width="0.7"/><rect x="366" y="239" width="36" height="9" rx="3" fill="rgba(38,44,62,.96)" stroke="rgba(210,235,255,.28)" stroke-width="0.7"/>
+            
+            <rect x="386.6" y="196" width="21.84" height="58" rx="2" fill="rgba(9,10,15,.78)" stroke="rgba(255,255,255,.18)" stroke-width="0.8"/>
+            <line x1="393.36" y1="198" x2="393.36" y2="252" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <line x1="401.15999999999997" y1="198" x2="401.15999999999997" y2="252" stroke="rgba(255,255,255,.14)" stroke-width="0.8"/>
+            <text x="363.5" y="251.8" font-size="5" letter-spacing="0.2" opacity=".95"><tspan fill="rgba(255,150,195,.9)">♪</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">工</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">具</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">轻</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">碰</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">…</tspan><tspan fill="rgba(255,236,245,.96)" font-weight="600">闷</tspan><tspan fill="rgba(255,198,226,.76)" font-weight="700">□</tspan></text>
+            <rect x="362" y="197" width="25.6" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
+            <text x="366" y="205" font-size="8" font-weight="700" fill="rgba(255,255,255,.94)">车库</text>
+            
+            
+            
+        </g>
+                <g class="mari-hm-peep" data-hm-peep="peep_cloak_door"><circle cx="125" cy="77" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="125" y="78.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 衣帽间半掩门：走廊 → 衣帽间（只看得到局部）｜衣帽间门半掩，只能看到半个背影和伸向衣柜的手</title></g><g class="mari-hm-peep" data-hm-peep="peep_bath_frost"><circle cx="177" cy="77" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="177" y="78.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 主卫磨砂门：走廊 → 主卫（只有剪影）｜磨砂玻璃后只有模糊人影和水汽，看不清脸和动作</title></g><g class="mari-hm-peep" data-hm-peep="peep_study_door"><circle cx="242" cy="77" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="242" y="78.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 书房虚掩门：走廊 → 书房（只看得到局部）｜书房门虚掩，能看到书桌一角和半张侧脸</title></g><g class="mari-hm-peep" data-hm-peep="peep_mine_door"><circle cx="319" cy="77" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="319" y="78.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 我的卧室半开门：走廊 → 我的卧室（只看得到局部）｜房门开着一条缝，能看到书桌和床尾</title></g><g class="mari-hm-peep" data-hm-peep="peep_living_screen"><circle cx="300" cy="97" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="300" y="98.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 客厅屏风：走廊 → 客厅（只看得到局部）｜客厅与走廊之间隔着半通透屏风，只看到沙发靠背上方的头肩</title></g><g class="mari-hm-peep" data-hm-peep="peep_balcony_parents"><circle cx="70" cy="12" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="70" y="13.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 主卧窗帘缝：阳台 → 主卧（只有剪影）｜从阳台隔着半拉窗帘，只能看到窗帘缝里一道晃动的剪影</title></g><g class="mari-hm-peep" data-hm-peep="peep_balcony_mine"><circle cx="330" cy="12" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="330" y="13.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 次卧共墙窗缝：阳台 → 我的卧室（只看得到局部）｜阳台与我的卧室共墙的窗缝能看到书桌旁的侧影</title></g><g class="mari-hm-peep" data-hm-peep="peep_cloak_parents"><circle cx="100" cy="45" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="100" y="46.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 衣柜暗门缝：衣帽间 → 主卧（只看得到局部）｜衣帽间衣柜后的暗门留了一条缝，能瞥见主卧床边的一截人影</title></g><g class="mari-hm-peep" data-hm-peep="peep_bath_parents"><circle cx="150" cy="45" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="150" y="46.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 主卫镜面：主卫 → 主卧（只看得到局部）｜主卫与主卧之间的门未关严，能从镜子里看到床边一角</title></g><g class="mari-hm-peep" data-hm-peep="peep_living_dining"><circle cx="252" cy="144" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="252" y="145.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 客餐厅推拉门：客厅 → 餐厅（只看得到局部）｜客餐厅之间的推拉门半开，能看到餐桌一角与坐着的人上半身</title></g><g class="mari-hm-peep" data-hm-peep="peep_dining_kitchen"><circle cx="178" cy="144" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="178" y="145.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 厨房传菜口：餐厅 → 厨房（只看得到局部）｜厨房推拉门半开，只能看到灶台边的人影和手</title></g><g class="mari-hm-peep" data-hm-peep="peep_living_guest"><circle cx="352" cy="144" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="352" y="145.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 客房门缝：客厅 → 客房（只看得到局部）｜客房的门留着一条缝，只能看到床角和半个背影</title></g><g class="mari-hm-peep" data-hm-peep="peep_hall_storage"><circle cx="42" cy="192" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="42" y="193.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 储物间门缝：走廊 → 储物间（只看得到局部）｜储物间门缝里只能看到一双脚边和堆高的纸箱</title></g><g class="mari-hm-peep" data-hm-peep="peep_hall_den"><circle cx="183" cy="192" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="183" y="193.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 影音室双门缝：走廊 → 影音室（只看得到局部）｜影音室双门半开，只能看到地毯一角和小腿</title></g><g class="mari-hm-peep" data-hm-peep="peep_hall_maid"><circle cx="260" cy="192" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="260" y="193.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 佣人房门缝：走廊 → 佣人房（只看得到局部）｜佣人房门缝里只能看到床角和晃动的背影</title></g><g class="mari-hm-peep" data-hm-peep="peep_backporch_laundry"><circle cx="264" cy="225" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="264" y="226.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 洗衣房气窗：后廊 → 洗衣房（只看得到局部）｜后廊气窗透出洗衣房里的头顶和晃动的人影，看不清下半身</title></g><g class="mari-hm-peep" data-hm-peep="peep_backporch_garage"><circle cx="356" cy="225" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="356" y="226.5" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>👁 窥视点 · 车库后门：后廊 → 车库（只看得到局部）｜后廊与车库之间的后门虚掩，只看到晾衣架后晃动的人影</title></g>
+                <g class="hm-stage-peep-fx">
+        <path d="M70.0 77.0 L77.7 35.3 L30.3 62.2 Z" fill="url(#hm-cone)" opacity=".55"/>
+        <line x1="70.0" y1="77.0" x2="54.0" y2="48.7" stroke="rgba(255,120,160,.65)" stroke-width="0.8" stroke-dasharray="3 2.5" opacity=".85"><animate attributeName="stroke-dashoffset" values="0;-11" dur="1.2s" repeatCount="indefinite"/></line>
+        <rect x="8.4" y="12.4" width="91.2" height="65.2" rx="5.5" fill="rgba(255,42,90,.07)" stroke="#ff4d7d" stroke-width="1.9" filter="url(#hm-glow)"><animate attributeName="opacity" values=".5;1;.5" dur="1.5s" repeatCount="indefinite"/></rect>
+        <rect x="9.6" y="13.6" width="88.8" height="62.8" rx="4.4" fill="none" stroke="rgba(255,190,210,.45)" stroke-width="0.6" stroke-dasharray="4 3"/>
+        <g class="hm-stage-trail">
+                <path d="M302.0 144.0 Q176.0 92.5 70.0 77.0" fill="none" stroke="#ffb15c" stroke-width="1.25" stroke-dasharray="4 3" opacity=".7" marker-end="url(#hm-arrow)"><animate attributeName="stroke-dashoffset" values="14;0" dur="1.1s" repeatCount="indefinite"/></path>
+                <rect x="164.0" y="95.5" width="48" height="10.5" rx="4" fill="rgba(24,16,10,.84)" stroke="rgba(255,177,92,.45)" stroke-width="0.6"/>
+                <text x="188.0" y="103.0" text-anchor="middle" font-size="5.4" font-weight="700" fill="#ffd7a8">从客厅赶来</text>
+            </g>
+        <g class="hm-stage-sound" filter="url(#hm-shadow)"><rect x="80.0" y="81.0" width="47.6" height="12" rx="4" fill="rgba(12,10,20,.9)" stroke="rgba(255,150,195,.42)" stroke-width="0.7"/><text x="86.0" y="89.4" font-size="6.3" letter-spacing="0.2"><tspan fill="#ff8fbe">♪ </tspan><tspan fill="rgba(255,198,226,.82)" font-weight="800">□</tspan><tspan fill="rgba(255,240,246,.98)" font-weight="700">点</tspan><tspan fill="rgba(255,240,246,.98)" font-weight="700">…</tspan><tspan fill="rgba(255,240,246,.98)" font-weight="700">别</tspan><tspan fill="rgba(255,240,246,.98)" font-weight="700">出</tspan><tspan fill="rgba(255,240,246,.98)" font-weight="700">声</tspan></text></g>
+        <g class="hm-stage-watcher" transform="translate(70.0,90.0)" filter="url(#hm-shadow)">
+            <ellipse cx="0" cy="1" rx="7.5" ry="2.6" fill="rgba(0,0,0,.45)"/>
+            <circle cx="0" cy="-11.8" r="7.6" fill="none" stroke="rgba(255,100,150,.8)" stroke-width="1"><animate attributeName="r" values="6.6;10.4;6.6" dur="1.5s" repeatCount="indefinite"/><animate attributeName="opacity" values=".9;.12;.9" dur="1.5s" repeatCount="indefinite"/></circle>
+            <path d="M-5.8 -8.2 Q-6.1 -2 0 -0.6 Q6.1 -2 5.8 -8.2 Z" fill="#7a9e4a" stroke="rgba(255,255,255,.62)" stroke-width="0.65"/>
+            <circle cx="0" cy="-11.8" r="4.8" fill="#7a9e4a" stroke="rgba(255,255,255,.88)" stroke-width="0.85"/>
+            <text x="0" y="-9.8" text-anchor="middle" font-size="6.1" font-weight="800" fill="#fff">王</text>
+            <rect x="-26" y="3.2" width="52" height="9" rx="3.4" fill="rgba(8,9,14,.9)" stroke="#7a9e4a" stroke-opacity=".8" stroke-width="0.6"/>
+            <text x="0" y="9.9" text-anchor="middle" font-size="5.2" font-weight="800" fill="#fff">王建国·主卧门缝</text>
+        </g>
+    </g>
+            </g>
+            <g class="hm-stage-caption">
+        <rect x="8" y="311.0" width="406.0" height="20" rx="6" fill="rgba(9,8,14,.92)" stroke="rgba(255,120,155,.45)" stroke-width="0.7"/>
+        <text x="16" y="320.6" font-size="5.5" font-weight="800" letter-spacing="0.6" fill="#ff8fb2">🎬 此刻</text>
+        <text x="46" y="324.0" font-size="6.9" font-weight="600" fill="#fff3f7">门缝外，王建国的脚步停住了……主卧里，数钱的手同时一僵。</text>
+    </g>
+        </svg>
+        </div>
+        <div class="mari-hm-foot">
+            <span>📍 父母卧室</span>
+            <span style="color:#ff9dbd">👁 王建国·主卧门缝</span>
+            <em>半景 14 间</em>
+            <button type="button" class="mari-hm-inject-btn" data-mari-hudmap-inject="1">🎬 插入剧情</button>
+        </div>
+        <div class="mari-hm-resize" data-hm-resize="1" title="按住拖动调整户型图大小；点右上角 ⛶ 占满屏幕" aria-label="拖动调整户型图大小"></div>
+    </div></div></div></body></html>

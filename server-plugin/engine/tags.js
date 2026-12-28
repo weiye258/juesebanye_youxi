@@ -629,16 +629,40 @@ function setSpriteExpression(state, who, mood, result) {
 //   [秀兰] [thought] [smirk]: 心里话
 //   [秀兰] [action] [neutral]: 角色的动作描写
 // 这些整行必须原样保留（先换成占位符再处理指令标签），否则 [whisper: 林凡] 会被当成 [whisper: …] 指令吃掉。
-const SPEAKER_LINE_RE = /^\s*[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+// 说话人名字也兼容不带方括号 / 包着 Markdown 粗体的写法（模型经常写成 `王秀兰 [main] [smug]: …`），
+// 否则这条台词会被当成普通旁白，[main] [smug] 就会裸露到聊天正文里。
+const SPEAKER_LINE_RE = /^\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]|([^\s\[\]［］【】:：]{1,24}))\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+
+// 聊天正文里不显示英文表情名，翻成中文放在名字后的括号里
+const SPEAKER_EXPR_ZH = {
+    neutral: '平静', happy: '开心', sad: '难过', angry: '生气', surprised: '惊讶', scared: '害怕',
+    disgusted: '嫌弃', thinking: '思考', laughing: '笑', crying: '哭', blushing: '脸红', smirk: '坏笑',
+    embarrassed: '害羞', determined: '坚定', confused: '困惑', sleepy: '困倦', shy: '羞涩', nervous: '紧张',
+    smug: '得意', tender: '温柔', aroused: '动情', love: '倾心', fear: '恐惧', excited: '兴奋',
+};
+
+function speakerExprZh(expr) {
+    const e = String(expr || '').trim();
+    if (!e) return '';
+    return SPEAKER_EXPR_ZH[e.toLowerCase()] || e;
+}
+
+function stripOuterQuotes(s) {
+    const t = String(s || '').trim();
+    const m = /^(["'“”「『])([\s\S]*)(["'“”」』])$/.exec(t);
+    return m && m[2].trim() ? m[2].trim() : t;
+}
 
 function parseSpeakerLine(line) {
     const raw = String(line || '');
-    const m = SPEAKER_LINE_RE.exec(raw);
+    const normalized = raw.replace(/^\s*\*{1,2}\s*([^*\n]{1,24}?)\s*\*{1,2}\s*/, '$1 ');
+    const m = SPEAKER_LINE_RE.exec(normalized);
     if (!m) return null;
-    const name = m[1].trim();
-    // 第一个括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
+    const name = String(m[1] || m[2] || '').trim();
+    if (!name || name.length > 40) return null;
+    // 方括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
     if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
-    const typeRaw = m[2].toLowerCase().replace(/\s+/g, '');
+    const typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
     const isWhisper = typeRaw.startsWith('whisper');
     let target = '';
     if (isWhisper) {
@@ -651,9 +675,31 @@ function parseSpeakerLine(line) {
         name: name.slice(0, 40),
         type: isWhisper ? 'whisper' : typeRaw,
         whisperTarget: target.slice(0, 40),
-        expression: String(m[3] || '').trim().slice(0, 40),
-        content: m[4],
+        expression: String(m[4] || '').trim().slice(0, 40),
+        content: m[5],
     };
+}
+
+// 给前端全屏叙述界面 / 表情切换用的标准台词行源文本
+function speakerLineCanonical(sp) {
+    const type = sp.type === 'whisper'
+        ? `whisper: ${sp.whisperTarget || ''}`
+        : (sp.type === 'extra' ? 'side' : sp.type);
+    const expr = sp.expression ? ` [${sp.expression}]` : '';
+    return `[${sp.name}] [${type}]${expr}: ${sp.content}`;
+}
+
+// 普通聊天正文显示用的干净台词行：不出现任何 [main] / [smug] 之类标签
+function speakerLineVisible(sp) {
+    const who = sp.name;
+    const z = speakerExprZh(sp.expression);
+    const expr = z ? `（${z}）` : '';
+    const content = String(sp.content || '').trim();
+    if (sp.type === 'thought') return `${who}${expr}（心想）：${content}`;
+    if (sp.type === 'action') return `${who}${expr}：${content}`;
+    if (sp.type === 'whisper') return `${who}${expr}（低声对 ${sp.whisperTarget || '某人'}）：“${stripOuterQuotes(content)}”`;
+    if (sp.type === 'side') return `${who}${expr}（插话）：“${stripOuterQuotes(content)}”`;
+    return `${who}${expr}：“${stripOuterQuotes(content)}”`;
 }
 
 /**
@@ -712,19 +758,38 @@ function processTurn(state, text, options = {}) {
 
     // 3. Clean up excessive whitespace left by removed tags.
     result.text = result.text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    // 3.5 还原台词行，并把台词行里的 [表情] 切到角色立绘（供叙述界面按段显示 + 舞台表情）
+    // 3.5 还原台词行：普通聊天正文用干净格式（不带 [main]/[smug] 标签），
+    // 同时另存一份标准标签源文本 stageText，专供全屏叙述界面分段与舞台表情使用。
     if (speakerLines.length) {
+        // stageText：标准台词行保留标签（供全屏分段/表情），其余写残的标签行也清理干净
+        result.stageText = result.text.split('\n').map(line => {
+            const ph = /^\s*@@MARI_SL_(\d+)@@\s*$/.exec(line);
+            if (ph) {
+                const sp = speakerLines[Number(ph[1])];
+                return sp ? speakerLineCanonical(sp) : '';
+            }
+            return line
+                .replace(/[[【]\s*(?:main|side|extra|action|thought|whisper\s*[:：][^\]】\n]*)\s*[\]】]\s*/gi, '')
+                .replace(/[[【]\s*(?:neutral|happy|sad|angry|surprised|scared|disgusted|thinking|laughing|crying|blushing|smirk|embarrassed|determined|confused|sleepy|shy|nervous|smug|tender|aroused|love|fear|excited)\s*[\]】]\s*/gi, '');
+        }).join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
         result.text = result.text.replace(/@@MARI_SL_(\d+)@@/g, (_m, i) => {
             const sp = speakerLines[Number(i)];
             if (!sp) return '';
             if (sp.expression) {
                 try { setSpriteExpression(state, sp.name, sp.expression, result); } catch (err) { result.errors.push(`speaker: ${err.message}`); }
             }
-            return sp.raw;
+            return speakerLineVisible(sp);
         });
         result.speakerLines = speakerLines.map(s => ({ name: s.name, type: s.type, whisperTarget: s.whisperTarget, expression: s.expression }));
         result.tagsSeen.push('speaker_line');
     }
+    // 3.6 兜底：模型偶尔把台词行写残（例如 [main] 写在句中），也不让说话人类型/表情标签露进可见正文。
+    result.text = result.text
+        .replace(/[[【]\s*(?:main|side|extra|action|thought|whisper\s*[:：][^\]】\n]*)\s*[\]】]\s*/gi, '')
+        .replace(/[[【]\s*(?:neutral|happy|sad|angry|surprised|scared|disgusted|thinking|laughing|crying|blushing|smirk|embarrassed|determined|confused|sleepy|shy|nervous|smug|tender|aroused|love|fear|excited)\s*[\]】]\s*/gi, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
     // 4. 把本回合真正掷出的骰子写进正文末尾（对齐原版「掷骰卡片」）：玩家在聊天里直接看到骰面与成败。
     const diceCards = (result.cards || []).filter(c => c && c.type === 'dice' && c.text);
     if (diceCards.length) {

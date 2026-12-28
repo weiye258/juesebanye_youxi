@@ -64,7 +64,7 @@ function buildSetupPrompt(ctx = {}) {
         contextSections.push('<ruleset_world>', '这个游戏使用作者自写的规则系统。请让世界的设计贴合这些规则：', String(ctx.rulesetWorldGuidance).trim(), '</ruleset_world>');
     }
     if (Array.isArray(ctx.customHudWidgets) && ctx.customHudWidgets.length) {
-        contextSections.push('<user_hud_widgets>', '用户已经选好了这些 HUD 控件。把它们当作本游戏可见的 HUD，不要再发明别的控件来替代：', JSON.stringify(ctx.customHudWidgets, null, 2), '</user_hud_widgets>');
+        contextSections.push('<user_hud_widgets>', presets.get('worldgenUserWidgetsRule'), JSON.stringify(ctx.customHudWidgets, null, 2), '</user_hud_widgets>');
     }
     if (ctx.gameSystemPrompt && String(ctx.gameSystemPrompt).trim()) {
         contextSections.push('<gm_prompt_preferences>', '用户自定义了世界建好之后要用的 GM 提示词。请让世界能支撑这种玩法，但不要让它覆盖本流程要求的 JSON 结构与输出规则：', String(ctx.gameSystemPrompt).trim(), '</gm_prompt_preferences>');

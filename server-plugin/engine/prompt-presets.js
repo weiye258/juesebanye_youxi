@@ -53,11 +53,14 @@ const DEFAULTS = {
 - [presence: who="角色名" present="no"] —— 某人离开场景（present="yes" 表示回到场景）。
 - [time: advance="15" weather="小雨" location="客厅"] —— 世界状态：推进剧情内经过的分钟数，和 / 或更新天气、地点。本回合有实际时间流逝就写 advance。
 - [quest: action="add|update|complete|remove|objective" title="…" text="…" objective="…" done="yes|no"] —— 维护可见的任务清单：出现新目标就 add，目标完成标 objective done="yes"，整件事了结就 complete。
-- [widget: id, value: n] —— 更新某个进度条 / 仪表控件；[widget: id, stat: "名字", value: n] —— 更新统计块里的一项；[widget: id, add: "物品"] / [widget: id, remove: "物品"] —— 列表控件增减条目（最多保留 5 条）；[widget: id, count: n] —— 计数器；[widget: id, running: true, seconds: 60] —— 倒计时控件。只有可见 HUD 控件真的发生变化时才写控件指令。
 - [emote: who="角色名" mood="happy"] —— 设置该角色的舞台立绘表情（happy 开心、sad 难过、angry 生气、shy 害羞、aroused 动情、surprised 惊讶、thinking 思考、smug 得意、love 倾心、fear 恐惧……）。
 - [whisper: character="角色名" text="…"] —— 只有该角色知道的私下交底。
 - [notes: content="…"] —— 只给叙述者自己看的备注。
 - [bg: …] [sfx: …] [ambient: …] —— 场景提示（背景 / 音效氛围）。`,
+
+    // HUD 控件更新标签：从追踪/场景标签里单独拆出来，设置页集中在「HUD 控件」分组里改。
+    widgetTagLines: `- [widget: id, value: n] —— 更新某个进度条 / 仪表 / 关系条控件；[widget: id, stat: "名字", value: n] —— 更新数值块（stat_block）里的一项；[widget: id, add: "物品或条目"] / [widget: id, remove: "物品或条目"] —— 背包 / 清单控件增减条目（清单最多保留 5 条）；[widget: id, count: n] —— 计数器控件；[widget: id, running: true, seconds: 60] —— 开始 / 重置倒计时控件，running: false 暂停。
+- 上面的 id 必须是本游戏实际存在的 HUD 控件 id；只有该控件真的发生变化时才写对应指令。家庭户型图 / 节点地图不使用 [widget] 更新，分别用 [char: who="角色名", location="房间名"]、[time: location="房间名"] 和 [map_update: …] 更新。`,
 
     choicesTagLine: `- [choices: "选项A"|"选项B"|"选项C"] —— 每次回复结尾都必须写这个标签：给出 2~4 个玩家接下来可以做的具体行动或要说的话，用玩家自己的口吻写（简短、具体、和故事同语言）。界面会把它们变成一键「下一步」按钮，引擎会把这个标签从可见回复里剥掉。选项之间要真有区别（不同的风险 / 语气 / 对象），不要三个选项只是换种说法。`,
 
@@ -135,6 +138,16 @@ const DEFAULTS = {
 
     roleplayGroupNote: `这是一个多角色群聊：每张角色卡只代表自己的角色说话，这一回合只写正在回应的那个角色。绝不能替其他群成员或用户的人设写台词、决定或内心想法。只有需要私下告诉某位群成员时，才用 [whisper: character="角色名" text="…"]。`,
     roleplaySingleNote: `单角色聊天：一张角色卡加用户的人设。只扮演这一个角色，不要凭空造出第二个说话的角色。`,
+    roleplayContextIsolation: `【听觉上下文隔离】历史对话已经按户型图、门缝、隔墙和窥视点的听清度过滤：只有当前视角角色实际听到、看到的内容保留原文；听不清的部分被替换成漏字（默认「□」），没听到的只剩模糊动静或完全空白。
+- 绝不能根据「□」或残缺句子脑补出被遮住的词、数字、名字或真相。
+- 可以起疑、试探、质问或诈对方，但不能直接说出自己没听到的内容，也不能表现得像看过别人的私聊。
+- 某个角色不在场时发生过的事，除非这次你（当前视角）确实听见了残句，否则就当作不知道。`,
+    roleplayNarratorContextRule: `【旁白听觉隔离】旁白保留完整剧情历史只用于维持叙事连续性；下面只列出每个在场角色「没听清/没听到」的历史例外，其余历史他都在场或听得清。写每个角色的台词、动作、神态、内心时，只能使用完整历史中他实际听到的部分。
+- 例外里没听到的内容那个角色就是不知道，不能让他说破、暗示自己看过，也不能因为旁白知道就写进他的反应。
+- 例外里的「□」是没听清的字，不能补全成词、数字或名字；听不清的角色可以起疑、试探、质问，但不能直接知道真相。
+- 不同角色的例外不要互相串联。`,
+    roleplayPerceptionViewerRule: `规则：以上只属于「{{viewer}}」本人的感知。没有看见 / 听见的内容保持不知情（可以起疑、试探，但不能直接知道真相或补全没听清的字）；不同角色的感知不要互相串联。`,
+    roleplayPerceptionSharedRule: `规则：只让角色对上面属于他自己的感知做出反应；不同观察者的感知不要互相串联；没有看见 / 听见的角色应保持不知情（可以起疑、试探，但不能直接知道真相）。若位置未记录的角色被玩家/剧情提到在某房间，先用 [char: who="角色名" location="房间名"] 把他放对位置，不要默认带进玩家房间。`,
 
     // ───────────── 世界生成（设置世界向导） ─────────────
     // 占位符：{{language}} {{language_rule}} {{hud_widget_types}} {{hud_widgets_schema}} {{rating_block}} {{context_sections}} {{temperament_rule}}
@@ -263,10 +276,21 @@ campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, st
   timer: config = { seconds: 数字, running: 布尔 }
 
 列表类控件当作最多 5 条的紧凑轮换列表：挑此刻值得显示的条目，情况变了就换掉旧的。每条尽量短、像标签，不要写很长的多从句句子（后面要靠同样的文字来删除或替换）。
-按题材设计最多 4 个控件。重要：队伍成员的好感 / 评价必须是同一个 stat_block 控件里每人一项（例如 stats: [{name: "纳迪亚", value: 50}, {name: "弗拉德", value: 30}]），不要给每个成员各建一个控件；这个控件也算 4 个之一。
+每个控件都必须写一个 prompt 字段（1~3 句中文），说明这个控件的**生成 / 运行逻辑**：它代表什么、为什么存在、什么时候该更新、数值变化 / 归零 / 到危险线 / 达到阶段时会触发什么剧情后果。这段文字会在开局前原样显示在控件编辑框里供玩家查看和修改，之后每回合也会随控件发给主持人，所以要写成直接可执行的说明，并贴合本世界题材；这里只规定字段与写法，不提供任何具体剧情 / 数值模板。
+如果没有勾选预置控件（上下文里没有 <user_hud_widgets>），按题材设计最多 4 个控件；如果带有 <user_hud_widgets>，按它里面的规则原样保留预置控件，只补剩余名额（总数仍最多 4 个）。
+队伍成员的好感 / 评价必须是同一个 stat_block 控件里每人一项（例如 stats: [{name: "纳迪亚", value: 50}, {name: "弗拉德", value: 30}]），不要给每个成员各建一个控件；这个控件也算 4 个之一。
 恋爱向 = 羁绊 stat_block + 心情 gauge；恐怖向 = 理智 gauge + 线索 list；RPG = 生命 / 法力条。
 背包单独处理——不要创建背包控件。
 </blueprint_widget_types>`,
+
+    // 勾选了预置 HUD 控件时，<user_hud_widgets> 块里随控件一起发出去的总规则；{{count}} 是勾选数量。
+    worldgenUserWidgetsRule: `玩家已经勾选了这些预置 HUD 控件，必须原样加入本游戏：保留每个对象的 id、type、label、icon、position、accent、config、prompt 完全不变，不要改名、不要改数值、不要重写 prompt、不要用别的控件替代；只能在此基础上补充贴合题材的其他控件（总数最多 4 个，预置控件已占名额）。`,
+
+    // 世界生成时放在玩家偏好里的一句：勾选了预置控件时发给模型（{{count}} 是勾选数量）。
+    worldgenWidgetSelectedNote: `玩家勾选了 {{count}} 个预置 HUD 控件（完整内容见 <user_hud_widgets>）：必须原样保留，不要改名、改数值、重写它们的 prompt，也不要用别的控件替代；总数最多 4 个，只有剩余名额才可补充贴合题材的其他控件。`,
+
+    // 世界生成时放在玩家偏好里的一句：没有勾选预置控件时发给模型。
+    worldgenWidgetDesignNote: `HUD 控件由你按题材设计（最多 4 个），贴合欲望、关系推拉与"被发现/失控"的风险来设计，位置按原版 hud_left / hud_right 摆放；不要为了凑数硬塞倒计时。`,
 
     worldgenWidgetSchema: `    "hudWidgets": [
       {
@@ -276,6 +300,7 @@ campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, st
         "icon": "emoji 图标",
         "position": "hud_left|hud_right",
         "accent": "#十六进制颜色",
+        "prompt": "这个控件的生成/运行逻辑（1~3 句）：代表什么、何时更新、归零/危险/达阈值怎么演；会显示在控件编辑框并随每回合提示发给主持人",
         "config": {
           "_note_config": "进度条 / 仪表 / 关系表：startingValue 写第一回合的值，value 与 startingValue 相同，max 单独写。counter 用 count，stat_block 用 stats，list 用 items，timer 用 seconds 和 running。",
           "_note_valueHints": "stat_block 里如果某项是文字取值，补一个 valueHints: {项名: '选项1 | 选项2 | 选项3'} 告诉场景模型哪些取值合法。例如 class 项：valueHints: {'class': 'alpha | omega | beta'}"
@@ -344,7 +369,13 @@ const META = [
     { key: 'gmStableRules', group: '主持模式', title: '主持总规则（系统提示里最上面那一大段）', desc: '角色的世界观、公平性、有限视角、不替玩家说话等核心主持原则' },
     { key: 'gmMomentumRules', group: '主持模式', title: '剧情推进规则', desc: '每次回复至少推进一拍，结尾停在新的抉择点' },
     { key: 'speakerLines', group: '主持模式', title: '台词行输出格式（<output_format>）', desc: '叙述段 + [角色名] [main|side|whisper:目标|thought|action] [表情]: 内容的写法说明；全屏游戏界面按它分段' },
-        { key: 'trackerTagLinesBase', group: '主持模式', title: '追踪 / 场景标签说明', desc: '[char] [bond] [presence] [time] [quest] [widget] [emote] [whisper] [notes] [bg] 等标签的用法' },
+        { key: 'trackerTagLinesBase', group: '主持模式', title: '追踪 / 场景标签说明（非 HUD 控件）', desc: '角色追踪 [char]、关系 [bond]、在场 [presence]、时间/天气 [time]、任务 [quest]、表情 [emote]、私密交底 [whisper]、备注 [notes]、场景 [bg/sfx] 的用法；HUD 控件更新标签 [widget] 已单独放到「HUD 控件」分组，运行时自动拼在一起' },
+    { key: 'widgetTagLines', group: 'HUD 控件', title: '每回合 · HUD 控件更新标签（[widget]）', desc: '控制模型怎么改 HUD 控件的当前值：仪表的 value、数值块的 stat、清单/背包的 add/remove、计数器 count、倒计时 running/seconds；家庭户型图和节点地图不使用 [widget]，而用角色位置 / 时间位置 / map_update 更新' },
+    { key: 'worldgenWidgetTypes', group: 'HUD 控件', title: '建世界 · HUD 控件设计规则', desc: '创建世界时让模型设计哪些、最多几个 HUD 控件的规则；勾选预置控件的保留规则在下面单独一条' },
+    { key: 'worldgenWidgetSchema', group: 'HUD 控件', title: '建世界 · HUD 控件 JSON 模板片段', desc: '嵌在输出模板 blueprint 里的 hudWidgets JSON 字段模板（type/label/icon/prompt/config 的写法）' },
+    { key: 'worldgenUserWidgetsRule', group: 'HUD 控件', title: '建世界 · 勾选预置控件时的保留规则', desc: '当这次创建勾选了预置 HUD 控件时，随 <user_hud_widgets> 一起发给模型的规则：原样保留，不改名/数值/prompt，只补剩余名额' },
+    { key: 'worldgenWidgetSelectedNote', group: 'HUD 控件', title: '建世界 · 玩家偏好里的控件说明（已勾选预置）', desc: '勾选了预置控件时放进玩家偏好的一段；占位符 {{count}} 会替换成勾选数量' },
+    { key: 'worldgenWidgetDesignNote', group: 'HUD 控件', title: '建世界 · 玩家偏好里的控件说明（未勾选预置）', desc: '没有勾选任何预置控件时，让模型按题材自己设计 HUD 控件的那一段' },
     { key: 'choicesTagLine', group: '主持模式', title: '「下一步」选项标签（强制）', desc: '每回合结尾必须给 [choices: …] 的说明' },
     { key: 'choicesOptionalLine', group: '主持模式', title: '「下一步」选项标签（可选）', desc: '关闭「每回合要求给选项」时用的说明' },
     { key: 'sessionEndLine', group: '主持模式', title: '会话结束标签', desc: '[session_end] 的说明' },
@@ -364,11 +395,13 @@ const META = [
     { key: 'roleplayRules', group: '扮演模式', title: '扮演模式规则', desc: '「扮演模式」下的角色扮演总规则' },
     { key: 'roleplayGroupNote', group: '扮演模式', title: '扮演模式 · 群聊说明', desc: '多角色群聊里各自的描写边界' },
     { key: 'roleplaySingleNote', group: '扮演模式', title: '扮演模式 · 单聊说明', desc: '单角色聊天里的描写边界' },
+    { key: 'roleplayContextIsolation', group: '扮演模式', title: '扮演模式 · 听觉上下文隔离', desc: '单角色生成时，历史对话按能否听到过滤后追加给模型的规则；「□」表示没听清的字' },
+    { key: 'roleplayNarratorContextRule', group: '扮演模式', title: '扮演模式 · 旁白听觉隔离', desc: '旁白 / 主持生成时保留完整历史，但写角色只能使用该角色实际听到的历史；与单角色规则分开可编辑' },
+    { key: 'roleplayPerceptionViewerRule', group: '扮演模式', title: '扮演模式 · 单角色感知规则', desc: '只以某个角色生成时，感知卡末尾的规则；占位符 {{viewer}} = 当前角色名' },
+    { key: 'roleplayPerceptionSharedRule', group: '扮演模式', title: '扮演模式 · 多角色感知规则', desc: '旁白 / 主持推进生成时，每个观察者感知卡末尾的规则' },
 
     { key: 'worldgenSetupTemplate', group: '世界生成', title: '世界生成主提示词（向导自动建世界）', desc: '最大的一段；占位符 {{language_rule}} {{hud_widget_types}} {{hud_widgets_schema}} {{rating_block}} {{context_sections}} {{temperament_rule}} {{temperament_enum}}，请保留这些占位符' },
     { key: 'worldgenLanguageRule', group: '世界生成', title: '世界生成 · 语言要求', desc: '占位符 {{language}}' },
-    { key: 'worldgenWidgetTypes', group: '世界生成', title: '世界生成 · HUD 控件类型说明', desc: '可用的 HUD 控件类型与上限' },
-    { key: 'worldgenWidgetSchema', group: '世界生成', title: '世界生成 · HUD 控件 JSON 模板片段', desc: '嵌在输出模板 blueprint 里的 hudWidgets 片段' },
     { key: 'worldgenTemperamentRule', group: '世界生成', title: '世界生成 · 角色气质规则', desc: '占位符 {{enum}} 会替换成气质枚举列表' },
     { key: 'worldgenUserMessage', group: '世界生成', title: '世界生成 · 用户消息模板', desc: '占位符 {{genre}} {{setting}} {{tone}} {{difficulty}} {{playerGoals}} {{preferences_line}}' },
     { key: 'worldgenRatingSfw', group: '世界生成', title: '世界生成 · 尺度说明（偏成熟向）', desc: '世界生成时用的 SFW 尺度' },

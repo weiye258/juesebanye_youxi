@@ -392,6 +392,8 @@ const dice = require('./engine/dice');
 const rulesets = require('./engine/rulesets');
 const tags = require('./engine/tags');
 const prompts = require('./engine/prompts');
+const perception = require('./engine/perception');
+const ruleEngine = require('./engine/ruleEngine');
 const promptPresets = require('./engine/prompt-presets');
 const world = require('./engine/world');
 const worldgen = require('./engine/worldgen');
@@ -542,6 +544,9 @@ function publicSummary(state) {
         ruleset: state.ruleset ? { id: state.ruleset.id, version: state.ruleset.version, name: state.ruleset.name } : null,
         director: state.director,
         stage: state.stage,
+        ruleEffects: state.ruleEffects || null,
+        ruleState: state.ruleState || null,
+        ruleEvents: Array.isArray(state.ruleEvents) ? state.ruleEvents.slice(-10) : [],
         checkpoints: state.checkpoints.map(c => ({ id: c.id, label: c.label, scope: c.scope, createdAt: c.createdAt, turnNumber: c.turnNumber, chatIndex: (typeof c.chatIndex === 'number' ? c.chatIndex : null) })),
         updatedAt: state.updatedAt,
     };
@@ -565,6 +570,29 @@ module.exports = {
             const state = getState(req, res);
             if (!state) return;
             res.json({ ok: true, state: publicSummary(state) });
+        });
+
+        // 扫描 data 目录里已有聊天存档的 HUD 控件（去重）给前端「预置 HUD 控件库」做首次展示 / 导入。
+        router.get('/widgets/existing', (_req, res) => {
+            const out = [];
+            const seen = new Set();
+            let files = [];
+            try { files = fs.readdirSync(stateUtil.DATA_DIR).filter(f => f.endsWith('.json') && f !== 'prompt-presets.json'); } catch (_) { files = []; }
+            for (const file of files) {
+                let raw;
+                try { raw = JSON.parse(fs.readFileSync(require('node:path').join(stateUtil.DATA_DIR, file), 'utf8')); } catch (_) { continue; }
+                const ws = raw && raw.hud && Array.isArray(raw.hud.widgets) ? raw.hud.widgets : [];
+                for (const w of ws) {
+                    if (!w || typeof w !== 'object') continue;
+                    const key = `${String(w.type || '')}|${String(w.label || w.id || '').trim()}`;
+                    if (!key || seen.has(key)) continue;
+                    seen.add(key);
+                    out.push(w);
+                    if (out.length >= 80) break;
+                }
+                if (out.length >= 80) break;
+            }
+            res.json({ ok: true, widgets: out });
         });
 
         router.post('/state/reset', (req, res) => {
@@ -721,7 +749,7 @@ module.exports = {
             if (!name) { res.status(400).json({ ok: false, error: '缺少角色名' }); return; }
             const entry = stateUtil.ensureChar(state, name);
             const patch = b.patch && typeof b.patch === 'object' ? b.patch : {};
-            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300 };
+            const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 40 };
             for (const [k, max] of Object.entries(limits)) {
                 if (patch[k] !== undefined) entry[k] = String(patch[k] == null ? '' : patch[k]).slice(0, max);
             }
@@ -874,10 +902,11 @@ module.exports = {
             if (!state) return;
             const part = String((req.body && req.body.part) || 'both');
             const mode = String((req.body && req.body.mode) || state.mode);
+            const mapCfg = (req.body && req.body.homeMapConfig) || '';
             res.json({
                 ok: true,
                 stable: (part === 'both' || part === 'stable') ? prompts.buildStablePrompt(state, mode) : '',
-                turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode) : '',
+                turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode, { homeMapConfig: mapCfg }) : '',
                 director: (part === 'both' || part === 'director') ? prompts.buildDirectorInjection(state) : '',
             });
         });
@@ -886,16 +915,59 @@ module.exports = {
             const state = getState(req, res);
             if (!state) return;
             const mode = state.mode === 'game' ? 'game' : 'roleplay';
+            const mapCfg = (req.body && req.body.homeMapConfig) || '';
+            const rawHistory = (req.body && Array.isArray(req.body.history)) ? req.body.history : null;
+            let historyOut;
+            let ctxMeta = null;
+            let viewer = '';
+            // 扮演模式：按「当前生成角色 / 在场角色能否听到」过滤历史对话（听不清漏字、听不到留空）。
+            if (mode === 'roleplay' && rawHistory) {
+                try {
+                    const quietMode = !!(req.body && req.body.quietMode);
+                    // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
+                    // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
+                    historyOut = filtered.history;
+                    ctxMeta = filtered.meta;
+                    viewer = filtered.viewer || '';
+                } catch (err) {
+                    logEvent(`历史听觉过滤失败：${err && err.message ? err.message : err}`);
+                }
+            }
             const stable = prompts.buildStablePrompt(state, mode);
-            const turn = [prompts.buildTurnPrompt(state, mode), prompts.buildDirectorInjection(state)].filter(Boolean).join('\n\n');
+            const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
+            const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
+            const turnParts = [prompts.buildTurnPrompt(state, mode, {
+                homeMapConfig: mapCfg,
+                viewer,
+                sceneDetailNames: viewer ? null : scenePresent,
+                hideQuests,
+            })];
+            if (mode === 'roleplay' && ctxMeta) {
+                const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
+                if (iso) turnParts.push(iso);
+            }
+            turnParts.push(prompts.buildDirectorInjection(state));
+            const turn = turnParts.filter(Boolean).join('\n\n');
+            // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
+            if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
             logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
             logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
+            if (ctxMeta) {
+                if (ctxMeta.mode === 'narrator' && ctxMeta.knowledge) {
+                    logEvent(`听觉上下文隔离 → 旁白模式（完整历史保留不截断）｜在场 ${(ctxMeta.present || []).join('、') || '无'}｜已为 ${Object.keys(ctxMeta.knowledge).join('、') || '无'} 生成角色专属听觉历史（漏字「${ctxMeta.missingChar || '□'}」）`);
+                } else {
+                    logEvent(`听觉上下文隔离 → ${ctxMeta.viewer ? `视角 ${ctxMeta.viewer}` : `在场 ${(ctxMeta.audience || []).join('、')}`}｜改写 ${ctxMeta.changed || 0} 段（模糊 ${ctxMeta.masked || 0}，听不到 ${ctxMeta.hidden || 0}，漏字「${ctxMeta.missingChar || '□'}」）`);
+                }
+            }
             logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」`);
             res.json({
                 ok: true,
                 mode,
                 stable,
                 turn,
+                history: historyOut,
+                contextMeta: ctxMeta || undefined,
                 tagManual: state.diceEnabled === true ? prompts.gmFullTagManual(state) : prompts.gmLightTagManual(state),
                 state: publicSummary(state),
             });
@@ -906,7 +978,30 @@ module.exports = {
             if (!state) return;
             const text = String((req.body && req.body.text) || '');
             if (!text) { res.json({ ok: true, text: '', cards: [], effects: [] }); return; }
+            // 记录本回合开始前的站位，供「听觉上下文隔离」判断这一回合谁在场、谁隔着墙。
+            const preScene = {
+                mode: state.mode,
+                playerName: state.playerName,
+                active: JSON.parse(JSON.stringify(state.active || {})),
+                hud: { chars: JSON.parse(JSON.stringify((state.hud && state.hud.chars) || [])) },
+                world: { npcs: JSON.parse(JSON.stringify((state.world && state.world.npcs) || [])) },
+            };
             const result = tags.processTurn(state, text, { seed: req.body.seed, cursor: req.body.cursor });
+            // 事件规则插件（阈值触发器）：值变化后按设置页保存的规则通用执行 when → who → actions
+            let ruleEvents = [];
+            try {
+                const ruleCfgRaw = (req.body && req.body.ruleConfig) || ruleEngine.readStateRuleConfig(state) || '';
+                ruleEvents = ruleEngine.applyRuleTrigger(state, ruleCfgRaw, (req.body && req.body.homeMapConfig) || '');
+                for (const ev of ruleEvents) {
+                    if (ev.type === 'move_to_peep') logEvent(`规则触发：${ev.ruleName} → ${ev.who} ${ev.fromRoomName}→${ev.toRoomName}（${ev.peepName}）`);
+                    else if (ev.type === 'move_to_room') logEvent(`规则触发：${ev.ruleName} → ${ev.who} 移动到 ${ev.toRoomName}`);
+                    else if (ev.type === 'character_reply') logEvent(`发送触发器：${ev.ruleName} → ${ev.who} 主动回复（${ev.auto === false ? '等下次发送' : '自动续写'}）`);
+                    else if (ev.type === 'send_prompt') logEvent(`发送触发器：${ev.ruleName} → 提示词 → 模型（${ev.auto === false ? '等下次发送' : '自动续写'}）`);
+                    else if (ev.type === 'narrate') logEvent(`阈值提示注入：${ev.ruleName} → ${String(ev.text || '').slice(0, 160)}`);
+                }
+            } catch (err) {
+                logEvent(`事件规则执行失败：${err && err.message ? err.message : err}`);
+            }
             // 开场（第 0 回合）已由模型写出并解析完，清掉开场标记，之后按正常回合推进。
             if (state.active && state.active.openingPending) {
                 state.active.openingPending = false;
@@ -914,6 +1009,17 @@ module.exports = {
             }
             // 上一轮已经展示过「倒计时归零」提示，这轮模型看完并演出后清掉。
             if (Array.isArray(state.hud.expiredTimers) && state.hud.expiredTimers.length) state.hud.expiredTimers = [];
+            // 扮演模式：把本回合的发生地点 / 当时每个角色的站位记进听力账本，下一轮按能否听到过滤历史。
+            try {
+                const rec = perception.recordTurn(state, (req.body && req.body.homeMapConfig) || '', {
+                    text: result.text,
+                    input: req.body && req.body.playerAction,
+                    preState: preScene,
+                });
+                if (rec) logEvent(`听力账本 → 记录第 ${(state.roleplayMemory && state.roleplayMemory.turns || []).length} 段（场景：${rec.roomName || '未知'}），在场：${(rec.participants || []).join('、') || '无'}`);
+            } catch (err) {
+                logEvent(`听力账本记录失败：${err && err.message ? err.message : err}`);
+            }
             stateUtil.saveState(state);
             const tagCount = Array.isArray(result.tagsSeen) ? result.tagsSeen.length : 0;
             const errCount = Array.isArray(result.errors) ? result.errors.length : 0;
@@ -921,6 +1027,7 @@ module.exports = {
             res.json({
                 ok: true,
                 text: result.text,
+                stageText: result.stageText,
                 cards: result.cards,
                 effects: result.effects,
                 choices: result.choices,
@@ -931,6 +1038,7 @@ module.exports = {
                 tagsSeen: result.tagsSeen,
                 nextCursor: result.nextCursor,
                 stateChanged: result.stateChanged,
+                ruleEvents: ruleEvents.length ? ruleEvents : undefined,
                 state: publicSummary(state),
             });
         });
@@ -1525,7 +1633,7 @@ __def("engine/hud.js", function (module, exports, require, __dirname, Buffer) {
 // progress_bar / gauge / relationship_meter / counter / stat_block / list / timer
 // 数据由世界生成写入、由 AI 回复里的 [widget: ...] 指令更新、玩家也可以在面板里手改。
 
-const WIDGET_TYPES = new Set(['progress_bar', 'gauge', 'relationship_meter', 'counter', 'stat_block', 'list', 'timer', 'inventory_grid']);
+const WIDGET_TYPES = new Set(['progress_bar', 'gauge', 'relationship_meter', 'counter', 'stat_block', 'list', 'timer', 'inventory_grid', 'homemap', 'nodemap', 'rules', 'pairstage']);
 
 function num(v, fallback = null) {
     if (v == null || v === '') return fallback;
@@ -1571,7 +1679,73 @@ function normalizeWidget(raw, idx = 0) {
         categories: [],
         contents: [],
         valueHints: {},
+        // 每个控件自己的「提示词」：会跟着控件一起进入模型提示词；控件删除后对应提示词也会一起消失
+        prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
+        // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
+        boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
+        // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
+        thresholds: [],
     };
+    const thresholdsRaw = pick('thresholds');
+    const sendRaw = Array.isArray(pick('sendTriggers')) ? pick('sendTriggers') : thresholdsRaw;
+    const mapRaw = Array.isArray(pick('mapTriggers')) ? pick('mapTriggers') : [];
+    const normTrigger = (t, i, kind) => {
+        if (!t || typeof t !== 'object') return null;
+        const value = num(t.value, null);
+        if (value == null) return null;
+        let op = String(t.op == null ? '>=' : t.op).trim();
+        if (op === '=') op = '==';
+        if (!['>', '>=', '<', '<=', '==', '!='].includes(op)) op = '>=';
+        const base = {
+            id: String(t.id || `thr_${kind}_${i + 1}`).slice(0, 40),
+            field: String(t.field || '').slice(0, 60),
+            op, value, enabled: t.enabled !== false,
+        };
+        if (kind === 'map') {
+            const action = ['move_to_peep', 'move_to_room', 'set_widget'].includes(String(t.action || '')) ? String(t.action) : 'move_to_peep';
+            const whoMode = ['nearest', 'bound', 'name', 'all'].includes(String(t.whoMode || '')) ? String(t.whoMode) : 'nearest';
+            const setOp = ['add', 'sub', 'set'].includes(String(t.setOp || '')) ? String(t.setOp) : 'add';
+            return Object.assign(base, {
+                action, whoMode,
+                whoName: String(t.whoName || '').slice(0, 60),
+                room: String(t.room || '').slice(0, 40),
+                setWidget: String(t.setWidget || '').slice(0, 80),
+                setOp, setValue: num(t.setValue, 0) || 0,
+            });
+        }
+        return Object.assign(base, {
+            prompt: String(t.prompt == null ? '' : t.prompt).slice(0, 2000),
+            auto: t.auto !== false,
+        });
+    };
+    w.mapTriggers = Array.isArray(mapRaw) ? mapRaw.slice(0, 12).map((t, i) => normTrigger(t, i, 'map')).filter(Boolean) : [];
+    w.sendTriggers = Array.isArray(sendRaw) ? sendRaw.slice(0, 12).map((t, i) => normTrigger(t, i, 'send')).filter(t => t && String(t.prompt || '').trim()) : [];
+    // 兼容旧字段 thresholds（现在等价于 sendTriggers）
+    w.thresholds = w.sendTriggers;
+    if (type === 'homemap') {
+        let hm = pick('homeMapConfig');
+        if (hm && typeof hm === 'object') {
+            try { hm = JSON.stringify(hm); } catch (_) { hm = ''; }
+        }
+        w.homeMapConfig = String(hm || '').slice(0, 30000);
+    }
+    if (type === 'rules') {
+        let rc = pick('ruleConfig');
+        if (rc && typeof rc === 'object') {
+            try { rc = JSON.stringify(rc); } catch (_) { rc = ''; }
+        }
+        w.ruleConfig = String(rc || '').slice(0, 40000);
+        w.mapWidgetId = String(pick('mapWidgetId') || '').slice(0, 60);
+    }
+    if (type === 'pairstage') {
+        // 简易 2D 双人姿势舞台：只存角色名与姿势预设，画面由前端 Canvas 本地绘制
+        w.actorA = String(pick('actorA') || '').slice(0, 40);
+        w.actorB = String(pick('actorB') || '').slice(0, 40);
+        w.pose = String(pick('pose') || 'standing_holding').slice(0, 60);
+        w.poseLabel = String(pick('poseLabel') || '').slice(0, 40);
+        w.icon = w.icon || '🎎';
+        w.position = 'hud_left';
+    }
     const hints = pick('valueHints');
     if (hints && typeof hints === 'object' && !Array.isArray(hints)) {
         for (const [k, v] of Object.entries(hints).slice(0, 16)) {
@@ -1626,6 +1800,10 @@ function widgetBrief(w) {
     if (w.type === 'timer') return `${Math.max(0, Number(w.seconds) || 0)} 秒${w.running ? '（计时中）' : ''}`;
     if (w.type === 'counter') return String(w.count ?? 0);
     if (w.type === 'inventory_grid') return (w.contents || []).map(c => `${c.name}${c.quantity > 1 ? `×${c.quantity}` : ''}`).join('、') || '（空）';
+    if (w.type === 'homemap') return '半景家庭户型图';
+    if (w.type === 'nodemap') return '节点地图（当前区域地点节点与连线）';
+    if (w.type === 'rules') return '事件规则插件（阈值触发器，后台执行；HUD 只显示触发状态与进度，不接收 [widget] 更新；支持地图动作、改控件、注入事件与绑定角色主动回复）';
+    if (w.type === 'pairstage') return `双人姿势（${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}）`;
     return String(w.value ?? '');
 }
 
@@ -1633,6 +1811,30 @@ function widgetPromptLines(state) {
     const widgets = (state.hud.widgets || []);
     if (!widgets.length) return [];
     const lines = widgets.map(w => {
+        if (!w || w.type === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
+        if (w.type === 'pairstage') {
+            const line = `- [${w.id}] ${w.icon || '🎎'}${w.label} (pairstage) = 双人姿势舞台（展示中：${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}，由玩家在控件里手动切换，不需要更新这个控件）`;
+            const customPrompt = String(w.prompt || '').trim();
+            return customPrompt ? `${line} | 提示词：${customPrompt}` : line;
+        }
+        const customPrompt = String(w.prompt || '').trim();
+        if (w.type === 'nodemap') {
+            let desc = `- [${w.id}] ${w.icon || '🗺'}${w.label} (nodemap) = 节点地图（左上角地点节点与连线）`;
+            desc += ` | 用 [map_update: new_location="地点名", connected_to="相邻地点", node_emoji="📍", description="一句话"] 补全/连接当前区域的地点`;
+            if (customPrompt) desc += ` | 提示词：${customPrompt}`;
+            return desc;
+        }
+        if (w.type === 'homemap') {
+            let rooms = [];
+            try {
+                const cfg = JSON.parse(w.homeMapConfig || '{}');
+                rooms = (Array.isArray(cfg.rooms) ? cfg.rooms : []).map(r => r && r.name).filter(Boolean);
+            } catch (_) { /* 配置为空或格式不对时用通用说明 */ }
+            let desc = `- [${w.id}] ${w.icon || '🏠'}${w.label} (homemap) = 半景家庭户型图${rooms.length ? `（房间：${rooms.join('、')}）` : ''}`;
+            desc += ` | 用 [char: who="角色名", location="房间名"] 更新其他角色所在房间；用 [time: location="房间名"] 切换玩家当前所在地点`;
+            if (customPrompt) desc += ` | 提示词：${customPrompt}`;
+            return desc;
+        }
         let desc = `- [${w.id}] ${w.icon || ''}${w.label} (${w.type}) = ${widgetBrief(w)}`;
         if (w.type === 'relationship_meter' && Array.isArray(w.milestones) && w.milestones.length) {
             desc += ` | 里程碑：${w.milestones.map(m => `${m.at}=${m.label}`).join(' / ')}（达到阈值自动显示当前阶段）`;
@@ -1652,8 +1854,9 @@ function widgetPromptLines(state) {
         if (w.type === 'timer') desc += ` | 用 [widget: ${w.id}, running: true, seconds: 60] 开始/重置倒计时，running: false 暂停；归零后系统会提示你`;
         if (w.type === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
         if (w.type === 'progress_bar' || w.type === 'gauge' || w.type === 'relationship_meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
+        if (customPrompt) desc += ` | 提示词：${customPrompt}`;
         return desc;
-    });
+    }).filter(Boolean);
     return lines;
 }
 
@@ -1862,6 +2065,728 @@ function clear(chatId) {
 module.exports = { DIR, MAX_ENTRIES, append, list, clear };
 });
 
+__def("engine/perception.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 户型物理感知（扮演模式）：
+// 地图是前端 HUD 控件里的 homeMapConfig JSON（房间 / 门 / 遮挡物 / 窥视点 / 漏音）。
+// 服务端只做确定性计算：
+//   1) 谁在哪、哪个角色能看到谁（看到哪些部位）、能听到什么（按听清度漏字）；
+//   2) 历史上下文按「能否听到」隔离：听不清的对话用 □ 遮掉，听不到的只剩模糊动静；
+//   3) 每个角色只能依据自己的感知行动，不能从全知上下文里知道别人的私聊。
+
+const path = require('path');
+let promptPresets = null;
+try { promptPresets = require('./prompt-presets'); } catch (_) { /* 单测时允许没有预设文件 */ }
+
+const DEFAULT_HEAR_CLARITY = {
+    open: 0.85,
+    ajar: 0.62,
+    half: 0.5,
+    closed: 0.16,
+    locked: 0.05,
+    wall: 0.1,
+    same: 0.96,
+};
+const DOOR_CLARITY = { open: 0.85, ajar: 0.62, half: 0.5, closed: 0.16, locked: 0.05 };
+
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+function parseConfig(raw) {
+    if (!raw) return null;
+    try {
+        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) return null;
+        const rooms = obj.rooms.filter(r => r && r.name).map((r, i) => ({
+            id: String(r.id || `room_${i + 1}`),
+            name: String(r.name),
+            keywords: Array.isArray(r.keywords) ? r.keywords.map(String) : [],
+            privacy: String(r.privacy || 'open'),
+            peek: String(r.peek || ''),
+            sound: String(r.sound || ''),
+            light: ['on', 'dim', 'off'].includes(String(r.light || '')) ? String(r.light) : 'on',
+        }));
+        if (!rooms.length) return null;
+        const doors = Array.isArray(obj.doors) ? obj.doors.filter(d => d && d.a && d.b).map((d, i) => ({
+            id: String(d.id || `door_${i + 1}`),
+            a: String(d.a),
+            b: String(d.b),
+            state: ['open', 'ajar', 'half', 'closed', 'locked'].includes(String(d.state || '')) ? String(d.state) : 'closed',
+            label: String(d.label || ''),
+        })) : [];
+        const peepPoints = Array.isArray(obj.peepPoints) ? obj.peepPoints.filter(p => p && p.from && p.to).map((p, i) => ({
+            id: String(p.id || `peep_${i + 1}`),
+            name: String(p.name || p.via || `窥视点${i + 1}`),
+            from: String(p.from),
+            to: String(p.to),
+            via: String(p.via || '门缝'),
+            level: ['full', 'partial', 'silhouette', 'sound_only', 'none'].includes(String(p.level || '')) ? String(p.level) : 'partial',
+            parts: Array.isArray(p.parts) ? p.parts.map(String).filter(Boolean) : [],
+            visible: String(p.visible || ''),
+            clarity: Number.isFinite(Number(p.clarity)) ? clamp(Number(p.clarity), 0, 1) : 0.5,
+            sound: String(p.sound || ''),
+        })) : [];
+        const occluders = Array.isArray(obj.occluders) ? obj.occluders.filter(o => o && o.room).map((o, i) => ({
+            id: String(o.id || `occ_${i + 1}`),
+            room: String(o.room),
+            name: String(o.name || '遮挡物'),
+            blocks: Array.isArray(o.blocks) ? o.blocks.map(String) : [],
+            note: String(o.note || ''),
+        })) : [];
+        const eff = obj.effects && typeof obj.effects === 'object' ? obj.effects : {};
+        const hearClarity = Object.assign({}, DEFAULT_HEAR_CLARITY);
+        if (eff.hearClarity && typeof eff.hearClarity === 'object') {
+            for (const k of Object.keys(DEFAULT_HEAR_CLARITY)) {
+                if (Number.isFinite(Number(eff.hearClarity[k]))) {
+                    hearClarity[k] = clamp(Number(eff.hearClarity[k]), 0, 1);
+                }
+            }
+        }
+        return {
+            rooms, doors, peepPoints, occluders,
+            hearMissingChar: String(eff.hearMissingChar || '□').slice(0, 1),
+            hearClarity,
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+function norm(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+
+function matchRoom(cfg, location) {
+    if (!cfg) return null;
+    const loc = norm(location);
+    if (!loc) return null;
+    let best = null;
+    let bestLen = 0;
+    for (const r of cfg.rooms) {
+        if (norm(r.id) === loc || norm(r.name) === loc) return r;
+        for (const k of r.keywords) {
+            const key = norm(k);
+            if (key && loc.includes(key) && key.length > bestLen) { best = r; bestLen = key.length; }
+        }
+        if (norm(r.name) && loc.includes(norm(r.name)) && norm(r.name).length > bestLen) { best = r; bestLen = norm(r.name).length; }
+    }
+    if (best) return best;
+    if (loc.includes('卧室') || loc.includes('房间')) {
+        if (/父|母|主卧|爸|妈/.test(loc)) return cfg.rooms.find(r => r.id === 'parents') || null;
+        return cfg.rooms.find(r => r.id === 'mine') || cfg.rooms.find(r => r.id === 'child') || null;
+    }
+    if (/浴|洗澡|淋浴/.test(loc)) return cfg.rooms.find(r => r.id === 'bath') || null;
+    if (/厕所|卫生间|马桶/.test(loc)) return cfg.rooms.find(r => r.id === 'toilet') || null;
+    return null;
+}
+
+function collectOccupants(state, cfg) {
+    const currentRoom = matchRoom(cfg, (state.active && (state.active.location || state.active.whereYouAre)) || '');
+    const list = [];
+    const playerName = String((state && state.playerName) || '玩家').trim() || '玩家';
+    if (currentRoom) list.push({ name: playerName, isPlayer: true, room: currentRoom.id });
+    const npcLoc = new Map();
+    for (const n of ((state.world && state.world.npcs) || [])) {
+        if (!n || !n.name) continue;
+        const k = norm(n.name);
+        if (n.location && !npcLoc.has(k)) npcLoc.set(k, String(n.location));
+    }
+    const seen = new Set([norm(playerName), '你']);
+    for (const c of ((state.hud && state.hud.chars) || [])) {
+        if (!c || !c.name || c.present === false) continue;
+        const k = norm(c.name);
+        if (seen.has(k) || k === '__player__') continue;
+        const rawLoc = c.location || npcLoc.get(k) || '';
+        // 位置没记录的角色不能默认算在玩家房间（否则爸爸在客厅也会被当成在卧室看见一切）
+        const room = matchRoom(cfg, rawLoc);
+        if (room) list.push({ name: String(c.name), room: room.id, isPlayer: false });
+        else list.push({ name: String(c.name), room: '', isPlayer: false, unknown: true });
+        seen.add(k);
+    }
+    for (const n of ((state.world && state.world.npcs) || [])) {
+        if (!n || !n.name) continue;
+        const k = norm(n.name);
+        if (seen.has(k)) continue;
+        const room = matchRoom(cfg, n.location || '');
+        if (room) list.push({ name: String(n.name), room: room.id, isPlayer: false, npc: true });
+        else list.push({ name: String(n.name), room: '', isPlayer: false, npc: true, unknown: true });
+        seen.add(k);
+    }
+    return list;
+}
+
+function findDoor(cfg, a, b) {
+    return cfg.doors.find(d => (d.a === a && d.b === b) || (d.a === b && d.b === a)) || null;
+}
+
+function findPeep(cfg, from, to) {
+    return cfg.peepPoints.find(p => p.from === from && p.to === to) || null;
+}
+
+function hashPct(ch, i) {
+    let h = (2166136261 ^ Math.imul(i + 1, 97)) >>> 0;
+    for (const c of Array.from(String(ch))) {
+        h ^= c.codePointAt(0) || 0;
+        h = Math.imul(h, 16777619) >>> 0;
+    }
+    return (h >>> 0) % 100;
+}
+
+// 按听清度把漏音文本变成「听得到的残句」：听不清的字用 □ 代替，标点保留。
+function maskSound(text, clarity, missing) {
+    const src = String(text || '').trim();
+    if (!src) return '';
+    const c = clamp(Number(clarity) || 0, 0, 1);
+    if (c >= 0.95) return src;
+    const punct = /[，。…—、！？,.!?\s·]/;
+    let hidden = 0;
+    const out = Array.from(src).map((ch, i) => {
+        if (punct.test(ch)) return ch;
+        if (hashPct(ch, i) < c * 100) return ch;
+        hidden += 1;
+        return missing || '□';
+    }).join('');
+    return hidden ? out : (missing || '□').repeat(Math.min(3, Math.max(1, src.length)));
+}
+
+const LEVEL_LABEL = {
+    full: '清楚可见',
+    partial: '只看得到局部',
+    silhouette: '只有模糊剪影',
+    sound_only: '看不到，只能听',
+    none: '看不见',
+};
+
+function doorClarity(cfg, state) {
+    if (cfg && cfg.hearClarity && Number.isFinite(Number(cfg.hearClarity[state]))) return clamp(Number(cfg.hearClarity[state]), 0, 1);
+    return DOOR_CLARITY[state] != null ? DOOR_CLARITY[state] : 0.08;
+}
+
+function wallClarity(cfg) {
+    if (cfg && cfg.hearClarity && Number.isFinite(Number(cfg.hearClarity.wall))) return clamp(Number(cfg.hearClarity.wall), 0, 1);
+    return 0.1;
+}
+
+function sameRoomClarity(cfg) {
+    if (cfg && cfg.hearClarity && Number.isFinite(Number(cfg.hearClarity.same))) return clamp(Number(cfg.hearClarity.same), 0, 1);
+    return 0.96;
+}
+
+function observe(cfg, fromRoomId, targetRoomId, targetRoom, peep) {
+    if (fromRoomId === targetRoomId) {
+        let level = 'full';
+        let via = '同处一室';
+        let visible = '同处一室，清楚可见';
+        if (targetRoom.light === 'off') {
+            level = 'silhouette';
+            via = '熄灯的屋子';
+            visible = '屋里熄着灯，只能借着窗外微光看见一道轮廓';
+        } else if (targetRoom.light === 'dim') {
+            level = 'partial';
+            via = '昏暗的屋子';
+            visible = '屋里光线很暗，只看得清轮廓和局部动作';
+        }
+        const soundSrc = targetRoom.sound || '低低的动静';
+        return { level, via, visible, clarity: sameRoomClarity(cfg), hearText: `（同屋，听得清）${soundSrc}` };
+    }
+    if (peep) {
+        let level = peep.level;
+        let via = peep.via || '窥视点';
+        let visible = peep.visible || (peep.parts.length ? `只能看到：${peep.parts.join('、')}` : '');
+        if (level === 'sound_only' || level === 'none') visible = '';
+        const clarity = clamp(Number(peep.clarity) || 0, 0, 1);
+        const soundSrc = peep.sound || targetRoom.sound || '隐约的动静';
+        return {
+            level, via, visible, clarity,
+            hearText: level === 'none' && clarity < 0.08 ? '' : maskSound(soundSrc, clarity, cfg.hearMissingChar),
+        };
+    }
+    const door = findDoor(cfg, fromRoomId, targetRoomId);
+    if (door) {
+        const clarity = doorClarity(cfg, door.state);
+        const label = door.label || '门';
+        if (door.state === 'open') {
+            const visible = `${label}敞开着，能看到${targetRoom.name}的一部分${targetRoom.peek ? '：' + targetRoom.peek : ''}`;
+            return { level: 'partial', via: `敞开的${label}`, visible, clarity, hearText: maskSound(targetRoom.sound || '屋里的动静', clarity, cfg.hearMissingChar) };
+        }
+        if (door.state === 'ajar' || door.state === 'half') {
+            const via = door.state === 'ajar' ? `${label}留着门缝` : `${label}半开着`;
+            const visible = targetRoom.peek ? `${via}，能看到${targetRoom.name}的一部分：${targetRoom.peek}` : `${via}，只能看到${targetRoom.name}的一部分`;
+            return { level: 'partial', via, visible, clarity, hearText: maskSound(targetRoom.sound || '屋里的动静', clarity, cfg.hearMissingChar) };
+        }
+        return {
+            level: 'none', via: `${label}关着`, visible: '', clarity,
+            hearText: clarity >= 0.08 ? maskSound(targetRoom.sound || '屋里的动静', clarity, cfg.hearMissingChar) : '',
+        };
+    }
+    const clarity = wallClarity(cfg);
+    return {
+        level: 'none', via: '隔着墙', visible: '', clarity,
+        hearText: clarity >= 0.03 ? maskSound(targetRoom.sound || '隔着墙的模糊动静', clarity, cfg.hearMissingChar) : '',
+    };
+}
+
+function resolveMapRaw(state, mapCfgRaw) {
+    let raw = mapCfgRaw;
+    if (!raw && state && state.hud && Array.isArray(state.hud.widgets)) {
+        const w = state.hud.widgets.find(x => x && String(x.type || '').toLowerCase() === 'homemap');
+        if (w) raw = w.homeMapConfig || (w.config && w.config.homeMapConfig) || '';
+    }
+    return raw;
+}
+
+function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
+    const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
+    if (!cfg) return '';
+    const people = collectOccupants(state, cfg);
+    if (!people.length) return '';
+    const roomById = new Map(cfg.rooms.map(r => [r.id, r]));
+    const rname = id => (roomById.get(id) && roomById.get(id).name) || '未知地点';
+    const playerName = String((state && state.playerName) || '玩家').trim() || '玩家';
+    const viewerName = opts && opts.viewer ? String(opts.viewer).trim() : '';
+    const known = people.filter(p => p.room);
+    const unknown = people.filter(p => !p.room);
+    const observers = known.filter(p => !p.isPlayer);
+
+    // 单角色视角（群聊里「只以 王建国 的身份回复」）：只给这个角色自己的感知，不泄露别人的位置/内心/感知。
+    if (viewerName) {
+        const obs = known.find(p => p.name === viewerName);
+        const lines = [];
+        lines.push('<perception_map>');
+        lines.push(`户型物理感知（程序按户型图、门、遮挡物和窥视点算出；这一回合你只扮演「${viewerName}」，只能依据自己的感知行动）：`);
+        if (!obs) {
+            lines.push(`【你的位置】未知。不要假设自己在任何房间，也不要看见 / 听见别人房间里的内容。`);
+            lines.push('</perception_map>');
+            return lines.join('\n');
+        }
+        lines.push(`【你的位置】${viewerName} 在${rname(obs.room)}`);
+        const notes = [];
+        for (const target of known) {
+            if (target.name === viewerName) continue;
+            const targetRoom = roomById.get(target.room);
+            if (!targetRoom) continue;
+            const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep);
+            const label = target.isPlayer ? `${playerName}（玩家）` : target.name;
+            if (target.room === obs.room) {
+                notes.push(`看到${label}也在${rname(obs.room)}：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+            } else if (res.level !== 'none' && res.visible) {
+                notes.push(`隐约看到${label}：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+            } else {
+                notes.push(`看不到${label}（不在同一房间，${res.via}）`);
+            }
+            if (res.hearText) notes.push(`听到${label}那个方向传来：${res.hearText}`);
+        }
+        if (unknown.length) {
+            const otherUnknown = unknown.filter(p => p.name !== viewerName).map(p => p.name);
+            if (otherUnknown.length) notes.push(`位置未知：${otherUnknown.join('、')}（不要默认他们就在你身边）`);
+        }
+        lines.push(`【你此刻的感知】${notes.length ? '\n- ' + notes.join('\n- ') : '周围没有可感知的异常'}`);
+        const viewerRule = (promptPresets && typeof promptPresets.tpl === 'function'
+            ? promptPresets.tpl('roleplayPerceptionViewerRule', { viewer: viewerName })
+            : '') || `规则：以上只属于「${viewerName}」本人的感知。没有看见 / 听见的内容保持不知情（可以起疑、试探，但不能直接知道真相或补全没听清的字）；不同角色的感知不要互相串联。`;
+        lines.push(viewerRule);
+        lines.push('</perception_map>');
+        return lines.join('\n');
+    }
+
+    const lines = [];
+    lines.push('<perception_map>');
+    lines.push('户型物理感知（程序按户型图、门、遮挡物和窥视点算出；每个角色只能依据自己的感知行事：没出现在他的感知里的内容，他不知道、不能反应、不能说出未感知的细节）：');
+    let truth = known.map(p => `${p.name}在${rname(p.room)}`).join('；');
+    if (unknown.length) truth += `${truth ? '；' : ''}位置未记录：${unknown.map(p => p.name).join('、')}`;
+    lines.push(`【真实位置 · 仅叙述者知道，不可告诉未感知的角色】${truth || '暂无位置'}`);
+    if (unknown.length) {
+        lines.push(`【位置缺失】${unknown.map(p => p.name).join('、')} 的位置还没记录，不要默认把他们放进玩家所在的房间，也不要让他们看见 / 听见玩家房间里的事。如果玩家输入或剧情明确提到某人在某房间（例如“爸爸在客厅”），本回合必须补写 [char: who="角色名" location="房间名"]。`);
+    }
+    if (!observers.length) {
+        lines.push('规则：先补全角色位置；没有位置的角色不参与当前房间的感知。');
+        lines.push('</perception_map>');
+        return lines.join('\n');
+    }
+    for (const obs of observers) {
+        const notes = [];
+        for (const target of known) {
+            if (target.name === obs.name) continue;
+            const targetRoom = roomById.get(target.room);
+            if (!targetRoom) continue;
+            const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep);
+            if (res.level !== 'none' && res.visible) {
+                notes.push(`看到${target.name}（在${rname(target.room)}）：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+            } else {
+                notes.push(`看不到${target.name}（在${rname(target.room)}，${res.via}）`);
+            }
+            if (res.hearText) notes.push(`听到${target.name}方向：${res.hearText}`);
+        }
+        lines.push(`- ${obs.name}（在${rname(obs.room)}）：${notes.length ? notes.join('；') : '周围没有可感知的异常'}`);
+    }
+    const sharedRule = (promptPresets && typeof promptPresets.tpl === 'function'
+        ? promptPresets.tpl('roleplayPerceptionSharedRule', {})
+        : '') || '规则：只让角色对上面属于他自己的感知做出反应；不同观察者的感知不要互相串联；没有看见 / 听见的角色应保持不知情（可以起疑、试探，但不能直接知道真相）。若位置未记录的角色被玩家/剧情提到在某房间，先用 [char: who="角色名" location="房间名"] 把他放对位置，不要默认带进玩家房间。';
+    lines.push(sharedRule);
+    lines.push('</perception_map>');
+    return lines.join('\n');
+}
+
+// ───────────────────── 扮演模式：按「能否听到」隔离历史上下文 ─────────────────────
+
+function messageText(m) {
+    if (!m) return '';
+    const c = m.content;
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return c.map(p => (p && typeof p.text === 'string' ? p.text : '')).join(' ');
+    return '';
+}
+
+function normalizeForHash(text) {
+    // 只保留汉字/字母/数字：对话在写入聊天前会去掉 [main] 等标签、把冒号引号改成全角，必须忽略标点和标签才能对上账本。
+    return String(text || '')
+        .replace(/\[[^\[\]]*\]/g, '')
+        .replace(/旁白/g, '')
+        .replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, '')
+        .trim();
+}
+
+function hashTurn(text) {
+    const s = normalizeForHash(text);
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return `${s.length}:${h.toString(36)}`;
+}
+
+function isStoryMessage(m) {
+    if (!m) return false;
+    const role = String(m.role || '').toLowerCase();
+    const content = messageText(m).trim();
+    if (!content) return false;
+    if (role === 'system') return false;
+    if (role === 'assistant') return content.length >= 2 && !/^\[(?:Start a new group chat|只以|Write the next)/i.test(content);
+    if (role === 'user') {
+        if (/^\s*\[choice\s*[:：]/i.test(content)) return true;
+        if (/^\s*#/.test(content)) return false;
+        if (/推理指令|High risk context|系统提示|system prompt/i.test(content)) return false;
+        return content.length <= 1200;
+    }
+    return false;
+}
+
+function detectTargetChar(state, history) {
+    if (!Array.isArray(history)) return '';
+    const names = new Set();
+    for (const c of ((state.hud && state.hud.chars) || [])) if (c && c.name) names.add(String(c.name));
+    for (const n of ((state.world && state.world.npcs) || [])) if (n && n.name) names.add(String(n.name));
+    for (const m of ((state.roster && state.roster.members) || [])) if (m && m.name) names.add(String(m.name));
+    let found = '';
+    for (let i = history.length - 1; i >= 0; i--) {
+        const m = history[i];
+        if (!m || String(m.role || '').toLowerCase() !== 'system') continue;
+        const c = messageText(m);
+        const a = /只以\s*["“「『]?([^\s"”」』]+?)["”」』]?\s*的身份/.exec(c);
+        const b = /\[Write the next reply only as\s+([^\].]+?)\.?\]/i.exec(c);
+        const name = a ? a[1].trim() : (b ? b[1].trim() : '');
+        if (name && names.has(name)) { found = name; break; }
+    }
+    return found;
+}
+
+function inferSceneRoom(cfg, text) {
+    const src = String(text || '');
+    const times = [...src.matchAll(/\[time\b[^\]]*location\s*=\s*["“']([^"”']+)["”']/gi)];
+    for (let i = times.length - 1; i >= 0; i--) {
+        const r = matchRoom(cfg, times[i][1]);
+        if (r) return r.id;
+    }
+    const locs = [...src.matchAll(/location\s*=\s*["“']([^"”']+)["”']/gi)];
+    for (let i = locs.length - 1; i >= 0; i--) {
+        const r = matchRoom(cfg, locs[i][1]);
+        if (r) return r.id;
+    }
+    // 旧消息没有标签时，只认文本中出现的房间名 / 关键词；找不到就当作隔着墙。
+    for (const r of cfg.rooms) {
+        if (r.name && src.includes(r.name)) return r.id;
+        for (const k of r.keywords) {
+            if (k && k.length >= 2 && src.includes(k)) return r.id;
+        }
+    }
+    return '';
+}
+
+function findLedgerTurn(turns, content) {
+    if (!Array.isArray(turns) || !turns.length) return null;
+    const key = hashTurn(content);
+    for (let i = turns.length - 1; i >= 0; i--) {
+        const t = turns[i];
+        if (!t) continue;
+        if (t.key && t.key === key) return t;
+        if (t.preview) {
+            const p = normalizeForHash(t.preview);
+            const c = normalizeForHash(content);
+            // 聊天正文会把 [shy] 转成「（羞涩）」等，开头差几个字时用中段/尾段兜底匹配。
+            if (p.length >= 16) {
+                if (c.includes(p.slice(0, 80))) return t;
+                if (p.length > 30 && c.includes(p.slice(10, 70))) return t;
+                if (p.length > 50 && c.includes(p.slice(-60))) return t;
+            }
+        }
+    }
+    return null;
+}
+
+function accessForChar(name, role, content, ledger, cfg, currentRooms, roomById) {
+    if (!name) return 1;
+    if (ledger) {
+        if (Array.isArray(ledger.participants) && ledger.participants.includes(name)) return 1;
+        const from = (ledger.charRooms && ledger.charRooms[name]) || '';
+        const to = ledger.room || '';
+        if (from && to) {
+            if (from === to) return 1;
+            const tr = roomById.get(to);
+            if (tr) {
+                const peep = findPeep(cfg, from, to);
+                return observe(cfg, from, to, tr, peep).clarity;
+            }
+        }
+        return wallClarity(cfg);
+    }
+    // 旧消息没有逐回合记录：出现在旁白里的角色算在场，否则按当前房间 + 文本推断房间算听清度。
+    if (role === 'assistant' && content.includes(name)) return 1;
+    const to = inferSceneRoom(cfg, content);
+    const from = currentRooms[name] || '';
+    if (from && to) {
+        if (from === to) return 1;
+        const tr = roomById.get(to);
+        if (tr) {
+            const peep = findPeep(cfg, from, to);
+            return observe(cfg, from, to, tr, peep).clarity;
+        }
+    }
+    return wallClarity(cfg);
+}
+
+function compressMaskedForPrompt(text) {
+    // 大量连续的 □ 压成「□…」减少重复 token；保留漏字感与没被遮住的残字。
+    return String(text || '')
+        .replace(/□{2,}/g, m => '□□…')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function maskForPrompt(text, clarity, missing) {
+    const masked = maskSound(text, clarity, missing);
+    return masked.length > 1400 ? masked.slice(0, 1400) + '…' : masked;
+}
+
+function maskContentForPrompt(content, clarity, missing) {
+    // [choice: …] 的格式保留，只把里面的选项文字按听清度漏字。
+    const choiceHit = /^(\s*\[choice\s*[:：]\s*)([\s\S]*?)(\]\s*)$/i.exec(String(content || ''));
+    if (choiceHit) return `${choiceHit[1]}${maskForPrompt(choiceHit[2], clarity, missing)}${choiceHit[3]}`;
+    return maskForPrompt(content, clarity, missing);
+}
+
+function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
+    if (!state || state.mode !== 'roleplay' || !Array.isArray(history)) return { history, meta: null, viewer: '' };
+    const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
+    if (!cfg) return { history, meta: null, viewer: '' };
+    const playerName = String((state && state.playerName) || '玩家').trim() || '玩家';
+    const people = collectOccupants(state, cfg);
+    const roomById = new Map(cfg.rooms.map(r => [r.id, r]));
+    const currentRooms = {};
+    for (const p of people) if (p.name) currentRooms[p.name] = p.room || '';
+    const playerRoom = (people.find(p => p.isPlayer) || {}).room || '';
+    const present = people.filter(p => !p.isPlayer && p.room && playerRoom && p.room === playerRoom).map(p => p.name);
+    const narratorMode = !!opts.narratorMode;
+    const viewer = narratorMode ? '' : (opts.ignoreGroupNudge ? '' : detectTargetChar(state, history));
+    const audience = viewer ? [viewer] : (present.length ? [playerName, ...present] : [playerName]);
+    const audienceNpcs = narratorMode ? [] : audience.filter(n => n !== playerName);
+    const missing = cfg.hearMissingChar || '□';
+    const turns = (state.roleplayMemory && Array.isArray(state.roleplayMemory.turns)) ? state.roleplayMemory.turns : [];
+    // 旁白模式：完整历史不砍，只为在场每个角色单独生成「他实际听到的历史」。
+    const knowledge = narratorMode && present.length ? Object.fromEntries(present.map(n => [n, []])) : null;
+
+    let changed = 0, maskedCount = 0, hiddenCount = 0;
+    let lastUserIdx = -1;
+    for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i] && String(history[i].role || '').toLowerCase() === 'user') { lastUserIdx = i; break; }
+    }
+
+    const out = [];
+    for (let idx = 0; idx < history.length; idx++) {
+        const m = history[idx];
+        if (!m) { continue; }
+        const role = String(m.role || '').toLowerCase();
+        const rawContent = messageText(m);
+        // 防御性清理：即使前端没清掉上一轮注入的感知卡，也不让它作为历史再发给模型。
+        if (role === 'system' && /<perception_map>|<context_isolation>|【真实位置 · 仅叙述者知道|^登场的群聊角色：/m.test(rawContent)) continue;
+        if (!isStoryMessage(m)) { out.push(m); continue; }
+        // 玩家最新一条输入是「现在正在说的话/做的事」，保持原文发给模型。
+        if (idx === lastUserIdx && role === 'user') { out.push(m); continue; }
+        const content = rawContent;
+        let ledger = findLedgerTurn(turns, content);
+        if (!ledger && idx + 1 < history.length && isStoryMessage(history[idx + 1])) {
+            const nextContent = messageText(history[idx + 1]);
+            if (role === 'user') ledger = findLedgerTurn(turns, nextContent);
+        }
+        if (narratorMode) {
+            // 旁白 / 主持生成：历史原文完整保留，避免旁白自己失忆；角色知识另按听觉算。
+            out.push(m);
+            if (knowledge) {
+                for (const who of Object.keys(knowledge)) {
+                    const c = accessForChar(who, role, content, ledger, cfg, currentRooms, roomById);
+                    // 旁白历史里已经有原文：听得清 / 在场的消息不再重复写进角色卡，只列「听不清 / 听不到」的例外。
+                    if (c >= 0.95) continue;
+                    let text;
+                    if (c < 0.03) text = '〔听不到任何内容〕';
+                    else text = compressMaskedForPrompt(maskContentForPrompt(content, c, missing));
+                    knowledge[who].push({ clarity: c, text });
+                }
+            }
+            continue;
+        }
+        if (!audienceNpcs.length) { out.push(m); continue; }
+        let minClarity = 1;
+        for (const who of audienceNpcs) {
+            const c = accessForChar(who, role, content, ledger, cfg, currentRooms, roomById);
+            if (c < minClarity) minClarity = c;
+        }
+        if (minClarity >= 0.95) { out.push(m); continue; }
+        let nextContent;
+        if (minClarity < 0.03) {
+            nextContent = `〔隔着墙的模糊动静，听不清任何内容〕`;
+            hiddenCount += 1;
+        } else {
+            nextContent = maskContentForPrompt(content, minClarity, missing);
+            maskedCount += 1;
+        }
+        changed += 1;
+        if (typeof m.content === 'string') out.push(Object.assign({}, m, { content: nextContent }));
+        else out.push(Object.assign({}, m, { content: [{ type: 'text', text: nextContent }] }));
+    }
+
+    if (knowledge) {
+        // 只保留最近的例外，限制每人和总长度，避免把整段历史再抄一遍撑大提示词。
+        for (const who of Object.keys(knowledge)) {
+            const all = knowledge[who];
+            const kept = [];
+            let total = 0;
+            let omitted = 0;
+            for (let i = all.length - 1; i >= 0; i--) {
+                const e = all[i];
+                const text = e.text.length > 220 ? e.text.slice(0, 220) + '…' : e.text;
+                if (kept.length >= 6 || total + text.length > 700) { omitted += 1; continue; }
+                kept.unshift({ clarity: e.clarity, text });
+                total += text.length;
+            }
+            if (omitted > 0) kept.unshift({ clarity: 0.5, text: `〔更早还有 ${omitted} 段没听清/没听到，已省略〕` });
+            knowledge[who] = kept;
+        }
+    }
+    const meta = {
+        mode: narratorMode ? 'narrator' : 'character',
+        viewer: viewer || '',
+        audience,
+        present,
+        playerRoom: (roomById.get(playerRoom) && roomById.get(playerRoom).name) || '',
+        missingChar: missing,
+        changed, masked: maskedCount, hidden: hiddenCount,
+        knowledge,
+    };
+    return { history: out, meta, viewer };
+}
+
+function buildContextIsolationBlock(state, mapCfgRaw, meta) {
+    if (!meta) return '';
+    const playerName = String((state && state.playerName) || '玩家').trim() || '玩家';
+    // 旁白 / 主持生成：完整历史保留给旁白维持连续性，另外只列在场角色「没听清/没听到」的历史例外（带 □ 漏字）。
+    if (meta.mode === 'narrator') {
+        if (!meta.knowledge) return '';
+        const anyExceptions = Object.values(meta.knowledge).some(list => Array.isArray(list) && list.length);
+        if (!anyExceptions) return '';
+        const lines = ['<context_isolation>'];
+        const narratorRule = (promptPresets && typeof promptPresets.tpl === 'function'
+            ? promptPresets.tpl('roleplayNarratorContextRule', {})
+            : '') || '旁白保留完整剧情历史只用于维持叙事连续性；下面只列出每个在场角色「没听清/没听到」的历史例外，其余历史他都在场或听得清。写该角色时只能使用完整历史中他实际听到的部分；例外里的 □ 是没听清的字，不能补全；完全听不到的内容他不知道。';
+        lines.push(String(narratorRule).trim());
+        lines.push(`- 当前旁白完整历史已保留（未截断）；当前场景：${meta.playerRoom || '未知'}；在场：${[playerName, ...(meta.present || [])].join('、')}。`);
+        for (const who of Object.keys(meta.knowledge)) {
+            const log = meta.knowledge[who] || [];
+            lines.push(`【${who}没听清/没听到的历史例外（只能用于${who}本人）】`);
+            if (!log.length) lines.push('- （无：历史内容他都听得清/在场）');
+            for (const e of log) {
+                const tag = e.clarity >= 0.95 ? '听清' : e.clarity < 0.03 ? '听不到' : e.clarity === 0.5 && /^〔更早/.test(e.text) ? '汇总' : '模糊';
+                const text = String(e.text || '').replace(/\s+/g, ' ').trim();
+                lines.push(`- [${tag}] ${text}`);
+            }
+            if (log.length) lines.push('- 除以上列出的例外，其余历史他都听得清/在场。');
+        }
+        lines.push(`- 漏字用「${meta.missingChar || '□'}」表示；别把听不清的内容补全给角色。`);
+        lines.push('</context_isolation>');
+        return lines.join('\n');
+    }
+    const lines = ['<context_isolation>'];
+    const preset = promptPresets && typeof promptPresets.get === 'function'
+        ? promptPresets.get('roleplayContextIsolation')
+        : '';
+    if (preset) lines.push(String(preset).trim());
+    if (meta.viewer) {
+        lines.push(`- 当前生成角色：${meta.viewer}${meta.playerRoom ? `（场景：${meta.playerRoom}）` : ''}。历史对话已经按${meta.viewer}的听觉过滤；${meta.viewer}没听到的内容一律不知道。`);
+    } else if (meta.present && meta.present.length) {
+        lines.push(`- 当前场景在场：${[playerName, ...meta.present].join('、')}${meta.playerRoom ? `（${meta.playerRoom}）` : ''}。历史对话按在场所有人共同能听到的部分过滤，避免任何角色看到别人的私聊原文。`);
+    } else {
+        lines.push(`- 当前只有玩家在场，没有其他角色需要隔离。`);
+    }
+    lines.push(`- 本轮过滤：改写 ${meta.changed || 0} 段历史，其中听觉模糊 ${meta.masked || 0} 段（漏字用「${meta.missingChar || '□'}」表示），完全听不到 ${meta.hidden || 0} 段。`);
+    lines.push('</context_isolation>');
+    return lines.join('\n');
+}
+
+function recordTurn(state, mapCfgRaw, opts = {}) {
+    if (!state || state.mode !== 'roleplay') return null;
+    const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
+    if (!cfg) return null;
+    const text = String(opts.text || '').trim();
+    if (!text) return null;
+    const pre = opts.preState || state;
+    const people = collectOccupants(pre, cfg);
+    const charRooms = {};
+    for (const p of people) if (p.name) charRooms[p.name] = p.room || '';
+    const sceneRoom = matchRoom(cfg, (pre.active && (pre.active.location || pre.active.whereYouAre)) || '');
+    const participants = new Set();
+    if (sceneRoom) {
+        for (const p of people) if (p.room && p.room === sceneRoom.id) participants.add(p.name);
+    }
+    for (const n of Object.keys(charRooms)) {
+        if (n && text.includes(n)) participants.add(n);
+    }
+    const input = String(opts.input || '').trim();
+    const turn = {
+        key: hashTurn(text),
+        preview: normalizeForHash(text).slice(0, 180),
+        room: sceneRoom ? sceneRoom.id : '',
+        roomName: sceneRoom ? sceneRoom.name : '',
+        charRooms,
+        participants: [...participants],
+        ts: Date.now(),
+    };
+    if (!state.roleplayMemory || typeof state.roleplayMemory !== 'object') state.roleplayMemory = { turns: [] };
+    if (!Array.isArray(state.roleplayMemory.turns)) state.roleplayMemory.turns = [];
+    state.roleplayMemory.turns.push(turn);
+    if (state.roleplayMemory.turns.length > 60) state.roleplayMemory.turns = state.roleplayMemory.turns.slice(-60);
+    return turn;
+}
+
+module.exports = {
+    parseConfig,
+    matchRoom,
+    collectOccupants,
+    observe,
+    buildPerceptionBlock,
+    maskSound,
+    filterRoleplayHistory,
+    buildContextIsolationBlock,
+    recordTurn,
+    detectTargetChar,
+};
+});
+
 __def("engine/prompt-presets.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -1918,11 +2843,14 @@ const DEFAULTS = {
 - [presence: who="角色名" present="no"] —— 某人离开场景（present="yes" 表示回到场景）。
 - [time: advance="15" weather="小雨" location="客厅"] —— 世界状态：推进剧情内经过的分钟数，和 / 或更新天气、地点。本回合有实际时间流逝就写 advance。
 - [quest: action="add|update|complete|remove|objective" title="…" text="…" objective="…" done="yes|no"] —— 维护可见的任务清单：出现新目标就 add，目标完成标 objective done="yes"，整件事了结就 complete。
-- [widget: id, value: n] —— 更新某个进度条 / 仪表控件；[widget: id, stat: "名字", value: n] —— 更新统计块里的一项；[widget: id, add: "物品"] / [widget: id, remove: "物品"] —— 列表控件增减条目（最多保留 5 条）；[widget: id, count: n] —— 计数器；[widget: id, running: true, seconds: 60] —— 倒计时控件。只有可见 HUD 控件真的发生变化时才写控件指令。
 - [emote: who="角色名" mood="happy"] —— 设置该角色的舞台立绘表情（happy 开心、sad 难过、angry 生气、shy 害羞、aroused 动情、surprised 惊讶、thinking 思考、smug 得意、love 倾心、fear 恐惧……）。
 - [whisper: character="角色名" text="…"] —— 只有该角色知道的私下交底。
 - [notes: content="…"] —— 只给叙述者自己看的备注。
 - [bg: …] [sfx: …] [ambient: …] —— 场景提示（背景 / 音效氛围）。`,
+
+    // HUD 控件更新标签：从追踪/场景标签里单独拆出来，设置页集中在「HUD 控件」分组里改。
+    widgetTagLines: `- [widget: id, value: n] —— 更新某个进度条 / 仪表 / 关系条控件；[widget: id, stat: "名字", value: n] —— 更新数值块（stat_block）里的一项；[widget: id, add: "物品或条目"] / [widget: id, remove: "物品或条目"] —— 背包 / 清单控件增减条目（清单最多保留 5 条）；[widget: id, count: n] —— 计数器控件；[widget: id, running: true, seconds: 60] —— 开始 / 重置倒计时控件，running: false 暂停。
+- 上面的 id 必须是本游戏实际存在的 HUD 控件 id；只有该控件真的发生变化时才写对应指令。家庭户型图 / 节点地图不使用 [widget] 更新，分别用 [char: who="角色名", location="房间名"]、[time: location="房间名"] 和 [map_update: …] 更新。`,
 
     choicesTagLine: `- [choices: "选项A"|"选项B"|"选项C"] —— 每次回复结尾都必须写这个标签：给出 2~4 个玩家接下来可以做的具体行动或要说的话，用玩家自己的口吻写（简短、具体、和故事同语言）。界面会把它们变成一键「下一步」按钮，引擎会把这个标签从可见回复里剥掉。选项之间要真有区别（不同的风险 / 语气 / 对象），不要三个选项只是换种说法。`,
 
@@ -2000,6 +2928,16 @@ const DEFAULTS = {
 
     roleplayGroupNote: `这是一个多角色群聊：每张角色卡只代表自己的角色说话，这一回合只写正在回应的那个角色。绝不能替其他群成员或用户的人设写台词、决定或内心想法。只有需要私下告诉某位群成员时，才用 [whisper: character="角色名" text="…"]。`,
     roleplaySingleNote: `单角色聊天：一张角色卡加用户的人设。只扮演这一个角色，不要凭空造出第二个说话的角色。`,
+    roleplayContextIsolation: `【听觉上下文隔离】历史对话已经按户型图、门缝、隔墙和窥视点的听清度过滤：只有当前视角角色实际听到、看到的内容保留原文；听不清的部分被替换成漏字（默认「□」），没听到的只剩模糊动静或完全空白。
+- 绝不能根据「□」或残缺句子脑补出被遮住的词、数字、名字或真相。
+- 可以起疑、试探、质问或诈对方，但不能直接说出自己没听到的内容，也不能表现得像看过别人的私聊。
+- 某个角色不在场时发生过的事，除非这次你（当前视角）确实听见了残句，否则就当作不知道。`,
+    roleplayNarratorContextRule: `【旁白听觉隔离】旁白保留完整剧情历史只用于维持叙事连续性；下面只列出每个在场角色「没听清/没听到」的历史例外，其余历史他都在场或听得清。写每个角色的台词、动作、神态、内心时，只能使用完整历史中他实际听到的部分。
+- 例外里没听到的内容那个角色就是不知道，不能让他说破、暗示自己看过，也不能因为旁白知道就写进他的反应。
+- 例外里的「□」是没听清的字，不能补全成词、数字或名字；听不清的角色可以起疑、试探、质问，但不能直接知道真相。
+- 不同角色的例外不要互相串联。`,
+    roleplayPerceptionViewerRule: `规则：以上只属于「{{viewer}}」本人的感知。没有看见 / 听见的内容保持不知情（可以起疑、试探，但不能直接知道真相或补全没听清的字）；不同角色的感知不要互相串联。`,
+    roleplayPerceptionSharedRule: `规则：只让角色对上面属于他自己的感知做出反应；不同观察者的感知不要互相串联；没有看见 / 听见的角色应保持不知情（可以起疑、试探，但不能直接知道真相）。若位置未记录的角色被玩家/剧情提到在某房间，先用 [char: who="角色名" location="房间名"] 把他放对位置，不要默认带进玩家房间。`,
 
     // ───────────── 世界生成（设置世界向导） ─────────────
     // 占位符：{{language}} {{language_rule}} {{hud_widget_types}} {{hud_widgets_schema}} {{rating_block}} {{context_sections}} {{temperament_rule}}
@@ -2128,10 +3066,21 @@ campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, st
   timer: config = { seconds: 数字, running: 布尔 }
 
 列表类控件当作最多 5 条的紧凑轮换列表：挑此刻值得显示的条目，情况变了就换掉旧的。每条尽量短、像标签，不要写很长的多从句句子（后面要靠同样的文字来删除或替换）。
-按题材设计最多 4 个控件。重要：队伍成员的好感 / 评价必须是同一个 stat_block 控件里每人一项（例如 stats: [{name: "纳迪亚", value: 50}, {name: "弗拉德", value: 30}]），不要给每个成员各建一个控件；这个控件也算 4 个之一。
+每个控件都必须写一个 prompt 字段（1~3 句中文），说明这个控件的**生成 / 运行逻辑**：它代表什么、为什么存在、什么时候该更新、数值变化 / 归零 / 到危险线 / 达到阶段时会触发什么剧情后果。这段文字会在开局前原样显示在控件编辑框里供玩家查看和修改，之后每回合也会随控件发给主持人，所以要写成直接可执行的说明，并贴合本世界题材；这里只规定字段与写法，不提供任何具体剧情 / 数值模板。
+如果没有勾选预置控件（上下文里没有 <user_hud_widgets>），按题材设计最多 4 个控件；如果带有 <user_hud_widgets>，按它里面的规则原样保留预置控件，只补剩余名额（总数仍最多 4 个）。
+队伍成员的好感 / 评价必须是同一个 stat_block 控件里每人一项（例如 stats: [{name: "纳迪亚", value: 50}, {name: "弗拉德", value: 30}]），不要给每个成员各建一个控件；这个控件也算 4 个之一。
 恋爱向 = 羁绊 stat_block + 心情 gauge；恐怖向 = 理智 gauge + 线索 list；RPG = 生命 / 法力条。
 背包单独处理——不要创建背包控件。
 </blueprint_widget_types>`,
+
+    // 勾选了预置 HUD 控件时，<user_hud_widgets> 块里随控件一起发出去的总规则；{{count}} 是勾选数量。
+    worldgenUserWidgetsRule: `玩家已经勾选了这些预置 HUD 控件，必须原样加入本游戏：保留每个对象的 id、type、label、icon、position、accent、config、prompt 完全不变，不要改名、不要改数值、不要重写 prompt、不要用别的控件替代；只能在此基础上补充贴合题材的其他控件（总数最多 4 个，预置控件已占名额）。`,
+
+    // 世界生成时放在玩家偏好里的一句：勾选了预置控件时发给模型（{{count}} 是勾选数量）。
+    worldgenWidgetSelectedNote: `玩家勾选了 {{count}} 个预置 HUD 控件（完整内容见 <user_hud_widgets>）：必须原样保留，不要改名、改数值、重写它们的 prompt，也不要用别的控件替代；总数最多 4 个，只有剩余名额才可补充贴合题材的其他控件。`,
+
+    // 世界生成时放在玩家偏好里的一句：没有勾选预置控件时发给模型。
+    worldgenWidgetDesignNote: `HUD 控件由你按题材设计（最多 4 个），贴合欲望、关系推拉与"被发现/失控"的风险来设计，位置按原版 hud_left / hud_right 摆放；不要为了凑数硬塞倒计时。`,
 
     worldgenWidgetSchema: `    "hudWidgets": [
       {
@@ -2141,6 +3090,7 @@ campaignPlan 各列表的格式（用到时）：pressureClocks 对象 {name, st
         "icon": "emoji 图标",
         "position": "hud_left|hud_right",
         "accent": "#十六进制颜色",
+        "prompt": "这个控件的生成/运行逻辑（1~3 句）：代表什么、何时更新、归零/危险/达阈值怎么演；会显示在控件编辑框并随每回合提示发给主持人",
         "config": {
           "_note_config": "进度条 / 仪表 / 关系表：startingValue 写第一回合的值，value 与 startingValue 相同，max 单独写。counter 用 count，stat_block 用 stats，list 用 items，timer 用 seconds 和 running。",
           "_note_valueHints": "stat_block 里如果某项是文字取值，补一个 valueHints: {项名: '选项1 | 选项2 | 选项3'} 告诉场景模型哪些取值合法。例如 class 项：valueHints: {'class': 'alpha | omega | beta'}"
@@ -2209,7 +3159,13 @@ const META = [
     { key: 'gmStableRules', group: '主持模式', title: '主持总规则（系统提示里最上面那一大段）', desc: '角色的世界观、公平性、有限视角、不替玩家说话等核心主持原则' },
     { key: 'gmMomentumRules', group: '主持模式', title: '剧情推进规则', desc: '每次回复至少推进一拍，结尾停在新的抉择点' },
     { key: 'speakerLines', group: '主持模式', title: '台词行输出格式（<output_format>）', desc: '叙述段 + [角色名] [main|side|whisper:目标|thought|action] [表情]: 内容的写法说明；全屏游戏界面按它分段' },
-        { key: 'trackerTagLinesBase', group: '主持模式', title: '追踪 / 场景标签说明', desc: '[char] [bond] [presence] [time] [quest] [widget] [emote] [whisper] [notes] [bg] 等标签的用法' },
+        { key: 'trackerTagLinesBase', group: '主持模式', title: '追踪 / 场景标签说明（非 HUD 控件）', desc: '角色追踪 [char]、关系 [bond]、在场 [presence]、时间/天气 [time]、任务 [quest]、表情 [emote]、私密交底 [whisper]、备注 [notes]、场景 [bg/sfx] 的用法；HUD 控件更新标签 [widget] 已单独放到「HUD 控件」分组，运行时自动拼在一起' },
+    { key: 'widgetTagLines', group: 'HUD 控件', title: '每回合 · HUD 控件更新标签（[widget]）', desc: '控制模型怎么改 HUD 控件的当前值：仪表的 value、数值块的 stat、清单/背包的 add/remove、计数器 count、倒计时 running/seconds；家庭户型图和节点地图不使用 [widget]，而用角色位置 / 时间位置 / map_update 更新' },
+    { key: 'worldgenWidgetTypes', group: 'HUD 控件', title: '建世界 · HUD 控件设计规则', desc: '创建世界时让模型设计哪些、最多几个 HUD 控件的规则；勾选预置控件的保留规则在下面单独一条' },
+    { key: 'worldgenWidgetSchema', group: 'HUD 控件', title: '建世界 · HUD 控件 JSON 模板片段', desc: '嵌在输出模板 blueprint 里的 hudWidgets JSON 字段模板（type/label/icon/prompt/config 的写法）' },
+    { key: 'worldgenUserWidgetsRule', group: 'HUD 控件', title: '建世界 · 勾选预置控件时的保留规则', desc: '当这次创建勾选了预置 HUD 控件时，随 <user_hud_widgets> 一起发给模型的规则：原样保留，不改名/数值/prompt，只补剩余名额' },
+    { key: 'worldgenWidgetSelectedNote', group: 'HUD 控件', title: '建世界 · 玩家偏好里的控件说明（已勾选预置）', desc: '勾选了预置控件时放进玩家偏好的一段；占位符 {{count}} 会替换成勾选数量' },
+    { key: 'worldgenWidgetDesignNote', group: 'HUD 控件', title: '建世界 · 玩家偏好里的控件说明（未勾选预置）', desc: '没有勾选任何预置控件时，让模型按题材自己设计 HUD 控件的那一段' },
     { key: 'choicesTagLine', group: '主持模式', title: '「下一步」选项标签（强制）', desc: '每回合结尾必须给 [choices: …] 的说明' },
     { key: 'choicesOptionalLine', group: '主持模式', title: '「下一步」选项标签（可选）', desc: '关闭「每回合要求给选项」时用的说明' },
     { key: 'sessionEndLine', group: '主持模式', title: '会话结束标签', desc: '[session_end] 的说明' },
@@ -2229,11 +3185,13 @@ const META = [
     { key: 'roleplayRules', group: '扮演模式', title: '扮演模式规则', desc: '「扮演模式」下的角色扮演总规则' },
     { key: 'roleplayGroupNote', group: '扮演模式', title: '扮演模式 · 群聊说明', desc: '多角色群聊里各自的描写边界' },
     { key: 'roleplaySingleNote', group: '扮演模式', title: '扮演模式 · 单聊说明', desc: '单角色聊天里的描写边界' },
+    { key: 'roleplayContextIsolation', group: '扮演模式', title: '扮演模式 · 听觉上下文隔离', desc: '单角色生成时，历史对话按能否听到过滤后追加给模型的规则；「□」表示没听清的字' },
+    { key: 'roleplayNarratorContextRule', group: '扮演模式', title: '扮演模式 · 旁白听觉隔离', desc: '旁白 / 主持生成时保留完整历史，但写角色只能使用该角色实际听到的历史；与单角色规则分开可编辑' },
+    { key: 'roleplayPerceptionViewerRule', group: '扮演模式', title: '扮演模式 · 单角色感知规则', desc: '只以某个角色生成时，感知卡末尾的规则；占位符 {{viewer}} = 当前角色名' },
+    { key: 'roleplayPerceptionSharedRule', group: '扮演模式', title: '扮演模式 · 多角色感知规则', desc: '旁白 / 主持推进生成时，每个观察者感知卡末尾的规则' },
 
     { key: 'worldgenSetupTemplate', group: '世界生成', title: '世界生成主提示词（向导自动建世界）', desc: '最大的一段；占位符 {{language_rule}} {{hud_widget_types}} {{hud_widgets_schema}} {{rating_block}} {{context_sections}} {{temperament_rule}} {{temperament_enum}}，请保留这些占位符' },
     { key: 'worldgenLanguageRule', group: '世界生成', title: '世界生成 · 语言要求', desc: '占位符 {{language}}' },
-    { key: 'worldgenWidgetTypes', group: '世界生成', title: '世界生成 · HUD 控件类型说明', desc: '可用的 HUD 控件类型与上限' },
-    { key: 'worldgenWidgetSchema', group: '世界生成', title: '世界生成 · HUD 控件 JSON 模板片段', desc: '嵌在输出模板 blueprint 里的 hudWidgets 片段' },
     { key: 'worldgenTemperamentRule', group: '世界生成', title: '世界生成 · 角色气质规则', desc: '占位符 {{enum}} 会替换成气质枚举列表' },
     { key: 'worldgenUserMessage', group: '世界生成', title: '世界生成 · 用户消息模板', desc: '占位符 {{genre}} {{setting}} {{tone}} {{difficulty}} {{playerGoals}} {{preferences_line}}' },
     { key: 'worldgenRatingSfw', group: '世界生成', title: '世界生成 · 尺度说明（偏成熟向）', desc: '世界生成时用的 SFW 尺度' },
@@ -2330,6 +3288,8 @@ __def("engine/prompts.js", function (module, exports, require, __dirname, Buffer
 const rulesets = require('./rulesets');
 const stateUtil = require('./state');
 const hud = require('./hud');
+const perception = require('./perception');
+const ruleEngine = require('./ruleEngine');
 const presets = require('./prompt-presets');
 
 // 所有大段提示词都从 prompt-presets.js 读取（默认中文；设置页可改、可落盘、立即生效）。
@@ -2360,7 +3320,8 @@ function ratingBlock(state) {
 }
 
 function trackerTagLines(state = {}) {
-    const lines = [P('trackerTagLinesBase')];
+    // HUD 控件更新标签单独成项（设置页「HUD 控件」分组可改），这里拼回每回合的追踪标签里。
+    const lines = [P('trackerTagLinesBase'), P('widgetTagLines')];
     lines.push(state && state.autoChoices === false ? P('choicesOptionalLine') : P('choicesTagLine'));
     lines.push(P('sessionEndLine'));
     return lines.join('\n');
@@ -2410,11 +3371,17 @@ function bagLines(state) {
 }
 
 // 在场角色 / 关系追踪块（Character Tracker + Relationship Tracker）
-function charsBlock(state) {
+function charsBlock(state, opts = {}) {
     const chars = Array.isArray(state.hud.chars) ? state.hud.chars : [];
     const present = chars.filter(c => c.present !== false);
     if (!present.length) return '';
+    const viewer = opts && opts.viewer ? String(opts.viewer) : '';
+    const detailNames = Array.isArray(opts && opts.sceneDetailNames) ? opts.sceneDetailNames.map(String) : null;
     return present.map(c => {
+        // 单角色视角：只给当前生成角色自己的完整信息；同场旁白视角：只给当前房间在场 NPC 的详细信息。
+        // 不在场 / 其他角色的内心、备注、好感等私密数据不能进提示词，只保留名字。
+        if (viewer && c.name !== viewer) return `- ${c.name}`;
+        if (!viewer && detailNames && !detailNames.includes(String(c.name))) return `- ${c.name}`;
         const bits = [];
         if (c.stage) bits.push(`关系：${c.stage}`);
         bits.push(`好感 ${Number(c.affection) || 0}/100`);
@@ -2482,11 +3449,12 @@ ${P('roleplayGroupNote')}`);
     return parts.join('\n\n');
 }
 
-function buildTurnPrompt(state, mode) {
+function buildTurnPrompt(state, mode, opts = {}) {
     const ruleset = rulesets.getRuleset(state);
     const a = state.active;
     const w = state.world;
-    const chars = charsBlock(state);
+    const viewer = opts && opts.viewer ? String(opts.viewer) : '';
+    const chars = charsBlock(state, opts);
     const widgets = hud.widgetPromptLines(state).join('\n');
     const quests = questBlock(state);
     const map = mapBlock(state);
@@ -2498,20 +3466,31 @@ function buildTurnPrompt(state, mode) {
             parts.push(`登场的群聊角色：${roster.members.map(m => m.name).join('、')}`);
         }
         parts.push(`场景：${a.location || '未设定'} | ${stateUtil.formatTime(state)} | 天气：${a.weather}`);
+        // 户型物理感知：每个在场角色只看得到 / 听得到自己的那部分；没有感知到的内容不能知道。
+        // 单角色生成（只以 X 的身份回复）时只注入 X 自己的感知，不泄露别人的位置 / 感知。
+        const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
+        if (perceptionBlock) parts.push(perceptionBlock);
+        const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
+        if (ruleEventsBlock) parts.push(ruleEventsBlock);
         if (chars) parts.push(`在场角色（追踪）：\n${chars}`);
-        if (quests) parts.push(`任务：\n${quests}`);
+        if (quests && !viewer && !opts.hideQuests) parts.push(`任务：\n${quests}`);
         if (map) parts.push(`地图（已标出当前位置）：\n${map}`);
         if (widgets) parts.push(`HUD 控件：\n${widgets}`);
-        const whispers = (state.journal && state.journal.whispers) || [];
+        let whispers = (state.journal && state.journal.whispers) || [];
+        if (viewer) whispers = whispers.filter(x => x && (x.target === viewer || x.from === viewer));
+        else if (opts.hideQuests || opts.sceneDetailNames) whispers = [];
         if (whispers.length) {
             parts.push(`私下低语（每条只有被点名的对象知道，不是全群都知道的）：\n${whispers.slice(-6).map(x => `- → ${x.target}: ${String(x.text || '').slice(0, 200)}`).join('\n')}`);
         }
         if (Object.keys(state.hud.trackers || {}).length) parts.push(`追踪表：${JSON.stringify(state.hud.trackers)}`);
-        if (state.stage.sprites && state.stage.sprites.length) parts.push(`舞台立绘：${state.stage.sprites.map(s => `${s.name}（${s.side || 'left'}${s.expression ? `，${s.expression}` : ''}）`).join('；')}`);
+        if (state.stage.sprites && state.stage.sprites.length) {
+            const sprites = viewer ? state.stage.sprites.filter(s => s && s.name === viewer) : state.stage.sprites;
+            if (sprites.length) parts.push(`舞台立绘：${sprites.map(s => `${s.name}（${s.side || 'left'}${s.expression ? `，${s.expression}` : ''}）`).join('；')}`);
+        }
         if (state.director.pushStory) {
             parts.push(state.director.pushStory.style === 'random' ? P('directorPushRandom') : P('directorPushNatural'));
         }
-        if (state.director.secretPlot.enabled && state.director.secretPlot.arc) {
+        if (state.director.secretPlot.enabled && state.director.secretPlot.arc && !opts.hideQuests) {
             parts.push(`隐藏的长期主线（不要揭晓）：${state.director.secretPlot.arc.slice(0, 2000)}`);
         }
         return parts.join('\n\n');
@@ -2541,6 +3520,8 @@ function buildTurnPrompt(state, mode) {
     if (quests) lines.push(`任务：\n${quests}`);
     if (map) lines.push(`地图（已标出当前位置）：\n${map}`);
     if (widgets) lines.push(`HUD 控件：\n${widgets}`);
+    const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
+    if (ruleEventsBlock) lines.push(ruleEventsBlock);
     const expiredTimers = (state.hud && Array.isArray(state.hud.expiredTimers)) ? state.hud.expiredTimers : [];
     if (expiredTimers.length) {
         lines.push(`刚走完的倒计时（时机已到——本回合把后果演出来，然后按剧情让计时器停下或重新计时）：\n${expiredTimers.slice(-6).map(t => `- ${t.label || t.id}`).join('\n')}`);
@@ -2683,6 +3664,687 @@ function settingsLine(state) {
 
 module.exports = { modeLabel, gmModeLabel, rulesetLabel, settingsLine };
 
+});
+
+__def("engine/ruleEngine.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 事件规则底座（阈值触发器插件）：
+// 通用流程是「触发条件 when → 目标是谁 who → 做什么 actions」。
+// 不绑定任何具体控件 / 角色 / 房间 / 窥视点；这些全在设置页保存的 JSON 里配置。
+// 当前内置的动作（可扩展）：move_to_peep（移到窥视点外侧房间并标记窥视）、move_to_room（移到指定房间）、
+// set_widget（改另一个 HUD 控件）、send_prompt（把提示词发给模型，可自动续写一回合）、
+// character_reply（绑定角色主动回复）、narrate（主持人模式专用，把事件塞进主持人下一轮提示词）。
+// 扮演模式是地图驱动：
+// - 事件触发（地图动作 / set_widget）只改变地图与控件状态，不直接调用模型；narrate 在扮演模式会被忽略
+// - 只有「发送触发」（send_prompt / character_reply）才会把提示词塞进下一次模型请求
+// 主持模式：只有一个主持人模型，只执行 narrate / set_widget / send_prompt（不移动角色、不自动续写）
+
+const perception = require('./perception');
+const hud = require('./hud');
+
+const norm = v => String(v == null ? '' : v).trim().toLowerCase();
+const finiteNum = v => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+
+function readRulesWidget(state) {
+    const list = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    return list.find(x => x && String(x.type || '').toLowerCase() === 'rules') || null;
+}
+
+function readStateRuleConfig(state) {
+    const w = readRulesWidget(state);
+    if (!w) return '';
+    const raw = w.ruleConfig != null ? w.ruleConfig : (w.config && w.config.ruleConfig);
+    if (!raw) return '';
+    return typeof raw === 'string' ? raw : raw;
+}
+
+// 事件规则作用地图：只认当前会话里真实存在的 HUD 家庭户型图控件；
+// rules 控件上的 mapWidgetId 指定用哪一张，留空时自动用第一张。没有户型图控件就返回空字符串（绝不偷偷用内置默认户型）。
+function readRulesMapConfig(state, fallbackRaw) {
+    const list = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    const rulesW = readRulesWidget(state);
+    if (!rulesW) return null;
+    const maps = list.filter(x => x && String(x.type || '').toLowerCase() === 'homemap');
+    if (!maps.length) return null;
+    const pickId = String(rulesW.mapWidgetId != null ? rulesW.mapWidgetId : ((rulesW.config && rulesW.config.mapWidgetId) || '')).trim();
+    const mapW = pickId ? maps.find(x => String(x.id) === pickId) : maps[0];
+    if (!mapW) return null;
+    let raw = mapW.homeMapConfig != null ? mapW.homeMapConfig : (mapW.config && mapW.config.homeMapConfig);
+    if (!raw && fallbackRaw) raw = fallbackRaw;
+    return { raw: typeof raw === 'string' ? raw : (raw ? JSON.stringify(raw) : '') };
+}
+
+function parseConfig(raw) {
+    if (!raw) return { version: 1, rules: [] };
+    try {
+        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!obj || !Array.isArray(obj.rules)) return { version: 1, rules: [] };
+        return obj;
+    } catch (_) {
+        return { version: 1, rules: [] };
+    }
+}
+
+function normRule(rule, i) {
+    if (!rule || typeof rule !== 'object') return null;
+    const id = String(rule.id || `rule_${i + 1}`).trim() || `rule_${i + 1}`;
+    return {
+        id,
+        name: String(rule.name || id),
+        enabled: rule.enabled !== false,
+        when: rule.when && typeof rule.when === 'object' ? rule.when : null,
+        who: rule.who && typeof rule.who === 'object' ? rule.who : { mode: 'nearest' },
+        actions: Array.isArray(rule.actions) ? rule.actions.filter(a => a && typeof a === 'object') : [],
+    };
+}
+
+function findWidget(state, spec) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    const id = String((spec && spec.widget) || '').trim();
+    if (id) {
+        const exact = widgets.find(w => w && String(w.id) === id);
+        if (exact) return exact;
+    }
+    const labelLike = String((spec && spec.widgetLabel) || '').trim();
+    if (labelLike) {
+        let re = null;
+        try { re = new RegExp(labelLike, 'i'); } catch (_) { re = null; }
+        return widgets.find(w => w && (re ? re.test(String(w.label || '') + ' ' + String(w.id || '')) : String(w.label || '').includes(labelLike))) || null;
+    }
+    return null;
+}
+
+function readWidgetField(widget, field) {
+    const f = String(field || 'value').trim();
+    if (!widget) return null;
+    if (f === 'value') return finiteNum(widget.value);
+    if (f === 'count') return finiteNum(widget.count);
+    if (f === 'seconds') return finiteNum(widget.seconds);
+    if (f === 'items.length') return Array.isArray(widget.items) ? widget.items.length : 0;
+    if (f === 'contents.length') return Array.isArray(widget.contents) ? widget.contents.length : 0;
+    if (f.startsWith('stats.')) {
+        const name = f.slice(6);
+        const st = (widget.stats || []).find(s => s && norm(s.name) === norm(name));
+        return st ? finiteNum(st.value) : null;
+    }
+    return finiteNum(widget[f]);
+}
+
+function compare(val, op, target) {
+    const a = finiteNum(val);
+    const b = finiteNum(target);
+    const o = String(op || '>=').trim();
+    if (a != null && b != null) {
+        if (o === '>=') return a >= b;
+        if (o === '>') return a > b;
+        if (o === '<=') return a <= b;
+        if (o === '<') return a < b;
+        if (o === '==') return a === b;
+        if (o === '!=') return a !== b;
+        return false;
+    }
+    const sa = String(val == null ? '' : val), sb = String(target == null ? '' : target);
+    if (o === '==') return sa === sb;
+    if (o === '!=') return sa !== sb;
+    if (o === '>=') return sa >= sb;
+    if (o === '<=') return sa <= sb;
+    if (o === '>') return sa > sb;
+    if (o === '<') return sa < sb;
+    return false;
+}
+
+function doorPath(cfg, fromId, toId) {
+    if (!fromId || !toId) return null;
+    if (fromId === toId) return [fromId];
+    const adj = new Map();
+    for (const d of (cfg.doors || [])) {
+        if (!d || d.state === 'locked') continue;
+        if (!adj.has(d.a)) adj.set(d.a, []);
+        if (!adj.has(d.b)) adj.set(d.b, []);
+        adj.get(d.a).push(d.b);
+        adj.get(d.b).push(d.a);
+    }
+    const q = [fromId];
+    const prev = new Map([[fromId, null]]);
+    while (q.length) {
+        const cur = q.shift();
+        if (cur === toId) {
+            const path = [];
+            let p = cur;
+            while (p != null) { path.push(p); p = prev.get(p); }
+            return path.reverse();
+        }
+        for (const nxt of (adj.get(cur) || [])) {
+            if (prev.has(nxt)) continue;
+            prev.set(nxt, cur);
+            q.push(nxt);
+        }
+    }
+    return null;
+}
+
+function resolveRoom(cfg, state, spec) {
+    const s = String(spec == null ? '' : spec).trim();
+    if (!s || s === 'playerRoom' || s === 'player' || s === '玩家') {
+        return perception.matchRoom(cfg, (state.active && (state.active.location || state.active.whereYouAre)) || '');
+    }
+    const byId = cfg.rooms.find(r => norm(r.id) === norm(s) || norm(r.name) === norm(s));
+    if (byId) return byId;
+    return perception.matchRoom(cfg, s);
+}
+
+function eligibleChars(state, cfg, who, targetRoom, peepFromId) {
+    const mode = String((who && who.mode) || 'nearest');
+    const exclude = new Set(Array.isArray(who && who.exclude) ? who.exclude.map(String) : ['player', 'sameRoom', 'unknown']);
+    const chars = (state.hud && Array.isArray(state.hud.chars)) ? state.hud.chars : [];
+    const playerName = norm((state && state.playerName) || '玩家');
+    const names = Array.isArray(who && who.names) ? who.names.map(norm).filter(Boolean) : [];
+    const out = [];
+    for (const c of chars) {
+        if (!c || !c.name || c.present === false) continue;
+        const cn = norm(c.name);
+        if (exclude.has('player') && (cn === playerName || cn === '__player__')) continue;
+        const cRoom = perception.matchRoom(cfg, c.location || '');
+        if (exclude.has('unknown') && !cRoom) continue;
+        if (exclude.has('sameRoom') && targetRoom && cRoom && cRoom.id === targetRoom.id) continue;
+        if (mode === 'name' && names.length && !names.some(n => n === cn || cn.includes(n) || n.includes(cn))) continue;
+        let path = null;
+        if (peepFromId) {
+            if (!cRoom) continue;
+            path = doorPath(cfg, cRoom.id, peepFromId);
+            if (!path) continue;
+        }
+        out.push({ char: c, room: cRoom, path });
+    }
+    if (mode === 'name' && names.length) {
+        // 按 names 顺序优先
+        out.sort((a, b) => {
+            const ai = names.findIndex(n => norm(a.char.name) === n || norm(a.char.name).includes(n) || n.includes(norm(a.char.name)));
+            const bi = names.findIndex(n => norm(b.char.name) === n || norm(b.char.name).includes(n) || n.includes(norm(b.char.name)));
+            return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+        });
+    }
+    return out;
+}
+
+function resolvePeepTargets(state, cfg, peepSpec, targetRoomOverride) {
+    const spec = typeof peepSpec === 'string' ? { id: peepSpec } : (peepSpec && typeof peepSpec === 'object' ? peepSpec : {});
+    let target = targetRoomOverride || null;
+    if (!target) target = resolveRoom(cfg, state, spec.target || 'playerRoom');
+    if (!target) target = perception.matchRoom(cfg, (state.active && (state.active.location || state.active.whereYouAre)) || '');
+    const fixedId = String(spec.id || '').trim();
+    const peeps = fixedId
+        ? (cfg.peepPoints || []).filter(p => p.id === fixedId)
+        : (cfg.peepPoints || []).filter(p => p && p.to === target.id && p.from !== target.id && p.level !== 'none');
+    return { spec, target, peeps };
+}
+
+function pickPeepPicks(state, cfg, who, peepSpec, targetRoomOverride) {
+    const { spec, target, peeps } = resolvePeepTargets(state, cfg, peepSpec, targetRoomOverride);
+    if (!peeps.length) return { picks: [], target };
+    const roomById = new Map(cfg.rooms.map(r => [r.id, r]));
+    const preferFrom = String(spec.preferFrom || '').trim();
+    const mode = String((who && who.mode) || 'nearest');
+    const all = [];
+    // 候选池：对每个角色 × 窥视点找最短可走路径
+    const pool = [];
+    for (const peep of peeps) {
+        const fromRoom = roomById.get(peep.from);
+        if (!fromRoom) continue;
+        const chars = eligibleChars(state, cfg, who, target, peep.from);
+        for (const c of chars) {
+            const path = c.path || [];
+            let score = path.length * 10 - (Number(peep.clarity) || 0);
+            if (preferFrom && (peep.from === preferFrom || norm(fromRoom.name) === norm(preferFrom))) score -= 5;
+            if (mode === 'all') all.push({ char: c.char, fromRoom, toRoom: fromRoom, peep, path, score });
+            else pool.push({ char: c.char, fromRoom, toRoom: fromRoom, peep, path, score });
+        }
+    }
+    if (mode === 'all') {
+        // 每个角色只保留分数最好的一条，避免同一个人被同一规则反复挪来挪去
+        const bestByChar = new Map();
+        for (const p of all.sort((a, b) => a.score - b.score)) {
+            const k = norm(p.char.name);
+            if (!bestByChar.has(k)) bestByChar.set(k, p);
+        }
+        return { picks: Array.from(bestByChar.values()), target };
+    }
+    pool.sort((a, b) => a.score - b.score);
+    return { picks: pool.length ? [pool[0]] : [], target };
+}
+
+function getPendingEvents(state) {
+    return ((state && Array.isArray(state.ruleEvents)) ? state.ruleEvents : []).filter(e => e && e.pending && e.text);
+}
+
+function buildRuleEventsBlock(state) {
+    const pending = getPendingEvents(state);
+    if (!pending.length) return '';
+    const lines = ['<rule_event>', (state && state.mode === 'game')
+        ? '事件规则已由程序触发（下列事件是主持人本回合必须优先自然演出的剧情提示，由主持人直接写进旁白与角色反应，不要让玩家再确认）：'
+        : '事件规则已由程序触发（移动/标记等动作已执行；下列事件本回合必须优先演出，不要等待玩家再确认）：'];
+    for (const e of pending) {
+        lines.push(String(e.text || '').slice(0, 4000));
+    }
+    lines.push('</rule_event>');
+    return lines.join('\n');
+}
+
+function markRuleEventsDelivered(state) {
+    if (!state || !Array.isArray(state.ruleEvents)) return false;
+    let changed = false;
+    for (const e of state.ruleEvents) {
+        if (e && e.pending) { e.pending = false; e.deliveredAt = Date.now(); changed = true; }
+    }
+    if (changed) state.ruleEvents = state.ruleEvents.slice(-20);
+    return changed;
+}
+
+function clearRuleEffects(state, ruleId) {
+    if (!state) return;
+    if (state.ruleEffects && Array.isArray(state.ruleEffects.peeks)) {
+        state.ruleEffects.peeks = state.ruleEffects.peeks.filter(p => p && p.ruleId !== ruleId);
+    }
+    if (Array.isArray(state.ruleEvents)) {
+        state.ruleEvents = state.ruleEvents.filter(e => !(e && e.ruleId === ruleId && e.pending));
+    }
+}
+
+function renderTemplate(tpl, vars) {
+    return String(tpl || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : ''));
+}
+
+function resolveReplyTargets(state, rule, action, sourceWidget) {
+    const who = rule.who || {};
+    const names = [];
+    const push = v => { const s = String(v == null ? '' : v).trim(); if (s && !names.includes(s)) names.push(s); };
+    const fromWidget = sourceWidget ? String(sourceWidget.boundChar != null ? sourceWidget.boundChar : ((sourceWidget.config && sourceWidget.config.boundChar) || '')).trim() : '';
+    const mode = String(who.mode || '');
+    if (mode === 'bound' || action.as === 'bound') push(fromWidget);
+    if (mode === 'all') {
+        const chars = (state && state.hud && Array.isArray(state.hud.chars)) ? state.hud.chars : [];
+        for (const c of chars) if (c && c.name && c.present !== false) push(c.name);
+    }
+    if (Array.isArray(who.names)) who.names.forEach(push);
+    if (Array.isArray(action.names)) action.names.forEach(push);
+    if (typeof who.name === 'string') push(who.name);
+    if (!names.length && fromWidget) push(fromWidget);
+    return names;
+}
+
+function fireRule(state, cfg, rule, vars, sourceWidget) {
+    const summaries = [];
+    const hasMap = !!(cfg && Array.isArray(cfg.rooms));
+    const roomById = hasMap ? new Map(cfg.rooms.map(r => [r.id, r])) : new Map();
+    const gameMode = !!(state && state.mode === 'game');
+    for (const action of rule.actions) {
+        const type = String(action.type || '').trim();
+        if (gameMode) {
+            if (type !== 'narrate' && type !== 'set_widget' && type !== 'send_prompt') continue;
+        } else if (type === 'narrate') {
+            // 扮演模式是地图驱动：事件触发只改地图，不直接往模型提示词里塞 narrate
+            continue;
+        }
+        if (type === 'move_to_peep') {
+            if (!hasMap) continue;
+            const picks = pickPeepPicks(state, cfg, rule.who, action.peep || {}, action.targetRoom ? resolveRoom(cfg, state, action.targetRoom) : null);
+            if (!picks.picks.length) continue;
+            const names = [];
+            for (const p of picks.picks) {
+                const oldLoc = String(p.char.location || '');
+                p.char.lastLocation = oldLoc;
+                p.char.movedAt = Date.now();
+                p.char.moveKind = 'peep';
+                p.char.movePeep = p.peep.name || '';
+                p.char.location = p.toRoom.name;
+                p.char.updatedAt = new Date().toISOString();
+                names.push(p.char.name);
+                vars.who = p.char.name;
+                vars.fromRoom = oldLoc || (p.fromRoom && p.fromRoom.name) || '附近';
+                vars.toRoom = p.toRoom.name;
+                vars.targetRoom = picks.target ? picks.target.name : '';
+                vars.peepName = p.peep.name || p.peep.via || '窥视点';
+                vars.peepId = p.peep.id || '';
+                const visible = p.peep.visible || (p.peep.parts && p.peep.parts.length ? p.peep.parts.join('、') : (picks.target && picks.target.peek) || '');
+                vars.visible = visible || '只能看到局部';
+                vars.parts = (Array.isArray(p.peep.parts) && p.peep.parts.length) ? p.peep.parts.join('、') : '局部';
+                const clarity = Number.isFinite(Number(p.peep.clarity)) ? Math.max(0, Math.min(1, Number(p.peep.clarity))) : 0.5;
+                const soundSrc = p.peep.sound || (picks.target && picks.target.sound) || '';
+                vars.sound = soundSrc ? perception.maskSound(soundSrc, clarity, cfg.hearMissingChar) : '（听不清的动静）';
+                vars.clarity = String(clarity);
+                if (action.mark !== false) {
+                    state.ruleEffects = state.ruleEffects || { peeks: [] };
+                    if (!Array.isArray(state.ruleEffects.peeks)) state.ruleEffects.peeks = [];
+                    state.ruleEffects.peeks = state.ruleEffects.peeks.filter(x => !(x && x.ruleId === rule.id && norm(x.who) === norm(p.char.name)));
+                    state.ruleEffects.peeks.push({
+                        ruleId: rule.id, ruleName: rule.name,
+                        who: p.char.name, peepId: p.peep.id, peepName: vars.peepName,
+                        fromRoom: p.toRoom.id, targetRoom: picks.target ? picks.target.id : '',
+                        createdAt: Date.now(),
+                    });
+                }
+                summaries.push({
+                    type: 'move_to_peep', ruleId: rule.id, ruleName: rule.name,
+                    who: p.char.name, peepId: p.peep.id, peepName: vars.peepName,
+                    fromRoomName: vars.fromRoom, toRoomName: p.toRoom.name, targetRoomName: vars.targetRoom,
+                });
+            }
+            vars.who = names.join('、');
+        } else if (type === 'move_to_room') {
+            if (!hasMap) continue;
+            const room = resolveRoom(cfg, state, action.room);
+            if (!room) continue;
+            const chars = eligibleChars(state, cfg, rule.who, null, null);
+            if (!chars.length) continue;
+            const picked = String((rule.who && rule.who.mode) || 'nearest') === 'all' ? chars : [chars[0]];
+            const names = [];
+            for (const c of picked) {
+                const oldLoc = String(c.char.location || '');
+                c.char.lastLocation = oldLoc;
+                c.char.movedAt = Date.now();
+                c.char.moveKind = 'move';
+                c.char.location = room.name;
+                c.char.updatedAt = new Date().toISOString();
+                names.push(c.char.name);
+                vars.who = c.char.name;
+                vars.fromRoom = oldLoc || (c.room && c.room.name) || '附近';
+                vars.toRoom = room.name;
+                vars.targetRoom = room.name;
+                summaries.push({ type: 'move_to_room', ruleId: rule.id, ruleName: rule.name, who: c.char.name, fromRoomName: vars.fromRoom, toRoomName: room.name });
+            }
+            vars.who = names.join('、');
+        } else if (type === 'set_widget') {
+            const widget = findWidget(state, { widget: action.widget, widgetLabel: action.widgetLabel });
+            if (!widget) continue;
+            const cur = widget.type === 'timer' ? (finiteNum(widget.seconds) || 0)
+                : widget.type === 'counter' ? (finiteNum(widget.count) || 0)
+                : (finiteNum(widget.value) || 0);
+            const op = String(action.op || 'set');
+            const amt = finiteNum(action.value) || 0;
+            const next = op === 'add' ? cur + amt : op === 'sub' ? cur - amt : amt;
+            if (widget.type === 'counter') hud.applyWidgetUpdate(state, { id: widget.id, count: next });
+            else if (widget.type === 'timer') hud.applyWidgetUpdate(state, { id: widget.id, seconds: Math.max(0, next), running: next > 0 });
+            else hud.applyWidgetUpdate(state, { id: widget.id, value: next });
+            vars.widget = widget.label || widget.id;
+            vars.widgetValue = String(next);
+        } else if (type === 'character_reply') {
+            // 发送触发器：值到阈值后让绑定/指定角色主动回复；把提示词塞进下一次模型请求，可按 auto 自动续写一回合
+            const targets = resolveReplyTargets(state, rule, action, sourceWidget);
+            if (!targets.length) continue;
+            const basePrompt = String(action.prompt || '【发送触发器 · {{ruleName}}】{{widgetLabel}} 当前 {{value}}（阈值 {{threshold}}）。请以 {{who}} 的身份主动开口回复玩家：结合当前场景与关系直接说话，不要替玩家说话，不要只写旁白。');
+            state.ruleEvents = Array.isArray(state.ruleEvents) ? state.ruleEvents : [];
+            for (const name of targets) {
+                vars.who = name;
+                vars.character = name;
+                vars.replyTarget = name;
+                const text = renderTemplate(basePrompt, vars);
+                const ev = {
+                    id: `rule_evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    type: 'character_reply',
+                    ruleId: rule.id, ruleName: rule.name,
+                    who: name,
+                    text, auto: action.auto !== false, pending: true, createdAt: Date.now(),
+                };
+                state.ruleEvents.push(ev);
+                state.ruleEvents = state.ruleEvents.slice(-20);
+                summaries.push({
+                    type: 'character_reply', ruleId: rule.id, ruleName: rule.name, who: name,
+                    text, auto: ev.auto,
+                });
+            }
+            vars.who = targets.join('、');
+        } else if (type === 'narrate') {
+            const text = renderTemplate(action.prompt || '【事件规则 · {{ruleName}}】条件已满足：{{value}}（阈值 {{threshold}}）。', vars);
+            const ev = {
+                id: `rule_evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                ruleId: rule.id, ruleName: rule.name,
+                who: vars.who || '', peepId: vars.peepId || '', peepName: vars.peepName || '',
+                fromRoomName: vars.fromRoom || '', toRoomName: vars.toRoom || '', targetRoomName: vars.targetRoom || '',
+                text, auto: gameMode ? false : (action.auto !== false), pending: true, createdAt: Date.now(),
+            };
+            state.ruleEvents = Array.isArray(state.ruleEvents) ? state.ruleEvents : [];
+            state.ruleEvents.push(ev);
+            state.ruleEvents = state.ruleEvents.slice(-20);
+            summaries.push({
+                type: 'narrate', ruleId: rule.id, ruleName: rule.name, who: ev.who,
+                peepId: ev.peepId, peepName: ev.peepName,
+                fromRoomName: ev.fromRoomName, toRoomName: ev.toRoomName, targetRoomName: ev.targetRoomName,
+                text, auto: ev.auto,
+            });
+        } else if (type === 'send_prompt') {
+            const basePrompt = String(action.prompt || '【发送触发 · {{ruleName}}】{{widgetLabel}} 已到 {{value}}（阈值 {{threshold}}）。请结合当前场景继续演绎。');
+            const text = renderTemplate(basePrompt, vars);
+            const ev = {
+                id: `rule_evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                type: 'send_prompt',
+                ruleId: rule.id, ruleName: rule.name,
+                who: vars.boundChar || vars.who || '',
+                text, auto: gameMode ? false : (action.auto !== false), pending: true, createdAt: Date.now(),
+            };
+            state.ruleEvents = Array.isArray(state.ruleEvents) ? state.ruleEvents : [];
+            state.ruleEvents.push(ev);
+            state.ruleEvents = state.ruleEvents.slice(-20);
+            summaries.push({ type: 'send_prompt', ruleId: rule.id, ruleName: rule.name, who: ev.who, text, auto: ev.auto });
+        }
+    }
+    return summaries;
+}
+
+function normThrOp(raw) {
+    const s = String(raw == null ? '>=' : raw).trim();
+    if (s === '=' || s === '==' || s === 'eq') return '==';
+    if (s === '!=' || s === '≠' || s === 'ne') return '!=';
+    if (s === '>=' || s === '≥' || s === 'gte') return '>=';
+    if (s === '<=' || s === '≤' || s === 'lte') return '<=';
+    if (s === '>' || s === 'gt') return '>';
+    if (s === '<' || s === 'lt') return '<';
+    return '>=';
+}
+
+function thrOpLabel(op) {
+    return ({ '>': '>', '>=': '≥', '<': '<', '<=': '≤', '==': '=', '!=': '≠' })[op] || op;
+}
+
+// 数值控件自带的触发分两类，与 rules 控件共用同一套引擎与状态：
+// - mapTriggers（地图事件）：条件满足只在地图上执行动作（移动 / 到门缝窥视 / 改控件），不调用模型
+// - sendTriggers（发送触发）：条件满足才生成发给模型的提示词事件（扮演模式可自动续写；主持模式下一轮注入）
+function thresholdField(widget, t) {
+    const type = String(widget && widget.type || '').toLowerCase();
+    if (type === 'counter') return 'count';
+    if (type === 'timer') return 'seconds';
+    if (type === 'progress_bar' || type === 'gauge' || type === 'relationship_meter') return 'value';
+    if (type === 'stat_block') {
+        let name = String(t && t.field || '').trim();
+        if (name.startsWith('stats.')) name = name.slice(6);
+        if (!name) {
+            const first = (widget.stats || []).find(s => s && s.name);
+            name = first ? String(first.name) : '';
+        }
+        return name ? `stats.${name}` : null;
+    }
+    return null;
+}
+
+function collectWidgetTriggerRules(state) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    const out = [];
+    const pushRule = (rule) => { if (out.length < 80) out.push(rule); };
+    const listOf = (w, key) => {
+        if (Array.isArray(w[key])) return w[key];
+        if (w.config && Array.isArray(w.config[key])) return w.config[key];
+        return [];
+    };
+    for (const w of widgets) {
+        if (!w || !w.id) continue;
+        const boundChar = String(w.boundChar != null ? w.boundChar : ((w.config && w.config.boundChar) || '')).trim();
+        const mapList = listOf(w, 'mapTriggers');
+        const sendList = listOf(w, 'sendTriggers').length ? listOf(w, 'sendTriggers') : listOf(w, 'thresholds');
+
+        // 1) 地图事件触发：只改地图状态，不调用模型
+        for (let i = 0; i < mapList.length; i++) {
+            const t = mapList[i];
+            if (!t || typeof t !== 'object' || t.enabled === false) continue;
+            const field = thresholdField(w, t);
+            if (!field) continue;
+            const threshold = finiteNum(t.value);
+            if (threshold == null) continue;
+            const op = normThrOp(t.op);
+            const whoMode = String(t.whoMode || 'nearest');
+            let who = { mode: 'nearest' };
+            if (whoMode === 'all') who = { mode: 'all' };
+            else if (whoMode === 'bound') {
+                if (!boundChar) continue;
+                who = { mode: 'name', names: [boundChar] };
+            } else if (whoMode === 'name') {
+                const nm = String(t.whoName || '').trim();
+                if (!nm) continue;
+                who = { mode: 'name', names: [nm] };
+            }
+            const kind = String(t.action || 'move_to_peep').trim();
+            const room = String(t.room || '').trim();
+            let action = null;
+            let actionLabel = '';
+            if (kind === 'move_to_peep') {
+                const target = room || 'playerRoom';
+                action = { type: 'move_to_peep', targetRoom: target, peep: { target }, mark: true };
+                actionLabel = '到窥视点偷看';
+            } else if (kind === 'move_to_room') {
+                if (!room) continue;
+                action = { type: 'move_to_room', room };
+                actionLabel = `前往${room}`;
+            } else if (kind === 'set_widget') {
+                const ref = String(t.setWidget || '').trim();
+                if (!ref) continue;
+                const sop = ['add', 'sub', 'set'].includes(String(t.setOp || '')) ? String(t.setOp) : 'add';
+                action = { type: 'set_widget', widget: ref, op: sop, value: finiteNum(t.setValue) || 0 };
+                actionLabel = `改控件 ${ref}`;
+            }
+            if (!action) continue;
+            const tkey = String(t.id != null && t.id !== '' ? t.id : i);
+            const opLabel = thrOpLabel(op);
+            pushRule({
+                id: `wthm_${w.id}_${tkey}`,
+                name: `${w.label || w.id} ${opLabel} ${threshold} → ${actionLabel}`,
+                enabled: true,
+                when: { widget: w.id, field, op, value: threshold, mode: 'enter' },
+                who,
+                actions: [action],
+                _widgetMapTrigger: true,
+            });
+        }
+
+        // 2) 发送触发：条件满足才把提示词发给大模型（扮演/主持都可用；主持不自动续写）
+        for (let i = 0; i < sendList.length; i++) {
+            const t = sendList[i];
+            if (!t || typeof t !== 'object' || t.enabled === false) continue;
+            const prompt = String(t.prompt == null ? '' : t.prompt).trim();
+            if (!prompt) continue;
+            const field = thresholdField(w, t);
+            if (!field) continue;
+            const threshold = finiteNum(t.value);
+            if (threshold == null) continue;
+            const op = normThrOp(t.op);
+            const opLabel = thrOpLabel(op);
+            const tkey = String(t.id != null && t.id !== '' ? t.id : i);
+            pushRule({
+                id: `wths_${w.id}_${tkey}`,
+                name: `${w.label || w.id} ${opLabel} ${threshold} · 发送触发`,
+                enabled: true,
+                when: { widget: w.id, field, op, value: threshold, mode: 'enter' },
+                who: { mode: boundChar ? 'name' : 'none', names: boundChar ? [boundChar] : [] },
+                actions: [{ type: 'send_prompt', auto: t.auto !== false, prompt }],
+                _widgetSendTrigger: true,
+            });
+        }
+    }
+    return out;
+}
+
+function applyRuleTrigger(state, ruleConfigRaw, mapCfgRaw) {
+    if (!state) return [];
+    const mode = String(state.mode || '');
+    if (mode !== 'roleplay' && mode !== 'game') return [];
+    const gameMode = mode === 'game';
+    const config = parseConfig(ruleConfigRaw);
+    const rawRules = (config.rules || []).map(normRule).filter(Boolean).concat(collectWidgetTriggerRules(state));
+    // 主持模式：一个主持人模型负责旁白和所有角色，只保留 narrate / set_widget / send_prompt；
+    // 地图移动、门缝窥视和 character_reply 属于扮演模式的逐角色模拟，主持模式直接忽略这些动作。
+    const rules = rawRules.map(r => {
+        if (!gameMode) return r;
+        return Object.assign({}, r, { actions: (r.actions || []).filter(a => a && ['narrate', 'set_widget', 'send_prompt'].includes(String(a.type || '').trim())) });
+    }).filter(r => r && Array.isArray(r.actions) && r.actions.length);
+    if (!rules.length) return [];
+    const mapInfo = gameMode ? null : readRulesMapConfig(state, mapCfgRaw);
+    const cfg = mapInfo ? perception.parseConfig(mapInfo.raw) : null;
+
+    if (!state.ruleState || typeof state.ruleState !== 'object') state.ruleState = {};
+    if (!state.ruleEffects || typeof state.ruleEffects !== 'object') state.ruleEffects = { peeks: [] };
+    if (!Array.isArray(state.ruleEffects.peeks)) state.ruleEffects.peeks = [];
+
+    const fired = [];
+    for (const rule of rules) {
+        if (!rule.enabled || !rule.when) continue;
+        const widget = findWidget(state, rule.when);
+        if (!widget) continue;
+        const val = readWidgetField(widget, rule.when.field || 'value');
+        if (val == null) continue;
+        const threshold = finiteNum(rule.when.value);
+        if (threshold == null) continue;
+        const op = String(rule.when.op || '>=');
+        const cond = compare(val, op, threshold);
+        const mode = String(rule.when.mode || 'enter');
+        const rearmBelow = finiteNum(rule.when.rearmBelow);
+        const needsMap = (rule.actions || []).some(a => a && ['move_to_peep', 'move_to_room'].includes(String(a.type || '').trim()));
+        if (needsMap && !cfg) continue;
+        const rt = state.ruleState[rule.id] && typeof state.ruleState[rule.id] === 'object'
+            ? state.ruleState[rule.id] : (state.ruleState[rule.id] = { active: false, prev: null, lastFiredAt: 0 });
+
+        let shouldFire = false;
+        if (mode === 'level') {
+            shouldFire = cond;
+        } else if (mode === 'cross') {
+            const prevCond = rt.prev == null ? false : compare(rt.prev, op, threshold);
+            shouldFire = cond && !prevCond;
+            rt.prev = val;
+        } else { // enter
+            if (cond && !rt.active) shouldFire = true;
+            if (!cond && rt.active && (rearmBelow == null || (finiteNum(val) != null && finiteNum(val) <= rearmBelow))) {
+                rt.active = false;
+                clearRuleEffects(state, rule.id);
+            }
+        }
+
+        if (!shouldFire) continue;
+        const vars = {
+            ruleName: rule.name, ruleId: rule.id,
+            widget: widget.label || widget.id, widgetId: widget.id,
+            widgetLabel: widget.label || widget.id, widgetName: widget.label || widget.id,
+            boundChar: String(widget.boundChar != null ? widget.boundChar : ((widget.config && widget.config.boundChar) || '')).trim(),
+            value: String(val), threshold: String(threshold), op, opLabel: thrOpLabel(normThrOp(op)),
+            field: String(rule.when.field || 'value'),
+        };
+        const summaries = fireRule(state, cfg, rule, vars, widget);
+        if (summaries.length) {
+            rt.active = true;
+            rt.lastValue = val;
+            rt.lastFiredAt = Date.now();
+            fired.push(...summaries);
+        }
+    }
+    return fired;
+}
+
+module.exports = {
+    parseConfig,
+    readStateRuleConfig,
+    readRulesMapConfig,
+    applyRuleTrigger,
+    buildRuleEventsBlock,
+    markRuleEventsDelivered,
+    clearRuleEffects,
+    doorPath,
+};
 });
 
 __def("engine/rulesets.js", function (module, exports, require, __dirname, Buffer) {
@@ -4072,16 +5734,40 @@ function setSpriteExpression(state, who, mood, result) {
 //   [秀兰] [thought] [smirk]: 心里话
 //   [秀兰] [action] [neutral]: 角色的动作描写
 // 这些整行必须原样保留（先换成占位符再处理指令标签），否则 [whisper: 林凡] 会被当成 [whisper: …] 指令吃掉。
-const SPEAKER_LINE_RE = /^\s*[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+// 说话人名字也兼容不带方括号 / 包着 Markdown 粗体的写法（模型经常写成 `王秀兰 [main] [smug]: …`），
+// 否则这条台词会被当成普通旁白，[main] [smug] 就会裸露到聊天正文里。
+const SPEAKER_LINE_RE = /^\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]|([^\s\[\]［］【】:：]{1,24}))\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+
+// 聊天正文里不显示英文表情名，翻成中文放在名字后的括号里
+const SPEAKER_EXPR_ZH = {
+    neutral: '平静', happy: '开心', sad: '难过', angry: '生气', surprised: '惊讶', scared: '害怕',
+    disgusted: '嫌弃', thinking: '思考', laughing: '笑', crying: '哭', blushing: '脸红', smirk: '坏笑',
+    embarrassed: '害羞', determined: '坚定', confused: '困惑', sleepy: '困倦', shy: '羞涩', nervous: '紧张',
+    smug: '得意', tender: '温柔', aroused: '动情', love: '倾心', fear: '恐惧', excited: '兴奋',
+};
+
+function speakerExprZh(expr) {
+    const e = String(expr || '').trim();
+    if (!e) return '';
+    return SPEAKER_EXPR_ZH[e.toLowerCase()] || e;
+}
+
+function stripOuterQuotes(s) {
+    const t = String(s || '').trim();
+    const m = /^(["'“”「『])([\s\S]*)(["'“”」』])$/.exec(t);
+    return m && m[2].trim() ? m[2].trim() : t;
+}
 
 function parseSpeakerLine(line) {
     const raw = String(line || '');
-    const m = SPEAKER_LINE_RE.exec(raw);
+    const normalized = raw.replace(/^\s*\*{1,2}\s*([^*\n]{1,24}?)\s*\*{1,2}\s*/, '$1 ');
+    const m = SPEAKER_LINE_RE.exec(normalized);
     if (!m) return null;
-    const name = m[1].trim();
-    // 第一个括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
+    const name = String(m[1] || m[2] || '').trim();
+    if (!name || name.length > 40) return null;
+    // 方括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
     if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
-    const typeRaw = m[2].toLowerCase().replace(/\s+/g, '');
+    const typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
     const isWhisper = typeRaw.startsWith('whisper');
     let target = '';
     if (isWhisper) {
@@ -4094,9 +5780,31 @@ function parseSpeakerLine(line) {
         name: name.slice(0, 40),
         type: isWhisper ? 'whisper' : typeRaw,
         whisperTarget: target.slice(0, 40),
-        expression: String(m[3] || '').trim().slice(0, 40),
-        content: m[4],
+        expression: String(m[4] || '').trim().slice(0, 40),
+        content: m[5],
     };
+}
+
+// 给前端全屏叙述界面 / 表情切换用的标准台词行源文本
+function speakerLineCanonical(sp) {
+    const type = sp.type === 'whisper'
+        ? `whisper: ${sp.whisperTarget || ''}`
+        : (sp.type === 'extra' ? 'side' : sp.type);
+    const expr = sp.expression ? ` [${sp.expression}]` : '';
+    return `[${sp.name}] [${type}]${expr}: ${sp.content}`;
+}
+
+// 普通聊天正文显示用的干净台词行：不出现任何 [main] / [smug] 之类标签
+function speakerLineVisible(sp) {
+    const who = sp.name;
+    const z = speakerExprZh(sp.expression);
+    const expr = z ? `（${z}）` : '';
+    const content = String(sp.content || '').trim();
+    if (sp.type === 'thought') return `${who}${expr}（心想）：${content}`;
+    if (sp.type === 'action') return `${who}${expr}：${content}`;
+    if (sp.type === 'whisper') return `${who}${expr}（低声对 ${sp.whisperTarget || '某人'}）：“${stripOuterQuotes(content)}”`;
+    if (sp.type === 'side') return `${who}${expr}（插话）：“${stripOuterQuotes(content)}”`;
+    return `${who}${expr}：“${stripOuterQuotes(content)}”`;
 }
 
 /**
@@ -4155,19 +5863,38 @@ function processTurn(state, text, options = {}) {
 
     // 3. Clean up excessive whitespace left by removed tags.
     result.text = result.text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    // 3.5 还原台词行，并把台词行里的 [表情] 切到角色立绘（供叙述界面按段显示 + 舞台表情）
+    // 3.5 还原台词行：普通聊天正文用干净格式（不带 [main]/[smug] 标签），
+    // 同时另存一份标准标签源文本 stageText，专供全屏叙述界面分段与舞台表情使用。
     if (speakerLines.length) {
+        // stageText：标准台词行保留标签（供全屏分段/表情），其余写残的标签行也清理干净
+        result.stageText = result.text.split('\n').map(line => {
+            const ph = /^\s*@@MARI_SL_(\d+)@@\s*$/.exec(line);
+            if (ph) {
+                const sp = speakerLines[Number(ph[1])];
+                return sp ? speakerLineCanonical(sp) : '';
+            }
+            return line
+                .replace(/[[【]\s*(?:main|side|extra|action|thought|whisper\s*[:：][^\]】\n]*)\s*[\]】]\s*/gi, '')
+                .replace(/[[【]\s*(?:neutral|happy|sad|angry|surprised|scared|disgusted|thinking|laughing|crying|blushing|smirk|embarrassed|determined|confused|sleepy|shy|nervous|smug|tender|aroused|love|fear|excited)\s*[\]】]\s*/gi, '');
+        }).join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
         result.text = result.text.replace(/@@MARI_SL_(\d+)@@/g, (_m, i) => {
             const sp = speakerLines[Number(i)];
             if (!sp) return '';
             if (sp.expression) {
                 try { setSpriteExpression(state, sp.name, sp.expression, result); } catch (err) { result.errors.push(`speaker: ${err.message}`); }
             }
-            return sp.raw;
+            return speakerLineVisible(sp);
         });
         result.speakerLines = speakerLines.map(s => ({ name: s.name, type: s.type, whisperTarget: s.whisperTarget, expression: s.expression }));
         result.tagsSeen.push('speaker_line');
     }
+    // 3.6 兜底：模型偶尔把台词行写残（例如 [main] 写在句中），也不让说话人类型/表情标签露进可见正文。
+    result.text = result.text
+        .replace(/[[【]\s*(?:main|side|extra|action|thought|whisper\s*[:：][^\]】\n]*)\s*[\]】]\s*/gi, '')
+        .replace(/[[【]\s*(?:neutral|happy|sad|angry|surprised|scared|disgusted|thinking|laughing|crying|blushing|smirk|embarrassed|determined|confused|sleepy|shy|nervous|smug|tender|aroused|love|fear|excited)\s*[\]】]\s*/gi, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
     // 4. 把本回合真正掷出的骰子写进正文末尾（对齐原版「掷骰卡片」）：玩家在聊天里直接看到骰面与成败。
     const diceCards = (result.cards || []).filter(c => c && c.type === 'dice' && c.text);
     if (diceCards.length) {
@@ -4614,7 +6341,7 @@ function buildSetupPrompt(ctx = {}) {
         contextSections.push('<ruleset_world>', '这个游戏使用作者自写的规则系统。请让世界的设计贴合这些规则：', String(ctx.rulesetWorldGuidance).trim(), '</ruleset_world>');
     }
     if (Array.isArray(ctx.customHudWidgets) && ctx.customHudWidgets.length) {
-        contextSections.push('<user_hud_widgets>', '用户已经选好了这些 HUD 控件。把它们当作本游戏可见的 HUD，不要再发明别的控件来替代：', JSON.stringify(ctx.customHudWidgets, null, 2), '</user_hud_widgets>');
+        contextSections.push('<user_hud_widgets>', presets.get('worldgenUserWidgetsRule'), JSON.stringify(ctx.customHudWidgets, null, 2), '</user_hud_widgets>');
     }
     if (ctx.gameSystemPrompt && String(ctx.gameSystemPrompt).trim()) {
         contextSections.push('<gm_prompt_preferences>', '用户自定义了世界建好之后要用的 GM 提示词。请让世界能支撑这种玩法，但不要让它覆盖本流程要求的 JSON 结构与输出规则：', String(ctx.gameSystemPrompt).trim(), '</gm_prompt_preferences>');

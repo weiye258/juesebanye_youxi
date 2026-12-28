@@ -6,7 +6,9 @@
 //   最底：可直接输入行动 / 台词的输入框
 // 数据来源：同一套 state（服务端 /state、/turn/process 返回），历史仍由酒馆群聊 jsonl 记录。
 import { parseGameSegments, exprZh, historyEntry } from './segments.js';
-import { renderHudHomeMap } from './hudmap.js';
+import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from './hudmap.js';
+import { ruleWidgetStatus } from './rules.js';
+import { makeDraggable } from './draggable.js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp100 = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
@@ -35,7 +37,7 @@ export function createGameUI(handlers) {
     }
     function visibleWidgets(state) {
         const hidden = hiddenSet(state);
-        return (((state && state.hud && state.hud.widgets) || [])).filter(w => w && !hidden.has(String(w.id)));
+        return (((state && state.hud && state.hud.widgets) || [])).filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hidden.has(String(w.id)));
     }
     const R = {
         renderWidget: handlers.renderWidget,
@@ -52,6 +54,7 @@ export function createGameUI(handlers) {
     let lastState = null;
     let popKind = '';
     let modalKind = '';
+    let modalDrag = null;
 
     // 播放状态
     let chatIdx = -1;
@@ -84,14 +87,17 @@ export function createGameUI(handlers) {
             <div class="mari-game-sprites" data-el="sprites"></div>
             <div class="mari-game-mapbox" data-el="mapbox">
                 <div class="mari-game-pills" data-el="pills"></div>
-                <div class="mari-game-map" data-el="map"></div>
-                <div class="mari-game-homemap" data-el="homemap"></div>
-                <div class="mari-game-mapctl">
-                    <button data-g="maplock" title="锁定地图面板（不再随新回合自动收起）">🔒 锁定地图</button>
-                    <button data-g="regenmap" title="让主持人重新规划当前区域的节点地图">🗺 再生成一张地图</button>
-                    <button data-g="zoomout" title="缩小地图">－</button>
-                    <button data-g="zoomin" title="放大地图">＋</button>
+                <div class="mari-game-nodemap" data-el="nodemap">
+                    <div class="mari-game-map" data-el="map"></div>
+                    <div class="mari-game-mapctl">
+                        <button data-g="maplock" title="锁定地图面板（不再随新回合自动收起）">🔒 锁定地图</button>
+                        <button data-g="regenmap" title="让主持人重新规划当前区域的节点地图">🗺 再生成一张地图</button>
+                        <button data-g="zoomout" title="缩小地图">－</button>
+                        <button data-g="zoomin" title="放大地图">＋</button>
+                    </div>
                 </div>
+                <div class="mari-game-homemap" data-el="homemap"></div>
+                <div class="mari-game-pairstage" data-el="pairstage"></div>
             </div>
             <div class="mari-game-topright">
                 <button class="mari-game-bubble" data-g="chars" title="角色资料 / 任务 / 时钟">👤 角色</button>
@@ -134,9 +140,14 @@ export function createGameUI(handlers) {
             </div>
         `;
         document.body.appendChild(root);
-        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'map', 'homemap', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
+        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'nodemap', 'map', 'homemap', 'pairstage', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
             els[k] = root.querySelector(`[data-el="${k}"]`) || null;
         }
+        modalDrag = makeDraggable(
+            root.querySelector('.mari-game-modal-head'),
+            root.querySelector('.mari-game-modal-box'),
+            'mari.winpos.gamemodal'
+        );
         root.addEventListener('click', onClick);
         document.addEventListener('mousedown', e => {
             if (!popKind || !root) return;
@@ -295,6 +306,10 @@ export function createGameUI(handlers) {
             setAutoPlay(false);
             closePop();
             closeModal();
+            // 把简易双人姿势控件从全屏覆盖层挪回普通 HUD 原地
+            const pairHost = document.getElementById('mari-hud-pairstage');
+            const tl = document.querySelector('.mari-hud-tl');
+            if (pairHost && tl && pairHost.parentElement !== tl) tl.appendChild(pairHost);
         }
     }
 
@@ -347,9 +362,9 @@ export function createGameUI(handlers) {
     function renderNarr() {
         if (!els.body) return;
         if (generating && !segments.length) {
-            els.body.innerHTML = '<div class="mari-seg narr mari-seg-wait">主持人正在构思这一段……</div>';
+            els.body.innerHTML = `<div class="mari-seg narr mari-seg-wait">${isRoleplayMode() ? '角色正在组织回应……' : '主持人正在构思这一段……'}</div>`;
         } else if (!segments.length) {
-            els.body.innerHTML = '<div class="mari-seg narr mari-seg-wait">还没有内容 —— 点「下一步」让主持人开场，或直接输入你的行动。</div>';
+            els.body.innerHTML = `<div class="mari-seg narr mari-seg-wait">${isRoleplayMode() ? '还没有内容 —— 直接输入你要做的事 / 要说的话，角色会立刻回应。' : '还没有内容 —— 点「下一步」让主持人开场，或直接输入你的行动。'}</div>`;
         } else {
             const limit = typing ? typedLen : null;
             els.body.innerHTML = segHtml(segments[activeIndex], limit);
@@ -371,7 +386,7 @@ export function createGameUI(handlers) {
         const msg = chatIdx >= 0 ? chat[chatIdx] : null;
         const choices = (msg && msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
         let html = choices.map(c => `<button class="mari-gchoice" data-choice="${esc(c)}">${esc(c)}</button>`).join('');
-        html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? '🔄 不选，让主持人继续' : '▶ 让主持人继续'}</button>`;
+        html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? (isRoleplayMode() ? '🔄 不选，让角色继续' : '🔄 不选，让主持人继续') : (isRoleplayMode() ? '▶ 让角色继续' : '▶ 让主持人继续')}</button>`;
         els.choices.innerHTML = html;
         els.choices.hidden = false;
     }
@@ -478,7 +493,9 @@ export function createGameUI(handlers) {
             renderNarr(); renderProgress(); renderChoices();
             return;
         }
-        const mes = String((chat[idx] && chat[idx].mes) || '');
+        const srcMsg = chat[idx];
+        // 普通聊天正文是干净的（不含 [main]/[smug]）；全屏叙述界面优先用保存下来的标准台词标签源文本分段
+        const mes = String((srcMsg && srcMsg.extra && srcMsg.extra.mariStageText) || (srcMsg && srcMsg.mes) || '');
         // 静态载入（刚打开界面 / 重新打开）：直接显示最后一段并把选项亮出来，不重播打字机
         if (opts.static === true && (chatIdx !== idx || opts.playLatest !== true)) {
             chatIdx = idx;
@@ -519,15 +536,23 @@ export function createGameUI(handlers) {
     /** 新回复解析完成后调用（index.js processReply 末尾） */
     function onMessageProcessed(chatId) {
         const st = getState();
-        if (!st || st.mode !== 'game' || !st.chatId || st.chatId !== chatId) return;
+        if (!st || (st.mode !== 'game' && st.mode !== 'roleplay') || !st.chatId || st.chatId !== chatId) return;
         const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
         if (wantOpen && !opened) setOpen(true);
         if (opened) syncFromChat({ playLatest: true });
     }
 
+    function isRoleplayMode() {
+        const st = getState();
+        return !!(st && st.mode === 'roleplay');
+    }
+
     function setGenerating(on) {
         generating = !!on;
-        if (els.gen) els.gen.hidden = !generating;
+        if (els.gen) {
+            els.gen.hidden = !generating;
+            els.gen.textContent = isRoleplayMode() ? '角色正在回应…' : '主持人正在写…';
+        }
         const ib = root && root.querySelector('[data-g="interrupt"]');
         if (ib) ib.hidden = !generating;
         const nb = root && root.querySelector('[data-g="next"]');
@@ -565,16 +590,26 @@ export function createGameUI(handlers) {
             const rt = timerRuntime.get(w.id);
             return rt ? fmtTimer(rt.remaining) : fmtTimer(w.seconds);
         }
+        if (w.type === 'rules') {
+            const st = ruleWidgetStatus(getState() || lastState, w);
+            if (st.mapMissing) return '缺地图';
+            if (st.boundMissing) return '缺角色';
+            if (st.gameIgnored) return '不适用';
+            if (st.active) return '已触发';
+            if (st.primary) return st.primary.valueText ? `${st.primary.valueText}` : '待命';
+            return '未配置';
+        }
         return String(w.value ?? '—');
     }
 
     function cornerGroups(state) {
         const widgets = visibleWidgets(state);
-        const groups = { bond: [], foot: [], heat: [], timer: [] };
+        const groups = { bond: [], foot: [], heat: [], timer: [], rules: [] };
         for (const w of widgets) {
             if (!w) continue;
             const t = w.type;
-            if (t === 'timer') groups.timer.push(w);
+            if (t === 'rules') groups.rules.push(w);
+            else if (t === 'timer') groups.timer.push(w);
             else if (t === 'stat_block' || t === 'relationship_meter') groups.bond.push(w);
             else if (t === 'list' || t === 'inventory_grid' || t === 'counter') groups.foot.push(w);
             else groups.heat.push(w);
@@ -601,23 +636,55 @@ export function createGameUI(handlers) {
     function renderMapBox(state) {
         if (!els.map) return;
         const st = getSettings();
-        const showNodes = st.hudNodeMap !== false;
+        const cid = (state && state.chatId) || 'global';
+        // 节点地图控件（type=nodemap）
+        const nodeW = nodemapWidget(state);
+        const showNodes = nodeW ? !hiddenSet(state).has(String(nodeW.id)) : st.hudNodeMap !== false;
         const map = state && state.active && state.active.map;
+        if (els.nodemap) els.nodemap.style.display = showNodes ? '' : 'none';
         els.map.style.display = showNodes ? '' : 'none';
         const html = showNodes && R.renderMap ? R.renderMap(map) : '';
         els.map.innerHTML = html || (showNodes ? '<div class="mari-game-map-empty">🗺 地图未探索</div>' : '');
         const ctl = root && root.querySelector('.mari-game-mapctl');
         if (ctl) ctl.style.display = showNodes ? '' : 'none';
+        if (showNodes && els.nodemap) {
+            const mapHandle = els.map.querySelector('.mari-map-name');
+            if (mapHandle) {
+                const api = makeDraggable(mapHandle, els.nodemap, `mari.wgtpos.${cid}.nodemap`, { fixWidth: true, restoreWidth: true });
+                api.restore();
+            }
+        }
         if (els.homemap) {
-            const showHome = st.hudHomeMap !== false;
+            const homeW = homemapWidget(state);
+            const showHome = homeW ? !hiddenSet(state).has(String(homeW.id)) : st.hudHomeMap !== false;
             els.homemap.style.display = showHome ? '' : 'none';
-            els.homemap.innerHTML = showHome ? renderHudHomeMap(state, st) : '';
+            els.homemap.innerHTML = showHome ? renderHudHomeMap(state, st, homeW) : '';
+            if (showHome) {
+                applyHudHomeMapSize(els.homemap);
+                const hmHandle = els.homemap.querySelector('.mari-hm-head');
+                if (hmHandle) {
+                    const api = makeDraggable(hmHandle, els.homemap, `mari.wgtpos.${cid}.homemap`, { fixWidth: true, restoreWidth: true });
+                    api.restore();
+                }
+            }
+        }
+        if (els.pairstage) {
+            // 双人姿势控件本体由 ui.js 渲染在 #mari-hud-pairstage；全屏时挪进地图区显示（纯 Canvas，无重资源）
+            const pairHost = document.getElementById('mari-hud-pairstage');
+            const showPair = !!(pairHost && pairHost.querySelector('.mari-pair-card') && pairHost.style.display !== 'none');
+            els.pairstage.style.display = showPair ? '' : 'none';
+            if (pairHost && showPair) {
+                if (pairHost.parentElement !== els.pairstage) els.pairstage.appendChild(pairHost);
+                pairHost.style.display = '';
+            }
         }
         applyMapZoom();
     }
 
     function renderCorners(state) {
         if (!els.corners) return;
+        // 正在拖动某个圆角控件时不要重建 DOM（每秒倒计时刷新会打断拖动）
+        if (els.corners.querySelector('[data-floating-dragging="1"]')) return;
         const groups = cornerGroups(state);
         const chars = ((state && state.hud && state.hud.chars) || []).filter(c => c.present !== false);
         const mapNodes = ((state && state.active && state.active.map && state.active.map.nodes) || []);
@@ -630,12 +697,24 @@ export function createGameUI(handlers) {
               fallback: chars.length ? String(Math.max(...chars.map(c => clamp100(c.desire)))) : '—' },
             { kind: 'timer', icon: '⏱️', title: '倒计时 / 时间', widgets: groups.timer,
               fallback: (() => { const t = (state && state.active && state.active.gameTime) || {}; return `${String(Number(t.hour) || 0).padStart(2, '0')}:${String(Number(t.minute) || 0).padStart(2, '0')}`; })() },
+            { kind: 'rules', icon: '⚡', title: '事件规则 / 阈值触发器', widgets: groups.rules,
+              fallback: '未配置' },
         ];
         els.corners.innerHTML = defined.map(d => {
             const summary = d.widgets.length ? widgetSummary(d.widgets[0]) : d.fallback;
             const extra = d.widgets.length > 1 ? `<i>+${d.widgets.length - 1}</i>` : '';
-            return `<button class="mari-gcorner ${popKind === d.kind ? 'active' : ''}" data-hud="${d.kind}" title="${esc(d.title)}">${d.icon}<b>${esc(summary)}</b>${extra}</button>`;
+            const triggered = d.kind === 'rules' && d.widgets.some(w => ruleWidgetStatus(state, w).active);
+            const mapMissing = d.kind === 'rules' && d.widgets.some(w => ruleWidgetStatus(state, w).mapMissing);
+            return `<button class="mari-gcorner ${popKind === d.kind ? 'active' : ''} ${triggered ? 'triggered' : ''} ${mapMissing ? 'missing-map' : ''}" data-hud="${d.kind}" title="${esc(d.title)}">${d.icon}<b>${esc(summary)}</b>${extra}</button>`;
         }).join('');
+        // 右侧每个圆角控件按钮都可以直接拖到任意位置（短点击仍然打开弹层），位置按会话记住
+        const cid = (state && state.chatId) || 'global';
+        els.corners.querySelectorAll('.mari-gcorner').forEach(btn => {
+            const kind = btn.dataset.hud;
+            if (!kind) return;
+            const api = makeDraggable(btn, btn, `mari.wgtpos.${cid}.corner.${kind}`, { allowClick: true, ignore: '' });
+            api.restore();
+        });
     }
 
     function renderBubble(state) {
@@ -733,15 +812,16 @@ export function createGameUI(handlers) {
     }
     function renderPop() {
         if (!els.pop) return;
+        if (els.pop.dataset.floatingDragging === '1') return;
         if (!popKind) { els.pop.hidden = true; return; }
         const state = lastState || getState();
         if (!state) { els.pop.hidden = true; return; }
         const groups = cornerGroups(state);
         const widgets = groups[popKind] || [];
-        const titles = { bond: '❤️ 羁绊 / 关系', foot: '📍 足迹 / 物品', heat: '🔥 热度 / 状态', timer: '⏱️ 倒计时 / 时间' };
+        const titles = { bond: '❤️ 羁绊 / 关系', foot: '📍 足迹 / 物品', heat: '🔥 热度 / 状态', timer: '⏱️ 倒计时 / 时间', rules: '⚡ 事件规则 / 阈值触发器' };
         let html = `<div class="mari-game-pop-head"><span>${titles[popKind] || ''}</span><button data-g="closepop">✕</button></div>`;
         if (widgets.length && R.renderWidget) {
-            html += widgets.map(w => R.renderWidget(w)).join('');
+            html += widgets.map(w => R.renderWidget(w, state)).join('');
             // timer 控件里的 data-timer-id 在弹层里不会被 ui.js 的 paintTimers 命中（它只管 hudRoot），补上 data-gtimer 文本刷新
             if (popKind === 'timer') {
                 html = html.replace(/data-timer-id="([^"]*)"/g, 'data-timer-id="$1" data-gtimer="$1"');
@@ -760,6 +840,11 @@ export function createGameUI(handlers) {
         }
         els.pop.innerHTML = html;
         els.pop.hidden = false;
+        const popHead = els.pop.querySelector('.mari-game-pop-head');
+        if (popHead) {
+            const api = makeDraggable(popHead, els.pop, 'mari.winpos.gamepop');
+            api.restore();
+        }
         const closeBtn = els.pop.querySelector('[data-g="closepop"]');
         if (closeBtn) closeBtn.addEventListener('click', () => closePop(), { once: true });
     }
@@ -824,7 +909,7 @@ export function createGameUI(handlers) {
             title = '🎒 背包与物品';
             const widgets = visibleWidgets(state);
             const bagWidgets = widgets.filter(w => w && (w.type === 'inventory_grid' || w.type === 'list'));
-            if (bagWidgets.length && R.renderWidget) html += bagWidgets.map(w => R.renderWidget(w)).join('');
+            if (bagWidgets.length && R.renderWidget) html += bagWidgets.map(w => R.renderWidget(w, state)).join('');
             const inv = (state && state.inventory) || null;
             if (Array.isArray(inv) && inv.length) {
                 html += `<div class="mari-game-pop-list">${inv.map(it => `<div class="mari-game-pop-row"><b>${esc(typeof it === 'string' ? it : (it.name || it.item || JSON.stringify(it)))}</b>${it && it.qty != null ? `<span>×${esc(it.qty)}</span>` : ''}</div>`).join('')}</div>`;
@@ -859,6 +944,7 @@ export function createGameUI(handlers) {
         els.mtitle.textContent = title;
         els.mbody.innerHTML = html;
         els.modal.hidden = false;
+        if (modalDrag) modalDrag.restore();
     }
     function closeModal() {
         modalKind = '';
@@ -871,6 +957,11 @@ export function createGameUI(handlers) {
         lastState = state || null;
         if (!root) return;
         const st = lastState;
+        if (els.input) {
+            els.input.placeholder = (st && st.mode === 'roleplay')
+                ? '输入你要做的事 / 要说的话，角色按地图感知立刻回应…'
+                : '也可以直接输入你要做的事 / 要说的话，回车发送…';
+        }
         renderPills(st);
         renderMapBox(st);
         syncTimers(st);
@@ -888,7 +979,10 @@ export function createGameUI(handlers) {
         renderNarr();
         renderProgress();
         renderChoices();
-        if (els.gen) els.gen.hidden = !generating;
+        if (els.gen) {
+            els.gen.hidden = !generating;
+            els.gen.textContent = isRoleplayMode() ? '角色正在回应…' : '主持人正在写…';
+        }
         const ib = root.querySelector('[data-g="interrupt"]');
         if (ib) ib.hidden = !generating;
     }

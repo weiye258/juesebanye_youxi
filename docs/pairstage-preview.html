@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>简易版双人姿势舞台预览</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0b0912; color: #f4edf7; font-family: system-ui, "Microsoft YaHei", sans-serif; }
+  .page { width: 980px; margin: 0 auto; padding: 22px 24px 26px; }
+  h1 { margin: 0 0 4px; font-size: 20px; color: #ffd0e2; letter-spacing: .5px; }
+  .sub { margin: 0 0 16px; font-size: 12px; opacity: .62; }
+  .hero { width: 420px; margin: 0 auto 20px; border-radius: 16px; border: 1px solid rgba(255,138,181,.32); background: rgba(15,12,24,.92); padding: 8px 9px 7px; box-shadow: 0 16px 48px rgba(0,0,0,.55); }
+  .hero .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 7px; }
+  .hero .head b { font-size: 13px; color: #ffd0e2; }
+  .hero .head span { font-size: 10px; opacity: .62; flex: 1; text-align: right; }
+  .hero .head button { width: 24px; height: 22px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); color: #fff; font-size: 12px; }
+  .canvas-wrap { width: 100%; height: 230px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,.08); background: #120f1d; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .foot { display: flex; align-items: center; gap: 6px; padding: 6px 3px 1px; font-size: 11px; }
+  .foot select { flex: 1; background: rgba(16,16,24,.9); color: #ffd0e2; border: 1px solid rgba(255,138,181,.32); border-radius: 7px; padding: 4px 6px; font-size: 11px; }
+  .foot em { font-style: normal; opacity: .55; font-size: 10px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .cell { border-radius: 13px; border: 1px solid rgba(255,255,255,.1); background: rgba(16,13,25,.9); overflow: hidden; }
+  .cell .canvas-wrap { height: 132px; border: none; border-radius: 0; }
+  .cell .label { padding: 6px 9px 7px; font-size: 11px; color: #ffd0e2; }
+  .cell .label small { float: right; opacity: .45; font-size: 9px; font-weight: 400; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>🎎 简易版双人姿势舞台 · 双人物理模拟</h1>
+  <p class="sub">纯 Canvas 画的小人舞台，不加载模型；9 个静态姿势 + 6 个双人运动（动态循环），底部下拉随时切换。</p>
+  <div class="hero">
+    <div class="head">
+      <b>🎎 双人姿势 · 双人物理模拟</b>
+      <span id="sub">峰儿 × 王秀兰 · 站立拥抱</span>
+      <button title="放大 / 还原">⛶</button>
+    </div>
+    <div class="canvas-wrap"><canvas id="heroCanvas"></canvas></div>
+    <div class="foot">
+      <select id="poseSel"></select>
+      <em>简易 2D</em>
+    </div>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+<script type="module">
+import { PAIR_POSES, mountPairStage } from '../src/pairstage.js';
+const hero = document.getElementById('heroCanvas');
+const sel = document.getElementById('poseSel');
+sel.innerHTML = `<optgroup label="静态姿势">${PAIR_POSES.filter(p => !p.motion).map(p => `<option value="${p.key}">${p.name}</option>`).join('')}</optgroup><optgroup label="双人运动（动态循环）">${PAIR_POSES.filter(p => p.motion).map(p => `<option value="${p.key}">${p.name}</option>`).join('')}</optgroup>`;
+const ctrl = mountPairStage(hero, { pose: 'standing_holding' });
+const sub = document.getElementById('sub');
+sel.addEventListener('change', () => {
+  const p = PAIR_POSES.find(x => x.key === sel.value);
+  ctrl.setPose(sel.value);
+  sub.textContent = `峰儿 × 王秀兰 · ${p ? p.name : sel.value}`;
+});
+const grid = document.getElementById('grid');
+for (const p of PAIR_POSES) {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  cell.innerHTML = `<div class="canvas-wrap"><canvas></canvas></div><div class="label">${p.name}${p.motion ? ' <span style="color:#ff9ec4;font-size:9px">· 动态</span>' : ''}<small>${p.key}</small></div>`;
+  grid.appendChild(cell);
+  mountPairStage(cell.querySelector('canvas'), { pose: p.key });
+}
+</script>
+</body>
+</html>

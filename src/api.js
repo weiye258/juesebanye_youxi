@@ -16,20 +16,34 @@ export const api = {
     async state(chatId) {
         return request('GET', `/state?chatId=${encodeURIComponent(chatId)}`);
     },
+    async existingWidgets() {
+        // 单独请求、不触发 request() 的「404 自动切本地引擎」：旧版服务端插件还没重启时这个接口不存在，应安静返回空。
+        if (remoteMissing || forceLocalMode()) {
+            try { const r = await localRequest('GET', '/widgets/existing'); return (r && r.ok) ? r : { ok: true, widgets: [] }; }
+            catch (_) { return { ok: true, widgets: [] }; }
+        }
+        try {
+            const res = await fetch(`${BASE}/widgets/existing`, { method: 'GET' });
+            const ct = String(res.headers.get('content-type') || '');
+            if (!res.ok || !/json/i.test(ct)) return { ok: true, widgets: [] };
+            const data = await res.json();
+            return data && data.ok ? data : { ok: true, widgets: [] };
+        } catch (_) { return { ok: true, widgets: [] }; }
+    },
     async syncRoster(chatId, roster) {
         return request('POST', '/roster/sync', Object.assign({ chatId }, roster || {}));
     },
     async mode(chatId, mode) {
         return request('POST', '/mode', { chatId, mode });
     },
-    async prepare(chatId) {
-        return request('POST', '/turn/prepare', { chatId });
+    async prepare(chatId, extra = {}) {
+        return request('POST', '/turn/prepare', Object.assign({ chatId }, extra || {}));
     },
-    async prompt(chatId, part = 'both') {
-        return request('POST', '/prompt', { chatId, part });
+    async prompt(chatId, part = 'both', extra = {}) {
+        return request('POST', '/prompt', Object.assign({ chatId, part }, extra || {}));
     },
-    async process(chatId, text) {
-        return request('POST', '/turn/process', { chatId, text });
+    async process(chatId, text, extra = {}) {
+        return request('POST', '/turn/process', Object.assign({ chatId, text }, extra || {}));
     },
     async turnSnapshot(chatId, key) {
         return request('POST', '/turn/snapshot', { chatId, key });

@@ -55,10 +55,10 @@ function buildCustomHudTemplate(picked, playerName) {
     const player = playerName || '你';
     const stats = [{ name: player, value: 50 }, ...picked.map(c => ({ name: c.name, value: 50 }))];
     return [
-        { id: 'bond', type: 'stat_block', label: '默契值', icon: '💗', position: 'hud_left', accent: '#e05a8a', config: { stats, valueHints: { stage: '陌生 | 暧昧 | 亲近' } } },
-        { id: 'timer', type: 'timer', label: '下次转头倒计时', icon: '⏳', position: 'hud_left', accent: '#f59e0b', config: { seconds: 0, running: false } },
-        { id: 'risk', type: 'gauge', label: '暴露风险值', icon: '⚠️', position: 'hud_right', accent: '#ef4444', config: { startingValue: 10, value: 10, max: 100, dangerBelow: 20 } },
-        { id: 'clues', type: 'list', label: '线索', icon: '📜', position: 'hud_right', accent: '#a78bfa', config: { items: [] } },
+        { id: 'bond', type: 'stat_block', label: '默契值', icon: '💗', position: 'hud_left', accent: '#e05a8a', prompt: '角色间默契 / 好感的统一数值块：每次亲密互动、配合或冲突后，按剧情给相关角色 ±1~10；玩家做出试探或越界举动时重点更新，用 [widget: bond, stat: "名字", value: 新值] 写回。', config: { stats, valueHints: { stage: '陌生 | 暧昧 | 亲近' } } },
+        { id: 'timer', type: 'timer', label: '下次转头倒计时', icon: '⏳', position: 'hud_left', accent: '#f59e0b', prompt: '被打断 / 被撞见的倒计时：剧情进入易暴露场景或有人靠近时，用 [widget: timer, running: true, seconds: N] 开始或重置；归零代表对方到来或撞破，立刻演后果并重置或停下；暂时安全时用 running: false 暂停。', config: { seconds: 0, running: false } },
+        { id: 'risk', type: 'gauge', label: '暴露风险值', icon: '⚠️', position: 'hud_right', accent: '#ef4444', prompt: '暴露 / 失控风险仪表：每次冒险举动、发出声响、逗留或脱身成功按尺度 ±5~20；低于 20 只是紧张，接近或超过 80 时本回合必须写出迫近的危机。', config: { startingValue: 10, value: 10, max: 100, dangerBelow: 20 } },
+        { id: 'clues', type: 'list', label: '线索', icon: '📜', position: 'hud_right', accent: '#a78bfa', prompt: '当前剧情线索清单：发现新线索或把线索关联起来时 add 简短条目，线索被证伪或查清后 remove；最多保留 5 条，优先换掉已经用完的旧线索。', config: { items: [] } },
     ];
 }
 
@@ -77,7 +77,7 @@ function parseCustomHud(text) {
     }
 }
 
-export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWorld, onGenerateWorld, onOpenPresets, toast }) {
+export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWorld, onGenerateWorld, onOpenPresets, getPresetWidgets, savePresetWidgets, onOpenPresetWidgets, toast }) {
     let overlay = null;
     let el = {};
     let state = null;
@@ -86,6 +86,47 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
     let busy = false;
     let polishing = false;
     let generating = false;
+    let presetSaveTimer = null;
+
+    function readPresetWidgets() {
+        let raw = [];
+        try { raw = typeof getPresetWidgets === 'function' ? getPresetWidgets() : []; } catch (_) { raw = []; }
+        if (!Array.isArray(raw)) raw = [];
+        return raw.map((w, i) => {
+            if (!w || typeof w !== 'object') return null;
+            const copy = JSON.parse(JSON.stringify(w));
+            copy.id = String(copy.id || `preset_${i + 1}`);
+            copy.enabled = false; // 每次打开向导都默认不勾选：这次创建要加入哪些控件只在向导里选
+            copy.prompt = String(copy.prompt || '').slice(0, 2000);
+            return copy;
+        }).filter(Boolean);
+    }
+    function selectedPresets() {
+        return ((state && state.presetWidgets) || []).filter(w => w && w.enabled !== false);
+    }
+    function normalizePresetWidgets(list) {
+        return (Array.isArray(list) ? list : []).map((w, i) => {
+            if (!w || typeof w !== 'object') return null;
+            const copy = JSON.parse(JSON.stringify(w));
+            copy.id = String(copy.id || `preset_${i + 1}`);
+            copy.enabled = copy.enabled !== false;
+            copy.prompt = String(copy.prompt || '').slice(0, 2000);
+            return copy;
+        }).filter(Boolean);
+    }
+    async function persistPresetWidgetsNow() {
+        if (presetSaveTimer) { clearTimeout(presetSaveTimer); presetSaveTimer = null; }
+        if (!state || typeof savePresetWidgets !== 'function') return;
+        try { await savePresetWidgets(normalizePresetWidgets(state.presetWidgets || [])); } catch (_) { /* ignore */ }
+    }
+    function schedulePresetWidgetsSave() {
+        if (presetSaveTimer) clearTimeout(presetSaveTimer);
+        presetSaveTimer = setTimeout(() => {
+            presetSaveTimer = null;
+            if (typeof savePresetWidgets !== 'function' || !state) return;
+            Promise.resolve(savePresetWidgets(normalizePresetWidgets(state.presetWidgets || []))).catch(() => { /* ignore */ });
+        }, 450);
+    }
 
     // 向导卡片可拖动：按住标题栏拖到任意位置，位置记在 localStorage；横竖屏/窗口变化自动夹回屏幕内
     const WIZ_POS_KEY = 'marinara_wizard_pos';
@@ -140,6 +181,7 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                         <div class="mari-wiz-sub" id="mari-wiz-sub"></div>
                     </div>
                     <div class="mari-wiz-head-btns">
+                        <button type="button" class="mari-wiz-presets-btn" data-wiz="preset-widgets-manage" title="预置 HUD 控件库（独立附加设置）：随时新增 / 编辑 / 删除 / 勾选；勾选的控件创建世界时原样加入并拼进生成提示词">🧩 预置控件</button>
                         <button type="button" class="mari-wiz-presets-btn" data-wiz="presets" title="建世界之前就能改发给模型的大段提示词：世界生成、主持规则、尺度准则、台词格式等；默认中文，可改可恢复">🎛 提示词预设</button>
                         <button type="button" class="mari-wiz-x" data-wiz="close" title="关闭">✕</button>
                     </div>
@@ -216,22 +258,100 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                 render();
             }
             else if (act === 'presets') { if (onOpenPresets) onOpenPresets(); }
+            else if (act === 'preset-widgets-manage') {
+                await persistPresetWidgetsNow();
+                if (onOpenPresetWidgets) await onOpenPresetWidgets();
+                if (state) {
+                    const prev = state.presetWidgets || [];
+                    const prevById = new Map(prev.map(w => [String(w.id), w]));
+                    // 关掉管理器后重新读取预置库（可能新增/删除了控件），但保留本次向导里已经勾选的项
+                    state.presetWidgets = readPresetWidgets().map(w => {
+                        const old = prevById.get(String(w.id));
+                        if (old) w.enabled = old.enabled !== false;
+                        return w;
+                    });
+                    render();
+                }
+            }
             else if (act === 'prev') { if (state.step > 0 && !busy && !polishing && !generating) { state.step--; render(); } }
             else if (act === 'next') await next();
         });
 
         const onInput = e => {
+            const pwp = e.target && e.target.dataset && e.target.dataset.wizPresetPrompt;
+            if (pwp != null && state) {
+                const list = state.presetWidgets || [];
+                const w = list[Number(pwp)];
+                if (w) {
+                    w.prompt = String(e.target.value || '').slice(0, 2000);
+                    schedulePresetWidgetsSave();
+                }
+                return;
+            }
+            const wp = e.target && e.target.dataset && e.target.dataset.wizWidgetPrompt;
+            if (wp != null && state) {
+                const gw = wizardWidgets();
+                const w = gw.list[Number(wp)];
+                if (w) {
+                    w.prompt = String(e.target.value || '').slice(0, 2000);
+                    if (gw.source === 'custom') {
+                        try { state.customHudText = JSON.stringify(gw.list, null, 2); } catch (_) { /* ignore */ }
+                    } else {
+                        // 如果改到的是预置控件，同步回预置库（同一份数据，不东一块西一块）
+                        const preset = (state.presetWidgets || []).find(p => String(p.id) === String(w.id));
+                        if (preset) { preset.prompt = w.prompt; schedulePresetWidgetsSave(); }
+                    }
+                }
+                return;
+            }
             const k = e.target && e.target.dataset && e.target.dataset.wizField;
             if (k && state) state[k] = e.target.value;
         };
         overlay.addEventListener('input', onInput);
-        overlay.addEventListener('change', onInput);
-        overlay.addEventListener('change', e => {
+        overlay.addEventListener('change', async e => {
+            const pt = e.target && e.target.dataset && e.target.dataset.wizPresetToggle;
+            if (pt != null && state) {
+                const list = state.presetWidgets || [];
+                const w = list[Number(pt)];
+                if (w) {
+                    w.enabled = !!e.target.checked;
+                    // 事件规则依赖家庭户型图：勾选规则时自动带上地图；取消地图时同步取消规则
+                    if (w.type === 'rules' && w.enabled) {
+                        const mapP = list.find(x => x && x.type === 'homemap');
+                        if (!mapP) {
+                            w.enabled = false;
+                            if (toast) toast('预置 HUD 控件库里缺少「🏠 HUD 家庭户型图」控件；事件规则需要地图才能加入');
+                        } else if (mapP.enabled === false) {
+                            mapP.enabled = true;
+                            if (toast) toast('事件规则依赖家庭户型图，已同时勾选 HUD 家庭户型图');
+                        }
+                    } else if (w.type === 'homemap' && !w.enabled) {
+                        const ruleP = list.find(x => x && x.type === 'rules' && x.enabled !== false);
+                        if (ruleP) {
+                            ruleP.enabled = false;
+                            if (toast) toast('事件规则依赖家庭户型图，已同时取消事件规则');
+                        }
+                    }
+                    // 改了预置勾选，丢弃上一次生成结果里夹带的 HUD 控件，避免把旧生成控件和这次勾选混在一起；
+                    // 其他世界蓝图（地图 / NPC / 任务等）保留，重新生成时会按新勾选再生成一次 HUD。
+                    if (state.worldgen) {
+                        if (state.worldgen.blueprint && typeof state.worldgen.blueprint === 'object') state.worldgen.blueprint.hudWidgets = [];
+                        if (Array.isArray(state.worldgen.hudWidgets)) state.worldgen.hudWidgets = [];
+                    }
+                    state.genPresetIds = [];
+                    await persistPresetWidgetsNow();
+                    render();
+                }
+                return;
+            }
             const k = e.target && e.target.dataset && e.target.dataset.wizCheck;
-            if (!k || !state) return;
-            state[k] = !!e.target.checked;
-            // 勾选「自定义 HUD」要立刻露出模板按钮和 JSON 输入框；其它开关也要刷新提示文案
-            if (k === 'customHud' || k === 'autoGenWorld') render();
+            if (k && state) {
+                state[k] = !!e.target.checked;
+                // 勾选「自定义 HUD」要立刻露出模板按钮和 JSON 输入框；其它开关也要刷新提示文案
+                if (k === 'customHud' || k === 'autoGenWorld') render();
+                return;
+            }
+            onInput(e);
         });
     }
 
@@ -249,6 +369,127 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
         return list;
     }
 
+    // 合并预置控件和 AI 生成的其他控件：预置控件排在前面、保持同一对象引用（改提示词能同步回预置库），AI 只补充 id 不冲突的控件。
+    function mergeWizardWidgets(presets, extra, max = 12) {
+        const out = [];
+        const ids = new Set();
+        for (const w of (Array.isArray(presets) ? presets : [])) {
+            if (!w || typeof w !== 'object') continue;
+            const id = String(w.id || '').trim();
+            if (!id || ids.has(id)) continue;
+            out.push(w);
+            ids.add(id);
+        }
+        for (const w of (Array.isArray(extra) ? extra : [])) {
+            if (!w || typeof w !== 'object') continue;
+            const id = String(w.id || '').trim();
+            if (!id || ids.has(id)) continue;
+            out.push(w);
+            ids.add(id);
+            if (out.length >= max) break;
+        }
+        return out.slice(0, Math.max(max, (Array.isArray(presets) ? presets.length : 0)));
+    }
+
+    // ── 本次创建会带上的 HUD 控件：预置勾选 + AI 生成 / 自定义 JSON；直接展示内容 + 提示词，创建前可看可改 ──
+    function bindRuleMap(list) {
+        const arr = Array.isArray(list) ? list : [];
+        const ruleW = arr.find(w => w && w.type === 'rules');
+        const mapW = arr.find(w => w && w.type === 'homemap');
+        if (ruleW && mapW && !String(ruleW.mapWidgetId != null ? ruleW.mapWidgetId : ((ruleW.config && ruleW.config.mapWidgetId) || '')).trim()) {
+            ruleW.mapWidgetId = String(mapW.id || '');
+            if (ruleW.config && typeof ruleW.config === 'object') ruleW.config.mapWidgetId = ruleW.mapWidgetId;
+        }
+        return arr;
+    }
+    function wizardWidgets() {
+        if (!state || state.mode === 'conversation') return { source: '', list: [] };
+        if (state.customHud) {
+            const ph = parseCustomHud(state.customHudText);
+            return { source: 'custom', list: ph.ok ? bindRuleMap(ph.widgets) : [], error: ph.ok ? '' : ph.error };
+        }
+        const presets = selectedPresets();
+        let generated = state.worldgen ? (genParts(state.worldgen).widgets || []) : [];
+        // 生成时带上的预置控件在生成结果里会回显一份；如果之后取消勾选，就把它从 AI 结果里剔除，保证“不选就不加”。
+        const genPresetIds = new Set(state.genPresetIds || []);
+        if (genPresetIds.size) generated = generated.filter(w => !genPresetIds.has(String(w && w.id)));
+        const list = bindRuleMap(mergeWizardWidgets(presets, generated, Math.max(4, presets.length)));
+        const source = state.worldgen ? 'generated' : (presets.length ? 'preset' : '');
+        return { source, list, hasPresets: presets.length > 0 };
+    }
+
+    function widgetBriefZh(w) {
+        const t = String(w && w.type || '');
+        const cfg = (w && w.config && typeof w.config === 'object') ? w.config : {};
+        const pick = (...ks) => { for (const k of ks) { if (w && w[k] != null && w[k] !== '') return w[k]; if (cfg[k] != null && cfg[k] !== '') return cfg[k]; } return null; };
+        const typeZh = { progress_bar: '进度条', gauge: '仪表', relationship_meter: '关系条', counter: '计数器', stat_block: '数值块', list: '清单', inventory_grid: '背包', timer: '倒计时', homemap: '家庭户型图', nodemap: '节点地图', rules: '事件规则' }[t] || t;
+        if (t === 'timer') { const s = Number(pick('seconds')) || 0; return `倒计时 · ${s} 秒${pick('running') ? ' · 正在倒数' : ''}`; }
+        if (t === 'counter') return `计数器 · 当前 ${pick('count') ?? 0}`;
+        if (t === 'progress_bar' || t === 'gauge' || t === 'relationship_meter') return `${typeZh} · ${pick('value') ?? pick('startingValue') ?? 0}/${pick('max') ?? 100}`;
+        if (t === 'stat_block') { const st = pick('stats') || (w && w.stats) || []; return `数值块 · ${(st || []).map(x => `${x.name} ${x.value}`).join(' / ') || '（空）'}`; }
+        if (t === 'list') { const it = pick('items') || (w && w.items) || []; return `清单 · ${(it || []).length} 条`; }
+        if (t === 'inventory_grid') { const ct = pick('contents') || (w && w.contents) || []; return `背包 · ${(ct || []).length} 件`; }
+        return typeZh;
+    }
+
+    function widgetReviewHtml(opts = {}) {
+        const gw = wizardWidgets();
+        const hdr = `<div class="mari-wiz-hud-review-title">🧩 本次会创建的 HUD 控件（内容 + 生成逻辑）</div>`;
+        if (gw.error) return `${hdr}<div class="mari-wiz-hint">自定义 HUD JSON 格式有误：${esc(gw.error)}</div>`;
+        if (gw.source === 'preset' && opts.noPresetOnly) return '';
+        if (!gw.list.length) {
+            return `${hdr}<div class="mari-wiz-hint">当前没有 HUD 控件：可以在上面「预置 HUD 控件」里勾选并修改要加入的控件，或点「✨ 一键生成完整世界」让 AI 按题材设计；生成后这里会列出每个控件的标题、当前值和提示词（生成 / 运行逻辑），可以直接改。</div>`;
+        }
+        let sub;
+        if (gw.source === 'custom') sub = '来自下面「我自己定 HUD 控件」JSON；改提示词会同步回 JSON。每个控件的提示词 = 它的生成 / 运行逻辑，创建后开局和每回合都会发给主持人。';
+        else if (gw.source === 'preset') sub = '来自上面勾选的预置 HUD 控件；每条提示词就是它的生成 / 运行逻辑，直接改会同步回预置控件库，创建时原样加入新世界。开局和之后每回合都会发给主持人。';
+        else if (gw.hasPresets) sub = '命中的预置控件原样保留（排在最前，改提示词会同步回预置控件库）+ AI 按题材补充的其他控件；模型只能补充其他控件，不能改名 / 改数值 / 重写预置控件。创建时按下面这份列表加入。';
+        else sub = '模型本次生成的结果：每条提示词就是它为什么这样设计 / 怎么运行；直接改会随新会话一起保存，开局和之后每回合都会发给主持人。';
+        const presetIds = new Set(((state && state.presetWidgets) || []).map(p => String(p && p.id)));
+        const rows = gw.list.map((w, i) => {
+            const isPresetRow = opts.presetManaged && gw.source !== 'custom' && presetIds.has(String(w.id));
+            const promptBody = isPresetRow
+                ? `<div class="mari-wiz-hint">生成逻辑：${esc(String(w.prompt || '').trim() || '（空，可在上面「预置 HUD 控件」里补）')} <em>（预置控件：在上面「预置 HUD 控件」里修改，这里同步显示）</em></div>`
+                : `<textarea rows="2" data-wiz-widget-prompt="${i}" placeholder="写这个控件的生成 / 运行逻辑：它代表什么、什么时候更新、归零 / 危险 / 达到阈值会触发什么剧情">${esc(w.prompt || '')}</textarea>`;
+            return `
+            <div class="mari-wiz-hud-item">
+                <div class="mari-wiz-hud-head">
+                    <b>${esc((w.icon || '') + ' ' + (w.label || w.id || `控件${i + 1}`))}</b>
+                    <em>${esc(widgetBriefZh(w))}${isPresetRow ? ' · 预置控件' : ''}</em>
+                </div>
+                ${promptBody}
+            </div>`;
+        }).join('');
+        return `${hdr}<div class="mari-wiz-hint">${esc(sub)}</div><div class="mari-wiz-hud-list">${rows}</div>`;
+    }
+
+    // ── 🧩 预置 HUD 控件（独立附加设置）：创建世界前就能勾选 / 查看 / 修改生成逻辑，随时增删改 ──
+    function presetWidgetsSectionHtml() {
+        const list = (state && state.presetWidgets) || [];
+        const selectedCount = list.filter(w => w.enabled !== false).length;
+        const rows = list.map((w, i) => {
+            const on = w.enabled !== false;
+            const prompt = String(w.prompt || '');
+            return `<div class="mari-wiz-preset-row ${on ? 'on' : ''}">
+                <label class="mari-wiz-preset-check">
+                    <input type="checkbox" data-wiz-preset-toggle="${i}" ${on ? 'checked' : ''}>
+                    <b>${esc((w.icon || '') + ' ' + (w.label || w.id))}</b>
+                    <em>${esc(widgetBriefZh(w))}${on ? ' · 加入' : ' · 不加入'}</em>
+                </label>
+                <textarea rows="2" data-wiz-preset-prompt="${i}" placeholder="这个控件的生成 / 运行逻辑：它代表什么、什么时候更新、归零 / 危险 / 达到阈值会触发什么剧情">${esc(prompt)}</textarea>
+            </div>`;
+        }).join('');
+        return `<div class="mari-wiz-polish mari-wiz-preset-widgets">
+            <div class="mari-wiz-hud-review-title">🧩 预置 HUD 控件（在这里勾选这次创建要加入哪些 · 已勾选 ${selectedCount} / ${list.length}）</div>
+            <div class="mari-wiz-polish-row">
+                <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="preset-widgets-manage" title="打开预置控件管理器：新增 / 编辑 / 删除预置控件（和设置页是同一份）">＋ 新增 / 编辑 / 删除预置控件…</button>
+            </div>
+            <div class="mari-wiz-hint">勾选 = 创建世界时把这个控件整份（含它的标题 / 数值 / prompt 生成逻辑）拼进世界生成提示词并原样加入新世界；不勾选或删除的不会出现。这里改的文字会立即保存到插件设置里的预置控件库，和设置页、管理器始终是同一份。</div>
+            ${list.length ? `<div class="mari-wiz-preset-list">${rows}</div>` : '<div class="mari-wiz-hint">还没有预置控件。点上面的按钮添加一个（例如倒计时），写好生成逻辑并勾选；不想要就在管理器里删除或取消勾选。</div>'}
+            ${state.customHud ? '<div class="mari-wiz-hint">注意：你勾了下面的「我自己定 HUD 控件」JSON，创建时会改用那份 JSON，忽略这里的预置勾选。</div>' : ''}
+        </div>`;
+    }
+
     function open() {
         if (!overlay) build();
         chars = [];
@@ -260,6 +501,8 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
             heat: 'adult', extra: '', polishMsg: '', polishErr: '', genMsg: '', genErr: '',
             worldgen: null, diceEnabled: false, autoGenWorld: true,
             customHud: false, customHudText: '',
+            presetWidgets: readPresetWidgets(),
+            genPresetIds: [],
         };
         busy = false;
         polishing = false;
@@ -299,6 +542,9 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
         state.genErr = '';
         state.genMsg = '';
         let customHudWidgets;
+        let replaceHud = false;
+        state.genPresetIds = [];
+        await persistPresetWidgetsNow();
         if (state.customHud) {
             const parsed = parseCustomHud(state.customHudText);
             if (!parsed.ok) {
@@ -308,6 +554,13 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                 return;
             }
             customHudWidgets = parsed.widgets;
+            replaceHud = true;
+        } else {
+            const pickedPresets = selectedPresets();
+            if (pickedPresets.length) {
+                customHudWidgets = bindRuleMap(pickedPresets.map(w => JSON.parse(JSON.stringify(w))));
+                state.genPresetIds = pickedPresets.map(w => String(w.id));
+            }
         }
         render();
         try {
@@ -323,6 +576,7 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                 playerName: state.playerName.trim(),
                 avatars: state.avatars.slice(),
                 customHudWidgets,
+                replaceHud,
             });
             state.worldgen = data;
             if (!state.worldName.trim()) {
@@ -463,14 +717,17 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                     ${state.polishErr ? `<div class="mari-wiz-polish-err">${esc(state.polishErr)}</div>` : ''}
                     ${state.polishMsg ? `<div class="mari-wiz-polish-msg">${esc(state.polishMsg)}</div>` : ''}
                 </div>
+                <div class="mari-wiz-polish mari-wiz-hud-review">
+                    ${presetWidgetsSectionHtml()}
+                </div>
                 <div class="mari-wiz-polish">
-                    <label class="mari-wiz-field"><input type="checkbox" data-wiz-check="customHud" ${state.customHud ? 'checked' : ''}> 我自己定 HUD 控件（勾上后不用 AI 设计，用下面的 JSON 当开局控件；对应 Marinara 的「Custom HUD」）</label>
+                    <label class="mari-wiz-field"><input type="checkbox" data-wiz-check="customHud" ${state.customHud ? 'checked' : ''}> 我自己定 HUD 控件（勾上后不用 AI 设计，也不用上面的预置勾选，只用下面的 JSON 当开局控件；对应 Marinara 的「Custom HUD」）</label>
                     ${state.customHud ? `
                         <div class="mari-wiz-polish-row">
                             <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="hud-template">按已选角色生成一份模板</button>
                         </div>
-                        <textarea rows="10" class="mari-wiz-hud-json" data-wiz-field="customHudText" spellcheck="false" placeholder='[{"id":"bond","type":"stat_block","label":"默契值","icon":"💗","position":"hud_left","config":{"stats":[{"name":"你","value":50}]}}]'>${esc(state.customHudText)}</textarea>
-                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。生成后还能在 HUD 上点 ✎ 直接改。创建后也可以随时在面板「设置 → HUD 控件」里勾选要显示哪些、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
+                        <textarea rows="10" class="mari-wiz-hud-json" data-wiz-field="customHudText" spellcheck="false" placeholder='[{"id":"widget_id","type":"timer","label":"控件标题","icon":"⏳","position":"hud_left","prompt":"这个控件的生成 / 运行逻辑：何时更新、归零会发生什么","config":{"seconds":0,"running":false}}]'>${esc(state.customHudText)}</textarea>
+                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。每个控件里的 <b>prompt</b> 就是这个控件的生成 / 运行提示词：开局前可在开始画面点「🧩 HUD 控件提示词」查看和修改，开局后每回合也会随控件发给主持人。生成后还能在 HUD 上点 ✎ 改；创建后也可以随时在面板「设置 → HUD 控件」里勾选、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
                     ` : ''}
                 </div>`;
         }
@@ -499,13 +756,16 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
             rows.push(['世界', `${state.worldName.trim() || '（同名）'} · ${state.genre} · ${state.tone} · ${state.difficulty} · ${state.language}`]);
             rows.push(['色色尺度', HEAT_LABEL[state.heat] || state.heat]);
             if (state.overview.trim()) rows.push(['世界概述', state.overview.trim()]);
+            const gw = wizardWidgets();
             if (state.worldgen) {
                 const gp = genParts(state.worldgen);
                 rows.push(['世界蓝图', `地图 ${gp.regions.length} 地点（${gp.regions.map(r => r.name).join('、')}）`]);
                 rows.push(['开局人物', gp.npcs.length ? gp.npcs.map(n => `${n.name}${n.role ? `(${n.role})` : ''}`).join('、') : '无']);
-                rows.push(['HUD 控件', gp.widgets.length ? gp.widgets.map(gp.widgetLabel).join('、') : '无']);
+                rows.push(['HUD 控件', gw.list.length ? gw.list.map(w => `${w.icon || ''}${w.label || w.id}`).join('、') : '无']);
                 rows.push(['任务 / 时钟', `任务 ${gp.quests.length} 条（${gp.quests.map(gp.questTitle).join('、') || '无'}）· 压力时钟 ${gp.clocks.length} 个`]);
                 rows.push(['暗线 / 势力', `主线弧 ${state.worldgen.storyArc ? '有' : '无'} · 反转 ${(state.worldgen.plotTwists || []).length} 条 · 势力 ${gp.factions.length} 个 · 队伍弧线 ${(state.worldgen.partyArcs || []).length} 条`]);
+            } else {
+                rows.push(['HUD 控件', gw.list.length ? gw.list.map(w => `${w.icon || ''}${w.label || w.id}`).join('、') : '无（不勾选预置控件则创建时按 AI / 无控件处理）']);
             }
             if (state.customHud) {
                 const ph = parseCustomHud(state.customHudText);
@@ -525,7 +785,7 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                 ${rows.map(([k, v]) => `<div class="mari-wiz-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
             </div>
             ${state.mode === 'game' && !state.worldgen ? `<label class="mari-wiz-field"><input type="checkbox" data-wiz-check="autoGenWorld" ${state.autoGenWorld ? 'checked' : ''}> 创建时自动生成世界蓝图（Marinara 原版流程：地图 / HUD 控件 / 任务 / 时钟 / NPC）</label>` : ''}
-            <div class="mari-wiz-hint">点右下角「创建并开局」，会在酒馆里${sel.length > 1 ? '新建一个群聊并打开' : '为这个角色新建聊天并打开'}，同时把 Marinara 的 ${esc(modeInfo.label)}状态挂上去。${state.mode === 'game' && !state.worldgen && state.autoGenWorld ? '创建前会先调用酒馆当前模型生成世界蓝图，需要等几十秒。' : ''}</div>`;
+            <div class="mari-wiz-hint">点右下角「创建并开局」，会在酒馆里${sel.length > 1 ? '新建一个群聊并打开' : '为这个角色新建聊天并打开'}，同时把 Marinara 的 ${esc(modeInfo.label)}状态挂上去。${state.mode === 'game' && !state.worldgen && state.autoGenWorld ? '创建前会先调用酒馆当前模型生成世界蓝图，需要等几十秒；生成完会停在这里让你看控件和提示词，确认后再点一次「创建并开局」。' : ''}</div>`;
     }
 
     async function next() {
@@ -550,6 +810,10 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
                 setErr('自动生成世界蓝图失败（见「世界」步骤里的错误信息）。再点一次「创建并开局」可重试；也可以取消勾选上面的自动生成，直接创建后在「世界」面板里补生成。');
                 return;
             }
+            // 生成完先停住：确认页核对世界与控件名单，再点一次「创建并开局」
+            state.genMsg = (state.genMsg || '') + ' 已停在确认页：确认无误后再点一次「创建并开局」。';
+            render();
+            return;
         }
         // submit
         busy = true;
@@ -557,6 +821,7 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
         el.next.textContent = '创建中…';
         setErr('');
         try {
+            await persistPresetWidgetsNow();
             const payload = buildPayload();
             await onCreate(payload);
             busy = false;
@@ -595,9 +860,18 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
             if (!state.worldName.trim() && (gen.worldName || gen.name)) world.name = String(gen.worldName || gen.name).slice(0, 120);
             if (!world.overview && gen.worldOverview) world.overview = String(gen.worldOverview).slice(0, 4000);
         }
+        // 本次创建最终带上的 HUD 控件：自定义 JSON 覆盖；否则 = 勾选的预置控件（原样，排前）+ AI 生成的其他控件（去重）。
+        const gwFinal = wizardWidgets();
         if (state.customHud) {
-            const ph = parseCustomHud(state.customHudText);
-            if (ph.ok) world.hudWidgets = ph.widgets;
+            if (gwFinal.source === 'custom' && !gwFinal.error && gwFinal.list.length) world.hudWidgets = gwFinal.list;
+        } else {
+            // 只要生成过世界或动过预置勾选，就按“当前勾选预置 + AI 其他”的最终列表覆盖（哪怕为空），
+            // 避免用户取消勾选 / 删除预置后，生成结果里回显的旧控件又被 blueprint 带回来。
+            const touchedPresets = (state.presetWidgets || []).length || (state.genPresetIds || []).length;
+            if (state.worldgen || touchedPresets) {
+                world.hudWidgets = gwFinal.list;
+                if (world.blueprint && typeof world.blueprint === 'object') world.blueprint.hudWidgets = gwFinal.list;
+            }
         }
         return {
             mode,
