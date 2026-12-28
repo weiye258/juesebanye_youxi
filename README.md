@@ -3,7 +3,7 @@
 SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后端插件运行，缺后端时自动降级到浏览器本地引擎）。
 本目录是原版 `marinara-engine` 扩展的**独立重构副本**：命名空间、设置键、样式与构建均已分离，可与原版并存，但请勿同时启用两个（会挂两套界面）。
 
-## 当前状态（P0 + P1 + P2 + P3）
+## 当前状态（P0 + P1 + P2 + P3 + P4）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -11,7 +11,7 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
 | P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端同源定义并入 P5） | ✅ 前端完成 |
 | P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 拆目录 + barrel；`ui.js` 2397→410 行（子模块在 `src/ui/`）；`gameui.js` 1044→343 行（子模块在 `src/gameui/`，运行态集中在 `gs`） | ✅ |
-| P4 | 全界面按新组件库重排（图标、面板分组、移动端抽屉、可访问性） | ⏳ |
+| P4 | 视觉组件化：Lucide 内联 SVG 图标系统 `src/ui/icons.js`（界面 emoji 全替换，控件数据自身的 `icon` 字段保持任意字符兼容）；a11y 统一 `src/ui/a11y.js`（弹窗焦点陷阱 / Esc 弹窗栈 / 焦点归还）；z-index 阶梯 token（`--yy-z-*`）；面板 8 个 tab 并 3 组（状态 / 剧情 / 系统）；移动端（≤768px）底部抽屉 + 遮罩 + HUD 横向胶囊条；`:focus-visible` 统一焦点环；危险操作统一走 ConfirmDialog；Toast 右上角堆叠 | ✅ |
 | P5 | 后端路由拆分 / 原子写 / 共享引擎同源构建 | ⏳ |
 
 ## 目录
@@ -56,6 +56,8 @@ src/
     render-body.js         内置控件的 HUD 正文渲染（按类型独立函数）
     editor-fields.js       编辑弹窗的类型专属字段 + 户型图窥视点编辑器 DOM 辅助
   ui/                      ★ ui.js 拆出的子模块（P3）
+    icons.js               ★ 图标系统（P4）：Lucide 内联 SVG 注册表 ICONS + icon(name, opts) / hasIcon / ICON_NAMES
+    a11y.js                ★ 可访问性（P4）：trapDialog(root, {onClose, initial, autoFocus}) 焦点陷阱 + Esc 弹窗栈 + 焦点归还
     theme.js               主题控制（<html data-yy-theme>）
     widgets-view.js        renderWidget / renderMap / renderCharCards / renderQuestCard / renderClocks / widgetCollapsed / SPRITE_ALIASES
     hud-view.js            renderHud（面板「HUD」页）
@@ -108,8 +110,8 @@ src/
     render.js              步骤条、各步骤表单、HUD 控件清单 / 预置勾选、确认页摘要
     worldgen.js            一键生成完整世界 / AI 润色世界观
     flow.js                open / close / toggleChar / next / buildPayload
-  styles/tokens.css        ★ 设计变量（三层：基础 / 语义 / 主题）
-  styles/legacy.css        旧样式（待 P4 按组件迁出）
+  styles/tokens.css        ★ 设计变量（三层：基础 / 语义 / 主题；含 --yy-z-* 层级阶梯与 --yy-dur-* 动效 token）
+  styles/legacy.css       旧样式（组件样式逐步迁出；根级浮层的 z-index 已统一引用 --yy-z-*）
   styles/skin.css          ★ 幻夜皮肤层（只覆盖外观属性，不改布局）
   api.js commands.js segments.js rules.js hudmap.js schedule.js pairstage.js
   ui.js gameui.js wizard.js panels.js start.js nextbar.js draggable.js
@@ -137,11 +139,21 @@ style.css                  ★ 构建产物，请勿直接编辑
 ```bash
 npm run build     # 合并样式 → style.css（纯 node 内置模块，无需依赖）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置；含导入导出静态校验）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 45 条；含导入导出静态校验 + 图标注册表校验）
 npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
 改样式的规矩：**只改 `src/styles/*.css`，再 `npm run build`**；颜色一律用 `var(--yy-*)`，不要在业务样式里写死色值。
+
+### P4 约定（图标 / 层级 / 可访问性）
+
+- **图标**：界面图标统一 `import { icon } from './ui/icons.js'`，用 `icon('name', { size, cls })` 生成 24×24 描边 SVG（`currentColor`、`aria-hidden`、`class="yy-ic"`）；未知名降级为 `circle`。新增名字须同时进 `ICONS` 注册表——`tests/icons.test.mjs` 会扫描 `src/**` 里 `icon('…')` 的引用，写错即测试失败。**控件数据自身的 `icon` 字段仍允许任意字符/emoji**（用户数据，不替换），只有界面调试图标走注册表。
+- **层级**：根级浮层只用 `tokens.css` 的 `--yy-z-*`（HUD 60 → 面板 9985 → 游戏 100060 → 弹窗 100xxx → Toast 100450 → 工具栏 2147483000 → 插入弹窗 / 致命错误）；组件内部的局部叠放（地图节点、时间块等）继续用小整数。新增弹层先在这里取档，不写魔数。
+- **弹窗可访问性**：打开的弹窗（含动态创建的）一律 `const untrap = trapDialog(root, { onClose, initial })`，关闭时调 `untrap()`（归还焦点）；Esc 只关当前栈顶，Tab 在弹窗内循环，嵌套弹窗（如面板上再开确认框）自动入栈出栈。手写 `keydown Escape` 的监听不要再加。
+- **移动端**（`max-width: 768px`）：面板是底部抽屉（`#mari-panel:not(.collapsed)` + `#mari-panel-backdrop`，`body.mari-sheet-open` 时隐藏工具栏 / 游戏按钮 / 下一步条），点遮罩、`Esc` 或右上角「−」收起；HUD 左右两栏改为横向滑动胶囊条。窄屏下禁用面板标题栏拖动。
+- **`html { height: 100% }`**（`skin.css` 首行）：酒馆 `style.css` 给 `html` 设了 `translateZ(0)`，窄屏下 `body` 是 `position:fixed`，不撑高 `html` 的话所有 `position:fixed` 浮层（抽屉 / 遮罩 / HUD / 弹窗）的包含块高度会塌成 0。
+- **Toast / 确认框**：`showToast(msg, { kind, duration })` 在 `#mari-toast` 内追加 `.mari-toast-item`（右上角堆叠，最多 4 条，点击可提前关闭）；危险操作不要用 `window.confirm`，统一 `await mariConfirm(title, lines, okText)`（`src/domains/session-ops.js` 导出，自带焦点陷阱）。
+- **焦点环**：`skin.css` 给本扩展容器内的可聚焦元素统一 `:focus-visible` 描边（`--yy-accent` 2px + 2px offset）；表单控件保留自己的光晕。`prefers-reduced-motion` 下抽屉 / Toast 动画关闭。
 
 ## 三套皮肤
 
