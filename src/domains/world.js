@@ -29,7 +29,6 @@ function buildWorldPolishPrompt(input = {}) {
         return `- ${ch.name}${tags ? `（${tags}）` : ''}：${desc || '（无描述）'}`;
     }).join('\n');
     const language = (input.language === '英文' || input.language === 'English') ? 'English' : '中文';
-    const heat = HEAT_GUIDE[input.heat] || HEAT_GUIDE.adult;
     const player = input.playerName || '玩家';
     const draft = String(input.overview || '').trim();
     const extra = String(input.extra || '').trim();

@@ -3,14 +3,14 @@
 SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后端插件运行，缺后端时自动降级到浏览器本地引擎）。
 本目录是原版 `marinara-engine` 扩展的**独立重构副本**：命名空间、设置键、样式与构建均已分离，可与原版并存，但请勿同时启用两个（会挂两套界面）。
 
-## 当前状态（P0 + P1 已完成）
+## 当前状态（P0 + P1 + P2 + P3 前半）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | 独立命名空间（`yanyuantai`）、旧设置一次性迁移、删冗余产物、git 基线 `pre-refactor`、工程化脚手架 | ✅ |
 | P1 | 设计变量 `tokens.css`、三套主题皮肤 `skin.css`、CSS 构建脚本、`core/dom.js` 工具去重、主题设置项 | ✅ |
 | P2 | HUD 控件插件化（registry + `renderBody` 正文渲染 + `editorFields` 声明式表单；后端同源定义并入 P5） | ✅ 前端完成 |
-| P3 | 巨文件拆分（`index.js` / `ui.js` / `schedule.js` / `gameui.js`）+ 状态收敛 | ⏳ |
+| P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~580 行（引导/装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`） | ✅ 进行中（`schedule.js` / `gameui.js` / `hudmap.js` / `ui.js` 待继续） |
 | P4 | 全界面按新组件库重排（图标、面板分组、移动端抽屉、可访问性） | ⏳ |
 | P5 | 后端路由拆分 / 原子写 / 共享引擎同源构建 | ⏳ |
 
@@ -18,9 +18,30 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 
 ```
 manifest.json              扩展清单（display_name: 言渊台 · Marinara 重构版）
-index.js                   入口：酒馆桥接 + 生命周期 + 回合编排（P3 将拆为引导层）
+index.js                   引导 / 装配根（酒馆桥接 + 动态 import 缺失也不崩 + 创建各域 + 事件接线；~580 行）
 src/
-  core/dom.js              DOM 工具（esc / clamp100）
+  state/store.js           ★ 运行期可变状态容器 rt（跨模块共享；原来的顶层 let 全在这里）
+  core/
+    dom.js                 DOM 工具（esc）
+    conflict.js            双实例冲突判定 + 一键停用原版（写入 disabledExtensions）
+    conflict-modal.js      双实例冲突提示弹框（DOM）
+    settings-migrate.js    ★ 设置迁移链：MIGRATIONS[] + applySettingsMigrations(settings,{persist})，
+                           老标记位（roleplayReplyUnlimitedMigrated / presetWidgetsSeeded…）仍识别，
+                           迁移只追加不改旧条目，执行完写 settings.schemaVersion
+    mode.js                hasGameScreenMode(st)（主持/扮演才启用游戏界面）
+  domains/                 ★ 业务域（统一风格：createXxx(deps) 注入依赖 → 返回方法对象；不反向 import index）
+    llm-log.js             createLlmLog({getChatId,getSettings,getUi,getTokenCountAsync,runQuiet})
+                           → quietGenerate / captureFinalRequest / recordLlmLog / estimateTokens / llmLogKind
+    prompts.js             回合提示词模板 + 默认提示词（nextTurnPrompt 等 6 个）
+    tags.js                消息 / 标签兜底工具（stripInjected / messageText / gmGroupNudge /
+                           stripKnownTagsFallback / hasRawExecTags / extractFallbackChoices）
+    world.js               createWorld：润色 / 世界生成 / 控件库导入 / 创建会话
+    preset-lib.js          createPresetLib：预置控件库与提示词预设弹窗、持久化
+    session-ops.js         createSessionOps：模式切换 / 检查点与回退 / 世界与面板写回 / 掷骰 / 清空
+    turns.js               createTurns：开局流程 / 剧情流（下一步·选项·玩家行动·导演指令）/
+                           记录管理 / 下一步栏 / 场景资源自动生成
+    postprocess.js         createPostprocess：提示注入 / 引擎结果回写 / 回复清理 / 失败重试
+    settings-panel.js      createSettingsPanel：总开关 / 启用状态应用 / 设置块绑定
   widgets/                 ★ 控件插件机制（P2）
     registry.js            控件类型注册表（纯函数，可单测）
     builtin.js             13 个内置类型的声明（默认值 / renderBody / editorFields）
@@ -40,6 +61,13 @@ vendor/                    前端本地引擎产物（勿手改）
 style.css                  ★ 构建产物，请勿直接编辑
 ```
 
+### 依赖注入约定（P3）
+
+- 跨模块共享的运行期状态一律 `import { rt } from '../state/store.js'`（`rt.state` / `rt.ui` / `rt.gameUI` / `rt.busy` / `rt.quietDepth` …）。
+- 域模块不 import `index.js`；需要的酒馆桥接与上层函数由 `createXxx(deps)` 注入。
+- 两个域互相调用时（turns ↔ postprocess、world → preset-lib 的通知回调），在 `index.js` 组装处用箭头延迟转发，避免模块求值顺序导致的 TDZ。
+- 新增一次性数据迁移：在 `settings-migrate.js` 的 `MIGRATIONS` 末尾加一条并 `SETTINGS_SCHEMA_VERSION +1`，不改旧条目。
+
 ## 开发
 
 需要 Node ≥ 20（本机在 `C:\Users\admin\AppData\Local\Programs\node-v22.20.0-win-x64`，当前 shell PATH 里没有 `node` 时可直接用全路径）。
@@ -50,7 +78,7 @@ style.css                  ★ 构建产物，请勿直接编辑
 npm run build     # 合并样式 → style.css（纯 node 内置模块，无需依赖）
 npm run watch     # 监听 src/styles/*.css 自动重建
 npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置；含导入导出静态校验）
-npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 18 warning 基线）
+npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 12 warning 基线）
 ```
 
 改样式的规矩：**只改 `src/styles/*.css`，再 `npm run build`**；颜色一律用 `var(--yy-*)`，不要在业务样式里写死色值。

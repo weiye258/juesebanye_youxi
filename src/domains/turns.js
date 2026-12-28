@@ -750,7 +750,6 @@ function maybeAutoAssets(chatId, res, retryCount = 0) {
     }
     assetsBusy.add(chatId);
     (async () => {
-        let again = null;
         try {
             const r = await api.generateAssets(chatId, { bg, maxNpc: retryCount > 0 ? 1 : 2 });
             if (r && r.state) rt.state = r.state;

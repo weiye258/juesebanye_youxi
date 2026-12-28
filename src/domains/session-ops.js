@@ -196,7 +196,7 @@ async function editWorld(section, patch) {
 async function setSheet(name, sheet) {
     const chatId = currentChatId();
     if (!chatId) { showToast('请先打开一个角色聊天'); return; }
-    const res = await api.setSheet(chatId, name, sheet);
+    await api.setSheet(chatId, name, sheet);
     rt.state = (await api.state(chatId)).state;
     rt.ui.render(rt.state, rt.recentEvents);
 }
@@ -204,7 +204,7 @@ async function setSheet(name, sheet) {
 async function setStage(stage) {
     const chatId = currentChatId();
     if (!chatId) { showToast('请先打开一个角色聊天'); return; }
-    const res = await api.setStage(chatId, stage);
+    await api.setStage(chatId, stage);
     rt.state = (await api.state(chatId)).state;
     rt.ui.render(rt.state, rt.recentEvents);
 }
