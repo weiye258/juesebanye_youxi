@@ -3,6 +3,7 @@ const STATE_TEXT = { exploration: '探索', dialogue: '对话', combat: '战斗'
 
 export function registerCommands(ctx, handlers) {
     const { SlashCommandParser, SlashCommand, SlashCommandArgument, SlashCommandNamedArgument, ARGUMENT_TYPE } = ctx;
+    if (!SlashCommandParser || typeof SlashCommandParser.addCommandObject !== 'function' || !SlashCommand || !ARGUMENT_TYPE) return;
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'mari',
