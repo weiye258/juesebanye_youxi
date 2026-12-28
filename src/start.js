@@ -1,10 +1,8 @@
+import { esc } from './core/dom.js';
 // 开局「开始游戏」全屏画面（对齐 Marinara 原版 Start Game 准备界面）：
 // 世界生成完 / 新聊天打开时出现，只给玩家一个按钮：点一下自动生成开场场景（主持人第一段叙事 + 场景图 / 人物头像）。
 import { makeDraggable } from './draggable.js';
 
-function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-}
 
 const HEAT_LABEL = { plain: '清汤', warm: '暧昧', adult: '成人', intense: '浓烈' };
 

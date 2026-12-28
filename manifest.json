@@ -1,11 +1,11 @@
 {
-    "display_name": "Marinara Engine (RP + GM)",
+    "display_name": "言渊台 · Marinara 重构版",
     "loading_order": 200,
     "requires": [],
     "optional": [],
     "js": "index.js",
     "css": "style.css",
-    "author": "Marinara-Engine port",
-    "version": "1.0.0",
+    "author": "Marinara-Engine port / Yanyuantai refactor",
+    "version": "2.0.0",
     "homePage": ""
 }

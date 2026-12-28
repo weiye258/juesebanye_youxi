@@ -1,0 +1,155 @@
+/* ============================================================================
+ * 言渊台 · 设计变量（tokens）
+ * 三层结构：基础层（尺寸 / 动效 / 色阶）→ 语义层（--yy-bg / --yy-text …）→ 主题层
+ * 所有样式源码只允许引用 --yy-* 语义变量；不要直接写色值（构建顺序：tokens → legacy → skin）
+ * ========================================================================== */
+
+:root {
+  /* ── 字体 ─────────────────────────────────────────── */
+  --yy-font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --yy-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+
+  /* ── 间距（4 的倍数） ─────────────────────────────── */
+  --yy-space-1: 4px;
+  --yy-space-2: 8px;
+  --yy-space-3: 12px;
+  --yy-space-4: 16px;
+  --yy-space-5: 20px;
+  --yy-space-6: 24px;
+
+  /* ── 圆角 ─────────────────────────────────────────── */
+  --yy-radius-sm: 8px;
+  --yy-radius-md: 12px;
+  --yy-radius-lg: 16px;
+  --yy-radius-xl: 20px;
+  --yy-radius-pill: 999px;
+
+  /* ── 动效 ─────────────────────────────────────────── */
+  --yy-dur-1: 120ms;
+  --yy-dur-2: 200ms;
+  --yy-dur-3: 320ms;
+  --yy-ease: cubic-bezier(.22, .8, .3, 1);
+  --yy-ease-out: cubic-bezier(.16, 1, .3, 1);
+
+  /* ── 层级（z-index 阶梯，固定不跳级） ─────────────── */
+  --yy-z-hud: 1000;
+  --yy-z-panel: 1100;
+  --yy-z-overlay: 1200;
+  --yy-z-modal: 1300;
+  --yy-z-toast: 1400;
+  --yy-z-start: 1500;
+  --yy-z-fatal: 2000;
+
+  /* ── 阴影与模糊 ───────────────────────────────────── */
+  --yy-blur: 18px;
+  --yy-shadow-1: 0 8px 24px -12px rgba(0, 0, 0, .65);
+  --yy-shadow-2: 0 24px 64px -20px rgba(0, 0, 0, .72);
+  --yy-highlight: inset 0 1px 0 rgba(255, 255, 255, .07);
+
+  /* ── 语义层：表面 ─────────────────────────────────── */
+  --yy-bg-solid: #0b0e1d;
+  --yy-bg: rgba(13, 16, 34, .82);
+  --yy-bg-deep: rgba(8, 10, 24, .9);
+  --yy-bg-card: rgba(22, 26, 54, .62);
+  --yy-bg-field: rgba(255, 255, 255, .055);
+  --yy-bg-hover: rgba(255, 255, 255, .09);
+  --yy-bg-active: rgba(255, 255, 255, .14);
+
+  /* ── 语义层：文字 ─────────────────────────────────── */
+  --yy-text: #eef1ff;
+  --yy-text-dim: rgba(222, 228, 255, .68);
+  --yy-text-faint: rgba(196, 206, 255, .44);
+  --yy-text-on-accent: #ffffff;
+
+  /* ── 语义层：边框 ─────────────────────────────────── */
+  --yy-border: rgba(150, 170, 255, .18);
+  --yy-border-strong: rgba(160, 184, 255, .36);
+  --yy-border-glow: rgba(150, 180, 255, .55);
+
+  /* ── 语义层：状态色（跨主题保持稳定含义） ─────────── */
+  --yy-danger: #ff5d73;
+  --yy-danger-bg: rgba(255, 93, 115, .14);
+  --yy-warn: #ffc24d;
+  --yy-warn-bg: rgba(255, 194, 77, .14);
+  --yy-ok: #3fe0a5;
+  --yy-ok-bg: rgba(63, 224, 165, .14);
+  --yy-info: #6aa6ff;
+
+  /* ── 语义层：主题强调（由主题覆盖） ───────────────── */
+  --yy-accent: #5b8cff;
+  --yy-accent-2: #9a6bff;
+  --yy-accent-3: #35e0c2;
+  --yy-accent-soft: rgba(91, 140, 255, .22);
+  --yy-grad: linear-gradient(120deg, var(--yy-accent) 0%, var(--yy-accent-2) 52%, var(--yy-accent-3) 100%);
+  --yy-grad-soft: linear-gradient(120deg, color-mix(in srgb, var(--yy-accent) 26%, transparent), color-mix(in srgb, var(--yy-accent-2) 22%, transparent));
+  --yy-glow: 0 0 24px -6px var(--yy-accent);
+  --yy-glow-2: 0 0 28px -6px var(--yy-accent-2);
+
+  /* 背景极光光斑（面板 / 弹窗里铺氛围） */
+  --yy-aurora-1: rgba(64, 120, 255, .42);
+  --yy-aurora-2: rgba(154, 107, 255, .34);
+  --yy-aurora-3: rgba(53, 224, 194, .24);
+}
+
+/* ── 主题：极光夜（默认） ─────────────────────────────── */
+:root,
+:root[data-yy-theme="aurora"] {
+  --yy-accent: #5b8cff;
+  --yy-accent-2: #9a6bff;
+  --yy-accent-3: #35e0c2;
+  --yy-accent-soft: rgba(91, 140, 255, .22);
+  --yy-border: rgba(150, 170, 255, .18);
+  --yy-border-strong: rgba(160, 184, 255, .36);
+  --yy-border-glow: rgba(150, 180, 255, .55);
+  --yy-aurora-1: rgba(64, 120, 255, .42);
+  --yy-aurora-2: rgba(154, 107, 255, .34);
+  --yy-aurora-3: rgba(53, 224, 194, .24);
+}
+
+/* ── 主题：绯夜樱雨 ───────────────────────────────────── */
+:root[data-yy-theme="sakura"] {
+  --yy-bg: rgba(26, 13, 30, .82);
+  --yy-bg-deep: rgba(18, 8, 24, .9);
+  --yy-bg-card: rgba(48, 22, 50, .60);
+  --yy-text: #fdeef6;
+  --yy-text-dim: rgba(255, 220, 238, .68);
+  --yy-text-faint: rgba(255, 200, 230, .42);
+  --yy-accent: #ff6fb1;
+  --yy-accent-2: #b07bff;
+  --yy-accent-3: #ffa06b;
+  --yy-accent-soft: rgba(255, 111, 177, .22);
+  --yy-border: rgba(255, 160, 205, .18);
+  --yy-border-strong: rgba(255, 170, 210, .38);
+  --yy-border-glow: rgba(255, 170, 210, .6);
+  --yy-aurora-1: rgba(255, 90, 160, .40);
+  --yy-aurora-2: rgba(150, 90, 255, .32);
+  --yy-aurora-3: rgba(255, 160, 120, .22);
+}
+
+/* ── 主题：熔金余烬 ───────────────────────────────────── */
+:root[data-yy-theme="ember"] {
+  --yy-bg: rgba(24, 15, 10, .84);
+  --yy-bg-deep: rgba(16, 9, 6, .92);
+  --yy-bg-card: rgba(46, 28, 16, .62);
+  --yy-text: #fff3e6;
+  --yy-text-dim: rgba(255, 228, 200, .68);
+  --yy-text-faint: rgba(255, 210, 170, .42);
+  --yy-accent: #ffa53c;
+  --yy-accent-2: #ff5e57;
+  --yy-accent-3: #ffe27a;
+  --yy-accent-soft: rgba(255, 165, 60, .22);
+  --yy-border: rgba(255, 190, 130, .18);
+  --yy-border-strong: rgba(255, 190, 130, .4);
+  --yy-border-glow: rgba(255, 190, 130, .6);
+  --yy-aurora-1: rgba(255, 140, 50, .36);
+  --yy-aurora-2: rgba(255, 80, 70, .28);
+  --yy-aurora-3: rgba(255, 220, 120, .2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --yy-dur-1: 0ms;
+    --yy-dur-2: 0ms;
+    --yy-dur-3: 0ms;
+  }
+}

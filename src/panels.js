@@ -1,6 +1,6 @@
+import { esc } from './core/dom.js';
 import { zhTone, zhDifficulty, zhAttr, zhPool, zhSide, zhStyle, zhCheckpointLabel, zhLogType } from './zh.js';
 
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const attrs = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'];
 const fmtDate = v => String(v || '').replace('T', ' ').slice(0, 16);
 

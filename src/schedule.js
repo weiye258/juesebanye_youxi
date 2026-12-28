@@ -1,3 +1,4 @@
+import { esc } from './core/dom.js';
 // 多角色作息 · 动静调度台（前端）
 // 纯 DOM + CSS 实现：HUD 紧凑卡片、全屏可拖拽编辑面板（24h 时间轴 / 拖放时间块 / 角色轨 /
 // 房间·动作·动静·门状态编辑 / 偏差处理 / 提示词实时预览 / JSON 同步）。
@@ -134,9 +135,6 @@ export function createDefaultScheduleWidget(state, id = '') {
     };
 }
 
-function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
 function pad2(n) { return String(n).padStart(2, '0'); }
 function num(v, fb) { const n = Number(v); return Number.isFinite(n) ? n : fb; }
 function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }

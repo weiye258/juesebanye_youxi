@@ -1,3 +1,4 @@
+import { esc } from './core/dom.js';
 import { renderWorldPanel, renderPartyPanel, renderStagePanel, renderDirectorPanel, renderArchivePanel, renderLogPanel, renderLlmLogEntries } from './panels.js';
 import { zhState, zhDifficulty, zhWeather, zhPool, zhCondition, zhRulesetName } from './zh.js';
 import { renderHudHomeMap, defaultHudHomeMapJson, DEFAULT_HUD_HOME_MAP_PROMPT, DEFAULT_NODEMAP_PROMPT, homemapWidget, nodemapWidget, applyHudHomeMapSize } from './hudmap.js';
@@ -5,12 +6,18 @@ import { defaultRuleConfigJson, hostRuleExampleJson, isThresholdWidgetType, rule
 import { makeDraggable } from './draggable.js';
 import { PAIR_POSES, pairPoseName, mountPairStage, DEFAULT_PAIR_CFG } from './pairstage.js';
 import { defaultPresetWidgets } from './widget-presets.js';
+import { themeOptionsHtml, applyTheme } from './ui/theme.js';
 import { scheduleBodyHtml, openSchedulePanel, closeSchedulePanel, SCHEDULE_DEFAULT_PROMPT, SCHEDULE_GEN_DEFAULT_PROMPT, SCHEDULE_DEFAULT_CONFIG, scheduleDefaultConfigJson, resolveScheduleCharactersForState, scheduleSnapshot, scheduleDefaultTrigger } from './schedule.js';
 
-export const MODULE = 'marinara-engine';
+// 独立命名空间：副本从原版 marinara-engine 拆分，设置键与日志前缀都不再和原版共用。
+export const MODULE = 'yanyuantai';
+// 旧键：仅用于首次改名时一次性迁移旧设置（原版扩展仍在使用它，不删除、不写入）。
+export const LEGACY_MODULE = 'marinara-engine';
 
 export const DEFAULT_SETTINGS = {
     enabled: true,
+    // 界面主题（外观皮肤）：aurora 幻夜极光 / sakura 绯夜樱雨 / ember 熔金余烬，见 src/ui/theme.js 与 src/styles/tokens.css
+    uiTheme: 'aurora',
     autoInject: true,
     autoProcess: true,
     showPanel: true,
@@ -55,7 +62,6 @@ export const DEFAULT_SETTINGS = {
     llmPriceOut: 2.8,
 };
 
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp100 = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
 
 function fmtTimer(sec) {
@@ -2008,6 +2014,7 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
                     if (handlers.refreshGameUI) handlers.refreshGameUI();
                 }
                 if (key === 'showPanel') panel.style.display = settings.showPanel ? '' : 'none';
+                if (key === 'uiTheme') applyTheme(settings.uiTheme);
                 if (key === 'enabled' && handlers.onEnabledChange) handlers.onEnabledChange();
             });
         });
@@ -2660,6 +2667,8 @@ function renderSettings(s, rulesets, state) {
             <textarea data-setting="scheduleGenPrompt" rows="10" spellcheck="false">${esc(s.scheduleGenPrompt || SCHEDULE_GEN_DEFAULT_PROMPT)}</textarea></label>`;
 
     const uiBody = `
+        <label>界面主题（言渊台皮肤：只换配色与光效，不影响功能；三套皮肤共用同一套控件）
+            <select data-setting="uiTheme">${themeOptionsHtml(s.uiTheme)}</select></label>
         <label><input type="checkbox" data-setting="showPanel" ${s.showPanel ? 'checked' : ''}> 显示状态面板</label>
         <label><input type="checkbox" data-setting="showStage" ${s.showStage ? 'checked' : ''}> 显示舞台层（背景 / 立绘）</label>
         <label>舞台透明度 <input type="number" min="0.1" max="1" step="0.05" data-setting="stageOpacity" value="${s.stageOpacity}"></label>

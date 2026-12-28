@@ -1,0 +1,1439 @@
+#mari-toolbar {
+    position: fixed;
+    left: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 2147483000;
+    touch-action: none;
+}
+#mari-toolbar #mari-mode-btn { cursor: grab; user-select: none; -webkit-user-select: none; }
+#mari-toolbar.dragging #mari-mode-btn { cursor: grabbing; }
+/* 手机/平板：统一放到左上方（顶部图标栏下方），彻底避开底部输入栏、手机手势条和键盘 */
+@media (max-width: 1000px) {
+    #mari-toolbar { left: 10px; top: calc(68px + env(safe-area-inset-top, 0px)); bottom: auto; }
+    #mari-toolbar .mari-mode-menu { top: 38px; bottom: auto; }
+    #mari-mode-btn { padding: 8px 14px; font-size: 13px; }
+}
+#mari-mode-btn {
+    background: var(--black70a);
+    color: var(--white100);
+    border: 1px solid var(--white30a);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+}
+#mari-mode-btn.rp { border-color: #59a6ff; color: #9fd0ff; }
+#mari-mode-btn.gm { border-color: #4fd1b5; color: #9ff2e2; }
+.mari-mode-menu {
+    position: absolute;
+    left: 0;
+    right: auto;
+    bottom: 36px;
+    top: auto;
+    min-width: 210px;
+    background: var(--grey10);
+    border: 1px solid var(--white30a);
+    border-radius: 10px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.mari-mode-menu[hidden] { display: none; }
+.mari-mode-menu button {
+    background: transparent;
+    color: var(--white100);
+    border: 0;
+    border-radius: 6px;
+    text-align: left;
+    padding: 7px 10px;
+    font-size: 0.86em;
+    cursor: pointer;
+}
+.mari-mode-menu button:hover { background: var(--grey30); }
+.mari-menu-sep { height: 1px; background: var(--white20a); margin: 4px 2px; }
+
+#mari-panel {
+    position: fixed;
+    left: 12px;
+    bottom: 52px;
+    right: auto;
+    top: auto;
+    width: 340px;
+    max-width: calc(100vw - 8px);
+    max-height: calc(100vh - 110px);
+    z-index: 9985;
+    background: var(--black70a);
+    backdrop-filter: blur(8px);
+    color: var(--white100);
+    border: 1px solid var(--white30a);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+#mari-panel.collapsed { height: 38px; }
+#mari-panel.collapsed .mari-tabs,
+#mari-panel.collapsed .mari-panel-body { display: none; }
+.mari-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--white20a);
+    min-height: 36px;
+    touch-action: none;
+    cursor: move;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.mari-panel-head button { cursor: pointer; }
+.mari-title { font-weight: 600; font-size: 0.92em; white-space: nowrap; }
+.mari-sub { font-size: 0.74em; opacity: 0.72; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mari-icon {
+    background: transparent;
+    color: var(--white100);
+    border: 1px solid var(--white30a);
+    border-radius: 5px;
+    width: 22px;
+    height: 22px;
+    line-height: 18px;
+    cursor: pointer;
+}
+.mari-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--white20a);
+}
+.mari-tabs button {
+    background: transparent;
+    color: var(--white70a, #c8c8c8);
+    border: 0;
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-size: 0.76em;
+    cursor: pointer;
+}
+.mari-tabs button.active { background: var(--white20a); color: var(--white100); font-weight: 600; }
+.mari-panel-body {
+    padding: 10px;
+    overflow-y: auto;
+    font-size: 0.84em;
+    line-height: 1.5;
+}
+.mari-panel-body button,
+.mari-panel-body input,
+.mari-panel-body textarea,
+.mari-panel-body select {
+    max-width: 100%;
+    font-size: 0.9em;
+}
+.mari-panel-body button {
+    background: var(--grey30);
+    color: var(--white100);
+    border: 1px solid var(--white20a);
+    border-radius: 6px;
+    padding: 4px 8px;
+    cursor: pointer;
+    margin: 2px 3px 2px 0;
+}
+.mari-panel-body button:hover { border-color: var(--white50a, #999); }
+.mari-panel-body input[type="text"],
+.mari-panel-body input:not([type]),
+.mari-panel-body input[type="number"],
+.mari-panel-body textarea,
+.mari-panel-body select {
+    background: var(--grey10);
+    color: var(--white100);
+    border: 1px solid var(--white30a);
+    border-radius: 6px;
+    padding: 5px 7px;
+    width: 100%;
+    margin: 3px 0;
+    box-sizing: border-box;
+}
+.mari-panel-body input[type="number"] { width: 60px; display: inline-block; }
+.mari-panel-body label { display: block; margin: 5px 0; }
+.mari-panel-body input[type="checkbox"] { margin-right: 6px; }
+.mari-section { margin-bottom: 12px; }
+.mari-section h4 { margin: 0 0 6px; font-size: 0.9em; font-weight: 600; opacity: 0.9; }
+.mari-hud-top { display: flex; gap: 6px; margin-bottom: 8px; }
+.mari-pill {
+    background: var(--white20a);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 0.78em;
+}
+.mari-grid { display: grid; grid-template-columns: 58px 1fr; gap: 3px 8px; margin-bottom: 10px; }
+.mari-grid div:nth-child(odd) { opacity: 0.65; }
+.mari-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--white20a); }
+.mari-row span { opacity: 0.85; text-align: right; }
+.mari-empty { opacity: 0.55; font-size: 0.85em; padding: 5px 0; }
+.mari-hint { opacity: 0.65; font-size: 0.78em; margin-top: 6px; }
+.mari-quick { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.mari-quick input { width: 110px !important; }
+.mari-card {
+    border-left: 3px solid var(--white50a, #999);
+    background: var(--white20a);
+    border-radius: 4px;
+    padding: 5px 8px;
+    margin: 5px 0;
+}
+.mari-card.dice { border-left-color: #59a6ff; }
+.mari-card.state, .mari-card.sheet { border-left-color: #4fd1b5; }
+.mari-card.choices, .mari-card.qte { border-left-color: #ffb454; }
+.mari-card-title { font-size: 0.76em; opacity: 0.7; }
+.mari-card-text { font-size: 0.88em; }
+.mari-attrs { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.mari-attrs label { margin: 0; font-size: 0.8em; }
+.mari-party-card { border-top: 1px solid var(--white20a); padding: 6px 0; }
+.mari-log-row { display: flex; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--white20a); font-size: 0.8em; }
+.mari-log-type { opacity: 0.7; min-width: 66px; }
+.mari-settings label { line-height: 1.8; }
+.mari-settings textarea { min-height: 70px; }
+
+#mari-stage {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    display: none;
+}
+.mari-stage-bg {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+}
+.mari-stage-sprites { position: absolute; inset: 0; }
+.mari-sprite {
+    position: absolute;
+    bottom: 0;
+    height: 78%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    color: var(--white100);
+    font-weight: 600;
+}
+.mari-sprite.left { left: 2%; }
+.mari-sprite.right { right: 2%; }
+.mari-sprite img { max-height: 100%; max-width: 100%; object-fit: contain; }
+#mari-toast {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--grey10);
+    color: var(--white100);
+    border: 1px solid var(--white30a);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.86em;
+    z-index: 10000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+}
+#mari-toast.show { opacity: 1; }
+.mari-roster {
+    margin: 8px 0;
+    padding: 8px 10px;
+    border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2));
+    border-radius: 8px;
+    font-size: 0.86em;
+}
+.mari-roster > b { margin-right: 8px; }
+.mari-roster > span { opacity: 0.75; }
+.mari-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.mari-chip {
+    padding: 1px 8px;
+    border-radius: 10px;
+    background: var(--white10a, rgba(255, 255, 255, 0.12));
+    border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2));
+    font-size: 0.92em;
+}
+
+/* ─── Marinara 创建向导 ──────────────────────────── */
+#mari-wizard {
+    position: fixed;
+    inset: 0;
+    z-index: 100200; /* 必须高于全屏游戏界面(100060) / 开始画面(100110) / 控件弹窗(100120)，低于预设(100300)与确认弹窗(100400) */
+    background: rgba(0, 0, 0, 0.62);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    box-sizing: border-box;
+    height: 100vh;
+    height: 100dvh;
+}
+#mari-wizard[hidden] { display: none; }
+.mari-wiz-card {
+    width: min(680px, 100%);
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    background: var(--grey10, #1b1b1e);
+    color: var(--white100, #f2f2f2);
+    border: 1px solid var(--white30a, rgba(255, 255, 255, 0.28));
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+.mari-wiz-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 10px; touch-action: none; cursor: move; user-select: none; -webkit-user-select: none; }
+.mari-wiz-head button { cursor: pointer; }
+.mari-wiz-title { font-size: 1.05em; font-weight: 700; }
+.mari-wiz-sub { font-size: 0.76em; opacity: 0.65; margin-top: 2px; }
+.mari-wiz-x { margin-left: auto; background: transparent; border: 0; color: inherit; font-size: 1em; cursor: pointer; opacity: 0.7; }
+.mari-wiz-x:hover { opacity: 1; }
+.mari-wiz-steps { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; }
+.mari-wiz-step { font-size: 0.72em; padding: 2px 8px; border-radius: 999px; background: var(--white10a, rgba(255, 255, 255, 0.1)); opacity: 0.6; }
+.mari-wiz-step.on { opacity: 1; background: #4a72b0; }
+.mari-wiz-step.done { opacity: 0.85; }
+.mari-wiz-body { padding: 4px 16px 12px; overflow-y: auto; font-size: 0.88em; min-height: 0; -webkit-overflow-scrolling: touch; }
+.mari-wiz-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--white20a, rgba(255, 255, 255, 0.2)); }
+.mari-wiz-foot button { background: var(--grey30, #333); color: var(--white100, #fff); border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2)); border-radius: 8px; padding: 6px 14px; font-size: 0.82em; cursor: pointer; }
+.mari-wiz-foot button.primary { background: #4a72b0; border-color: transparent; font-weight: 600; }
+.mari-wiz-foot button:disabled { opacity: 0.45; cursor: default; }
+.mari-wiz-spacer { flex: 1; }
+.mari-wiz-err { color: #ff8a8a; font-size: 0.78em; }
+.mari-wiz-field { display: block; margin: 8px 0; font-size: 0.8em; opacity: 0.92; }
+.mari-wiz-field input,
+.mari-wiz-field select,
+.mari-wiz-field textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 4px;
+    background: var(--grey20, #2a2a2e);
+    color: var(--white100, #f2f2f2);
+    border: 1px solid var(--white30a, rgba(255, 255, 255, 0.25));
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 1em;
+    font-family: inherit;
+}
+.mari-wiz-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.mari-wiz-label { margin: 8px 0 6px; font-weight: 600; }
+.mari-wiz-label span { font-weight: 400; opacity: 0.65; margin-left: 6px; font-size: 0.92em; }
+.mari-wiz-chars { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; padding: 2px; }
+.mari-wiz-char { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--white10a, rgba(255, 255, 255, 0.1)); color: var(--white100, #f2f2f2); border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2)); cursor: pointer; font-size: 0.86em; }
+.mari-wiz-char.on { border-color: #59a6ff; background: rgba(89, 166, 255, 0.22); }
+.mari-wiz-avatar { width: 24px; height: 24px; border-radius: 50%; background-size: cover; background-position: center; background-color: var(--grey30, #333); flex: none; }
+.mari-wiz-hint { font-size: 0.78em; opacity: 0.65; margin-top: 6px; }
+.mari-wiz-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.mari-wiz-mode { text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2)); background: var(--white10a, rgba(255, 255, 255, 0.08)); color: var(--white100, #f2f2f2); cursor: pointer; }
+.mari-wiz-mode.on { border-color: #59a6ff; background: rgba(89, 166, 255, 0.18); }
+.mari-wiz-mode b { display: block; font-size: 0.95em; }
+.mari-wiz-mode i { display: block; font-style: normal; font-size: 0.7em; opacity: 0.6; margin: 2px 0 6px; }
+.mari-wiz-mode p { margin: 0; font-size: 0.76em; opacity: 0.8; line-height: 1.45; }
+.mari-wiz-summary { margin: 4px 0; }
+.mari-wiz-row { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--white20a, rgba(255, 255, 255, 0.15)); font-size: 0.86em; }
+.mari-wiz-row span { width: 84px; opacity: 0.6; flex: none; }
+.mari-wiz-row b { font-weight: 500; word-break: break-word; }
+@media (max-width: 560px) {
+    .mari-wiz-modes { grid-template-columns: 1fr; }
+    .mari-wiz-grid2 { grid-template-columns: 1fr; }
+}
+
+/* ─── AI 润色世界观（向导 · 世界步骤） ──────────────── */
+.mari-wiz-polish {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--white20a, rgba(255, 255, 255, 0.2));
+    border-radius: 9px;
+    background: var(--white10a, rgba(255, 255, 255, 0.05));
+}
+.mari-wiz-polish-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.mari-wiz-polish-heat { display: flex; flex-direction: column; gap: 3px; font-size: 0.78em; opacity: 0.92; flex: none; }
+.mari-wiz-polish-heat select {
+    background: var(--grey20, #2a2a2e);
+    color: var(--white100, #f2f2f2);
+    border: 1px solid var(--white30a, rgba(255, 255, 255, 0.25));
+    border-radius: 7px;
+    padding: 5px 7px;
+    font-size: 1em;
+    font-family: inherit;
+}
+.mari-wiz-polish-extra {
+    flex: 1 1 200px;
+    min-width: 150px;
+    background: var(--grey20, #2a2a2e);
+    color: var(--white100, #f2f2f2);
+    border: 1px solid var(--white30a, rgba(255, 255, 255, 0.25));
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 0.82em;
+    font-family: inherit;
+}
+.mari-wiz-polish-btn {
+    flex: none;
+    background: #b0457a;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 0.84em;
+    font-weight: 600;
+    cursor: pointer;
+}
+.mari-wiz-polish-btn:hover { filter: brightness(1.08); }
+.mari-wiz-polish-btn:disabled { opacity: 0.55; cursor: default; }
+.mari-wiz-polish-err { color: #ff8a8a; font-size: 0.78em; margin-top: 6px; word-break: break-word; }
+.mari-wiz-polish-msg { color: #8ce39b; font-size: 0.78em; margin-top: 6px; }
+.mari-wiz-polish-btn.ghost { background: transparent; border: 1px solid rgba(255, 255, 255, 0.35); }
+
+/* ─── Marinara 游戏 HUD（地图 / 数值 / 风险值 / 角色 / 任务 / 倒计时） ─────── */
+#mari-hud {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    color: #fff;
+    font-size: 12px;
+    line-height: 1.35;
+}
+#mari-hud.panel-open .mari-hud-bl { display: none !important; }
+#mari-hud.panel-open .mari-hud-tl { opacity: 0.25; }
+.mari-hud-tl {
+    position: absolute;
+    top: 56px;
+    left: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 232px;
+}
+.mari-hud-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.mari-hud-pill {
+    background: rgba(16, 16, 22, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11px;
+    backdrop-filter: blur(6px);
+    white-space: nowrap;
+}
+.mari-map-card {
+    background: rgba(16, 16, 22, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 4px 6px 0;
+    backdrop-filter: blur(6px);
+    width: max-content;
+}
+.mari-map-card:empty { display: none; }
+.mari-map-name { font-size: 10px; opacity: 0.75; padding: 2px 4px 0; }
+.mari-map-node.undiscovered { opacity: 0.5; }
+
+/* HUD 家庭户型图插件（半景） */
+.mari-hud-homemap { width: 232px; max-width: 100%; }
+.mari-hm-card {
+    position: relative;
+    background: rgba(12, 12, 18, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 5px 6px 4px;
+    backdrop-filter: blur(6px);
+    box-sizing: border-box;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+.mari-hm-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 1px 3px 4px; flex: none; }
+.mari-hm-head b { font-size: 10.5px; color: #ffd0e2; white-space: nowrap; flex: none; }
+.mari-hm-head span { font-size: 8.5px; opacity: 0.62; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.mari-hm-fullbtn { flex: none; width: 19px; height: 17px; padding: 0; margin: 0 0 0 2px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.18); border-radius: 4px; background: rgba(12,12,18,.72); color: rgba(255,255,255,.86); font-size: 11px; line-height: 1; cursor: pointer; }
+.mari-hm-fullbtn:hover { border-color: #ff8ab5; color: #fff; }
+.mari-hm-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; }
+.mari-hm-svg { display: block; width: 100%; height: auto; aspect-ratio: 300 / 196; border-radius: 8px; }
+.mari-hm-peep { cursor: help; }
+.mari-hm-peep circle { filter: drop-shadow(0 0 2px rgba(255,138,181,.45)); }
+[data-hm-resized="1"] .mari-hm-svg { height: 100%; }
+.mari-hm-resize { position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; z-index: 4; opacity: .62; border-bottom-right-radius: 10px; background: linear-gradient(135deg, transparent 0 42%, rgba(255,255,255,.66) 42% 49%, transparent 49% 60%, rgba(255,255,255,.66) 60% 67%, transparent 67% 78%, rgba(255,255,255,.66) 78% 85%, transparent 85%); }
+.mari-hm-resize:hover, .mari-hm-resize:active { opacity: 1; }
+/* 占满屏幕：固定盖住整个视口，地图按比例尽量铺满，退出后还原原来的大小与位置 */
+[data-hm-fullscreen="1"].mari-game-homemap, [data-hm-fullscreen="1"].mari-hud-homemap { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; margin: 0 !important; z-index: 99999 !important; }
+[data-hm-fullscreen="1"] .mari-hm-card { width: 100vw; height: 100vh; border-radius: 0; border: none; background: rgba(9, 10, 16, 0.97); padding: 8px 10px 6px; backdrop-filter: none; }
+[data-hm-fullscreen="1"] .mari-hm-head { padding: 2px 4px 6px; }
+[data-hm-fullscreen="1"] .mari-hm-head b { font-size: 15px; }
+[data-hm-fullscreen="1"] .mari-hm-head span { font-size: 11px; }
+[data-hm-fullscreen="1"] .mari-hm-fullbtn { width: 26px; height: 24px; font-size: 15px; }
+[data-hm-fullscreen="1"] .mari-hm-svg { height: 100%; max-height: 100%; border-radius: 10px; }
+[data-hm-fullscreen="1"] .mari-hm-foot { font-size: 12px; padding: 6px 6px 2px; }
+[data-hm-fullscreen="1"] .mari-hm-resize { display: none; }
+.mari-hm-room-base { fill: rgba(255, 255, 255, 0.045); stroke: rgba(255, 255, 255, 0.24); stroke-width: 1; }
+.mari-hm-room.current .mari-hm-room-base { fill: rgba(224, 90, 138, 0.14); stroke: rgba(255, 138, 181, 0.7); }
+.mari-hm-room text { user-select: none; }
+.mari-hm-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 3px 0; font-size: 9px; opacity: 0.78; }
+.mari-hm-foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mari-hm-foot em { font-style: normal; flex: none; opacity: 0.75; }
+.mari-hm-inject-btn {
+    flex: none;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 138, 181, 0.55);
+    background: rgba(255, 138, 181, 0.16);
+    color: #ffd6e6;
+    font-size: 9px;
+    line-height: 1.35;
+    cursor: pointer;
+    opacity: 1;
+    touch-action: manipulation;
+}
+.mari-hm-inject-btn:hover { background: rgba(255, 138, 181, 0.28); }
+.mari-hm-room[data-mari-hm-room] .mari-hm-room-base { transition: fill .12s, stroke .12s; }
+.mari-hm-room[data-mari-hm-room]:hover .mari-hm-room-base { stroke: rgba(255, 170, 205, 0.75); fill: rgba(255, 138, 181, 0.08); }
+
+/* 随时插入剧情弹窗（挂在 body 上，盖过全屏游戏界面） */
+.mari-hmi-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483500;
+    background: rgba(6, 6, 10, 0.62);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    box-sizing: border-box;
+}
+.mari-hmi-box {
+    width: min(460px, 94vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    background: #17131d;
+    color: #f4eaf0;
+    border: 1px solid rgba(255, 170, 205, 0.35);
+    border-radius: 14px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+    font-size: 13px;
+}
+.mari-hmi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    cursor: move;
+    user-select: none;
+    touch-action: none;
+}
+.mari-hmi-head b { font-size: 13px; color: #ffd3e5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mari-hmi-head button { background: transparent; border: none; color: rgba(255, 255, 255, 0.75); font-size: 17px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+.mari-hmi-body { padding: 10px 12px 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.mari-hmi-hint { font-size: 11px; line-height: 1.55; opacity: 0.72; }
+.mari-hmi-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.mari-hmi-preset {
+    padding: 5px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 170, 205, 0.4);
+    background: rgba(255, 170, 205, 0.1);
+    color: #ffe1ee;
+    font-size: 12px;
+    cursor: pointer;
+}
+.mari-hmi-preset:hover { background: rgba(255, 138, 181, 0.25); }
+.mari-hmi-row { display: flex; align-items: center; gap: 8px; }
+.mari-hmi-row label { flex: none; font-size: 12px; opacity: 0.82; }
+.mari-hmi-row select, .mari-hmi-event {
+    width: 100%;
+    box-sizing: border-box;
+    background: #100d16;
+    color: #f6edf3;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    padding: 7px 8px;
+    font-size: 13px;
+    font-family: inherit;
+}
+.mari-hmi-event { min-height: 92px; resize: vertical; line-height: 1.55; }
+.mari-hmi-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.mari-hmi-actions button {
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: transparent;
+    color: rgba(255, 255, 255, 0.82);
+}
+.mari-hmi-actions button.primary {
+    border-color: rgba(255, 138, 181, 0.7);
+    background: linear-gradient(135deg, #a63c69, #d8608f);
+    color: #fff;
+    font-weight: 600;
+}
+.mari-hmi-actions button:disabled { opacity: 0.5; cursor: default; }
+@media (max-width: 760px) {
+    .mari-hud-homemap { width: 210px; }
+    .mari-hm-head span { display: none; }
+}
+.mari-hud-bl {
+    position: absolute;
+    left: 10px;
+    bottom: 92px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 200px;
+    pointer-events: auto;
+}
+.mari-hud-tl .mari-hud-map,
+.mari-hud-tl .mari-hud-homemap { pointer-events: auto; }
+.mari-hud-r {
+    position: absolute;
+    right: 10px;
+    bottom: 150px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 205px;
+    max-height: 70vh;
+    overflow-y: auto;
+    pointer-events: auto;
+    scrollbar-width: thin;
+}
+.mari-wg, .mari-hud-card {
+    background: rgba(16, 16, 22, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 7px 9px;
+    backdrop-filter: blur(6px);
+    box-sizing: border-box;
+}
+.mari-wg-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    opacity: 0.94;
+    margin-bottom: 4px;
+}
+.mari-wg-label.center { justify-content: center; margin: 2px 0 0; }
+.mari-wg-label b { font-variant-numeric: tabular-nums; opacity: 0.85; }
+.mari-wg-gauge { display: flex; flex-direction: column; align-items: center; }
+.mari-wg-gauge.danger svg circle:nth-child(2) { stroke: #ff5d5d !important; }
+.mari-wg-bar {
+    height: 6px;
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 4px;
+    overflow: hidden;
+    margin-bottom: 3px;
+}
+.mari-wg-bar.thin { height: 5px; margin-bottom: 0; flex: 1; }
+.mari-wg-bar i { display: block; height: 100%; border-radius: 4px; }
+.mari-wg-stat {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 3px 0;
+    font-size: 11px;
+}
+.mari-wg-stat span { width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mari-wg-stat b { width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+.mari-wg-time {
+    font-size: 24px;
+    font-weight: 700;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 1px;
+}
+.mari-wg-big { font-size: 22px; font-weight: 700; text-align: center; }
+.mari-wg-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.mari-wg-item {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-size: 10px;
+}
+.mari-hud-card-title { font-size: 11px; font-weight: 600; opacity: 0.9; margin-bottom: 4px; }
+.mari-hud-char + .mari-hud-char { border-top: 1px solid rgba(255, 255, 255, 0.12); margin-top: 6px; padding-top: 6px; }
+.mari-hud-char-head { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; }
+.mari-hud-chip {
+    background: rgba(255, 138, 181, 0.25);
+    border: 1px solid rgba(255, 138, 181, 0.5);
+    border-radius: 999px;
+    padding: 0 6px;
+    font-size: 10px;
+}
+.mari-hud-mood { margin-left: auto; font-size: 10px; opacity: 0.82; }
+.mari-hud-bar { display: flex; align-items: center; gap: 5px; font-size: 10px; margin: 2px 0; }
+.mari-hud-bar span { width: 26px; opacity: 0.8; }
+.mari-hud-bar div { flex: 1; height: 5px; background: rgba(255, 255, 255, 0.14); border-radius: 4px; overflow: hidden; }
+.mari-hud-bar i { display: block; height: 100%; }
+.mari-hud-bar em { font-style: normal; width: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.mari-hud-char-line, .mari-hud-char-think {
+    font-size: 10px;
+    opacity: 0.84;
+    margin-top: 2px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+.mari-hud-quest { margin: 4px 0; font-size: 11px; }
+.mari-hud-quest.done { opacity: 0.55; text-decoration: line-through; }
+.mari-hud-quest-title { font-weight: 600; }
+.mari-hud-quest-text { font-size: 10px; opacity: 0.8; margin-left: 8px; }
+.mari-hud-obj { font-size: 10px; opacity: 0.88; margin-left: 10px; }
+.mari-hud-obj.done { opacity: 0.5; text-decoration: line-through; }
+.mari-hud-clock { display: flex; align-items: center; gap: 5px; font-size: 10px; margin: 2px 0; }
+.mari-hud-dots { display: flex; gap: 2px; flex: 1; }
+.mari-hud-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.25); display: block; }
+.mari-hud-dots i.on { background: #ffb454; }
+.mari-hud-clock em { font-style: normal; opacity: 0.8; font-variant-numeric: tabular-nums; }
+
+.mari-char-editor { border-top: 1px solid var(--white20a); padding: 8px 0; }
+.mari-char-editor textarea { min-height: 40px; margin: 3px 0; }
+.mari-sprite-text { white-space: nowrap; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
+
+/* 世界面板：隐藏设定 / 蓝图明细折叠区 */
+#mari-panel .mari-spoiler { margin-top: 8px; padding: 6px 8px; border: 1px dashed rgba(255,255,255,.18); border-radius: 6px; }
+#mari-panel .mari-spoiler summary { cursor: pointer; opacity: .85; font-size: 12px; }
+#mari-panel .mari-spoiler .mari-row { margin-top: 6px; }
+
+/* ── HUD 控件（对齐 Marinara 原版）：折叠 / ✎ 编辑 / 里程碑 / 倒计时 / 格子背包 ── */
+.mari-wg{position:relative}
+.mari-wg-head{display:flex;align-items:center;gap:4px}
+.mari-wg-label{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:1;min-width:0}
+.mari-wg-label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mari-wg-label b{font-size:11px;opacity:.85;font-weight:600}
+.mari-wg-btn{background:transparent;border:none;color:inherit;opacity:.55;cursor:pointer;font-size:12px;line-height:1;padding:2px 3px;border-radius:4px}
+.mari-wg-btn:hover{opacity:1;background:rgba(255,255,255,.12)}
+.mari-wg.collapsed{padding-bottom:4px}
+.mari-wg.collapsed .mari-wg-head{padding-bottom:0}
+.mari-wg-body{margin-top:4px}
+.mari-wg-bar{height:9px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden}
+.mari-wg-bar.thin{height:5px;flex:1;min-width:24px}
+.mari-wg-bar i{display:block;height:100%;border-radius:99px;transition:width .35s ease}
+.mari-wg-bar.rel{position:relative;overflow:visible}
+.mari-wg-bar.rel i{overflow:hidden;border-radius:99px}
+.mari-wg-bar.rel::after{content:'';position:absolute;inset:0;border-radius:99px;background:rgba(255,255,255,.14);z-index:-1}
+.mari-wg-bar.danger{box-shadow:0 0 0 1px rgba(239,68,68,.65);animation:mariDangerPulse 1.4s ease-in-out infinite}
+.mari-wg-bar.danger i{background:#ef4444 !important}
+@keyframes mariDangerPulse{0%,100%{box-shadow:0 0 0 1px rgba(239,68,68,.55)}50%{box-shadow:0 0 8px 2px rgba(239,68,68,.55)}}
+.mari-wg-tick{position:absolute;top:-2px;width:2px;height:calc(100% + 4px);background:rgba(255,255,255,.75);border-radius:1px;transform:translateX(-1px);pointer-events:auto;cursor:help}
+.mari-wg-rel .mari-wg-stage{font-size:12px;font-weight:700;margin-bottom:2px}
+.mari-wg-rel .mari-wg-stage.muted{opacity:.5;font-weight:400}
+.mari-wg-scale{display:flex;justify-content:space-between;font-size:10px;opacity:.55;margin-top:1px}
+.mari-wg-ring{display:flex;align-items:center;justify-content:center}
+.mari-wg-ring.danger{animation:mariDangerPulse 1.4s ease-in-out infinite;border-radius:50%}
+.mari-wg-stats{display:flex;flex-direction:column;gap:3px}
+.mari-wg-stat{display:flex;align-items:center;gap:6px;font-size:12px}
+.mari-wg-stat b{font-variant-numeric:tabular-nums}
+.mari-wg-time{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.5px;text-align:center}
+.mari-wg-time.running{color:#fbbf24;text-shadow:0 0 10px rgba(251,191,36,.45)}
+.mari-wg-time.expired{color:#ef4444;text-decoration:line-through;opacity:.75}
+.mari-wg-big{font-size:22px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums}
+.mari-wg-items{display:flex;flex-wrap:wrap;gap:4px}
+.mari-wg-item{font-size:11px;padding:1px 7px;border-radius:99px;background:rgba(255,255,255,.13);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mari-wg-more{font-size:10px;opacity:.65;margin-top:2px}
+.mari-inv-tabs{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:4px}
+.mari-inv-tabs button{font-size:10px;padding:1px 7px;border-radius:99px;border:1px solid rgba(255,255,255,.2);background:transparent;color:inherit;cursor:pointer;opacity:.75}
+.mari-inv-tabs button.on{background:rgba(255,255,255,.22);opacity:1}
+.mari-inv-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+.mari-inv-cell{position:relative;aspect-ratio:1/1;border-radius:5px;background:rgba(255,255,255,.07);border:1px dashed rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center;padding:2px;font-size:9px;line-height:1.15;text-align:center;overflow:hidden}
+.mari-inv-cell.filled{background:rgba(255,255,255,.16);border-style:solid;border-color:rgba(255,255,255,.3)}
+.mari-inv-cell span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.mari-inv-cell em{position:absolute;right:2px;bottom:1px;font-style:normal;font-size:9px;font-weight:700;opacity:.9}
+
+/* 控件编辑弹窗 */
+.mari-wg-editor{position:fixed;inset:0;z-index:100120;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.mari-wg-editor[hidden]{display:none}
+.mari-wg-editor-card{width:min(520px,96vw);max-height:88vh;display:flex;flex-direction:column;background:#1c1a22;color:#f2f0f5;border:1px solid rgba(255,255,255,.16);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.6);overflow:hidden}
+.mari-wg-editor-head{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.1);font-size:14px}
+.mari-wg-editor-body{padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.mari-wg-ed-grid{display:flex;flex-direction:column;gap:8px}
+.mari-wg-editor label{display:flex;flex-direction:column;gap:3px;font-size:12px;opacity:.92}
+.mari-wg-editor input[type=text],.mari-wg-editor input[type=number],.mari-wg-editor select,.mari-wg-editor textarea{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:6px;color:#fff;padding:5px 8px;font-size:13px;font-family:inherit;width:100%;box-sizing:border-box}
+.mari-wg-editor textarea{resize:vertical}
+.mari-wg-editor .mari-wg-ed-check{flex-direction:row;align-items:center;gap:6px}
+.mari-wg-ed-stats{display:flex;flex-direction:column;gap:5px}
+.mari-wg-ed-stat{display:flex;gap:5px;align-items:center}
+.mari-wg-ed-stat input[data-sf="name"]{flex:0 0 34%}
+.mari-wg-ed-stat input[data-sf="value"]{flex:1}
+.mari-wg-ed-stat button{background:transparent;border:none;color:#ff8080;cursor:pointer;font-size:13px;padding:2px 6px}
+.mari-wg-editor-foot{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid rgba(255,255,255,.1)}
+.mari-wg-editor-foot button{background:rgba(255,255,255,.1);border:none;color:#fff;border-radius:7px;padding:6px 14px;cursor:pointer;font-size:13px}
+.mari-wg-editor-foot button.primary{background:#e05a8a;font-weight:700}
+.mari-wg-editor-foot button.danger{background:transparent;color:#ff8080;border:1px solid rgba(255,128,128,.4)}
+.mari-wiz-hud-json{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace;font-size:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);border-radius:8px;color:inherit;padding:8px;resize:vertical;margin-top:6px}
+/* 向导里的「本次会创建的 HUD 控件」：创建前看内容 + 改提示词 */
+.mari-wiz-hud-review{margin-top:10px}
+.mari-wiz-hud-review-title{font-size:13px;font-weight:700;margin-bottom:4px}
+.mari-wiz-hud-list{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.mari-wiz-hud-item{border:1px solid rgba(255,255,255,.14);border-radius:9px;padding:8px 10px;background:rgba(0,0,0,.18);display:flex;flex-direction:column;gap:5px}
+.mari-wiz-hud-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.mari-wiz-hud-head em{font-style:normal;opacity:.65;font-size:11px}
+.mari-wiz-hud-item textarea{width:100%;box-sizing:border-box;background:rgba(0,0,0,.28);color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:6px 8px;font-size:12.5px;line-height:1.55;font-family:inherit;resize:vertical}
+
+/* ── 开局「开始游戏」全屏画面（对齐 Marinara Start Game） ── */
+.mari-start{position:fixed;inset:0;z-index:100110;display:flex;align-items:center;justify-content:center;padding:18px;
+  background:radial-gradient(1200px 600px at 20% 0%,rgba(224,90,138,.28),transparent 60%),radial-gradient(900px 600px at 100% 100%,rgba(96,165,250,.22),transparent 60%),rgba(12,10,18,.92);
+  backdrop-filter:blur(6px);font-family:inherit;color:#f4f1f7}
+.mari-start-card{width:min(660px,96vw);max-height:90vh;overflow:auto;background:linear-gradient(180deg,rgba(40,34,52,.96),rgba(24,20,32,.97));
+  border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:26px 28px 22px;box-shadow:0 24px 80px rgba(0,0,0,.65)}
+.mari-start-kicker{font-size:12px;letter-spacing:2px;opacity:.7;margin-bottom:6px}
+.mari-start-title{margin:0 0 10px;font-size:28px;font-weight:800;line-height:1.2;background:linear-gradient(90deg,#ffd1e3,#ff9ec4,#c9b6ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.mari-start-tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.mari-start-tags span{font-size:11px;padding:2px 10px;border-radius:99px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16)}
+.mari-start-overview{font-size:14px;line-height:1.75;opacity:.92;max-height:34vh;overflow:auto;padding:12px 14px;border-radius:10px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.07);margin-bottom:14px;white-space:normal}
+.mari-start-meta{font-size:13px;line-height:1.9;opacity:.9;margin-bottom:18px}
+.mari-start-role{font-size:11px;opacity:.6;margin-left:3px}
+.mari-start-btn{display:block;width:100%;padding:14px 18px;font-size:18px;font-weight:800;letter-spacing:1px;color:#fff;border:none;border-radius:12px;cursor:pointer;
+  background:linear-gradient(90deg,#e05a8a,#b05ae0);box-shadow:0 10px 28px rgba(224,90,138,.38);transition:transform .12s ease,filter .12s ease}
+.mari-start-btn:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.08)}
+.mari-start-btn:disabled{opacity:.75;cursor:wait}
+.mari-start-hint{font-size:12px;opacity:.65;margin-top:10px;line-height:1.6;text-align:center}
+.mari-start-foot{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin-top:10px}
+.mari-start-link{background:transparent;border:none;color:inherit;opacity:.55;font-size:12px;cursor:pointer;text-decoration:underline;padding:4px 8px}
+.mari-start-link:hover{opacity:.9}
+
+/* ── 战斗场景 / 角色头像 / 开始画面联动 ── */
+.mari-hud-combat{background:rgba(220,38,38,.28) !important;border:1px solid rgba(248,113,113,.6);color:#fecaca;font-weight:700;animation:mariDangerPulse 1.4s ease-in-out infinite}
+.mari-hud-char{display:flex;gap:7px;align-items:flex-start}
+.mari-hud-char-avatar{flex:0 0 34px;width:34px;height:34px;border-radius:50%;overflow:hidden;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08)}
+.mari-hud-char-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.mari-hud-char-body{flex:1;min-width:0}
+.mari-stage.combat .mari-stage-bg{filter:saturate(1.15) contrast(1.06)}
+.mari-stage.combat::after{content:'';position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 140px rgba(220,38,38,.55);animation:mariCombatPulse 2.2s ease-in-out infinite}
+@keyframes mariCombatPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.mari-npc-av{width:26px;height:26px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08)}
+
+/* ── 「下一步」操作条：主持人 [choices] 选项按钮 + 让主持人继续 ── */
+#mari-next-bar{
+  position:relative;z-index:9992;
+  width:100%;box-sizing:border-box;margin:0 0 6px 0;padding:7px 9px 8px;
+  background:rgba(24,22,34,.82);border:1px solid rgba(255,255,255,.14);border-radius:12px;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  box-shadow:0 4px 18px rgba(0,0,0,.35);color:#f1ecff;font-size:12.5px;
+  display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow-y:auto;
+}
+/* 桌面端：避开左下角固定的 Marinara 折叠条（它占 x 12~352），按钮条从折叠条右边开始 */
+@media (min-width: 721px){
+  #mari-next-bar{margin-left:104px;width:calc(100% - 104px)}
+}
+#mari-next-bar[hidden]{display:none !important}
+.mari-next-head{display:flex;align-items:center;gap:8px}
+.mari-next-title{font-weight:700;letter-spacing:.5px;font-size:12px;color:#e9d5ff;white-space:nowrap}
+.mari-next-continue{
+  margin-left:auto;padding:4px 10px;border-radius:99px;cursor:pointer;font-size:12px;
+  background:linear-gradient(135deg,rgba(139,92,246,.85),rgba(217,70,239,.8));color:#fff;border:1px solid rgba(255,255,255,.22);
+  font-weight:600;white-space:nowrap;
+}
+.mari-next-continue:hover:not(:disabled){filter:brightness(1.12)}
+.mari-next-continue:disabled{opacity:.55;cursor:default}
+.mari-next-list{display:flex;flex-direction:column;gap:4px}
+.mari-next-choice{
+  display:flex;align-items:flex-start;gap:7px;width:100%;text-align:left;cursor:pointer;
+  padding:6px 9px;border-radius:9px;border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.05);color:#f3eeff;font-size:12.5px;line-height:1.38;
+}
+.mari-next-choice b{
+  flex:0 0 18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+  font-size:11px;background:rgba(139,92,246,.35);border:1px solid rgba(167,139,250,.55);color:#ede9fe;margin-top:1px;
+}
+.mari-next-choice span{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}
+.mari-next-choice:hover:not(:disabled){background:rgba(139,92,246,.22);border-color:rgba(196,181,253,.6)}
+.mari-next-choice:disabled{opacity:.55;cursor:default}
+@media (max-width: 720px){
+  #mari-next-bar{max-height:34vh;font-size:12px}
+  .mari-next-continue{font-size:11px;padding:3px 8px}
+}
+
+/* ══ 原版 Marinara 风格全屏游戏界面（#mari-game，对齐 7860 原版布局） ══ */
+#mari-game{position:fixed;inset:0;z-index:100060;display:none;color:#f4f1f7;font-family:inherit;overflow:hidden}
+#mari-game.on{display:block}
+#mari-game *{box-sizing:border-box}
+body.mari-game-open #mari-hud,body.mari-game-open #mari-next-bar,body.mari-game-open #mari-toolbar{display:none !important}
+body.mari-game-open #mari-panel{z-index:100090}
+.mari-game-bg{position:absolute;inset:0;background-color:#0b0a10;background-size:cover;background-position:center;background-repeat:no-repeat}
+.mari-game-bg:not([style*="url("]){background-image:radial-gradient(1100px 620px at 18% 0%,rgba(224,90,138,.26),transparent 62%),radial-gradient(900px 620px at 100% 100%,rgba(96,165,250,.2),transparent 60%),linear-gradient(180deg,#14111c,#0b0a10)}
+.mari-game-bg.combat{filter:saturate(1.15) contrast(1.06)}
+.mari-game-shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(6,6,10,.42) 0%,rgba(6,6,10,.12) 28%,rgba(6,6,10,.62) 70%,rgba(6,6,10,.92) 100%)}
+.mari-game-sprites{position:absolute;inset:0;pointer-events:none}
+.mari-game-sprite{position:absolute;bottom:232px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 16px;border-radius:12px;background:rgba(12,10,18,.5);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(4px)}
+.mari-game-sprite.left{left:5%}
+.mari-game-sprite.right{right:5%}
+.mari-game-sprite b{font-size:14px;font-weight:800;color:#ffd1e3}
+.mari-game-sprite em{font-style:normal;font-size:11px;opacity:.8}
+
+.mari-game-mapbox{position:absolute;left:16px;top:16px;width:min(272px,60vw);display:flex;flex-direction:column;gap:6px}
+.mari-game-pills{display:flex;flex-wrap:wrap;gap:5px}
+.mari-game-pill{font-size:12px;padding:3px 10px;border-radius:99px;background:rgba(12,12,18,.66);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(6px);white-space:nowrap}
+.mari-game-pill.combat{background:rgba(220,38,38,.32);border-color:rgba(248,113,113,.6);color:#fecaca;font-weight:700}
+.mari-game-map{max-height:186px;overflow:hidden;transform-origin:top left}
+.mari-game-map .mari-map-card{transform:scale(var(--mari-map-zoom,1));transform-origin:top left;background:rgba(12,12,18,.66);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.16);border-radius:12px;transition:transform .15s ease}
+.mari-game-homemap{width:100%;max-height:none;overflow:visible}
+.mari-game-homemap .mari-hm-card{background:rgba(12,12,18,.66)}
+.mari-game-homemap .mari-hm-head span{display:block;font-size:8px}
+.mari-game-pairstage{width:100%;max-height:none;overflow:visible}
+.mari-game-pairstage .mari-hud-pairstage{width:100%!important}
+.mari-game-pairstage .mari-pair-stage{height:132px}
+.mari-game-map-empty{font-size:12px;padding:8px 12px;border-radius:10px;background:rgba(12,12,18,.66);border:1px solid rgba(255,255,255,.14);opacity:.85}
+.mari-game-mapctl{display:flex;flex-wrap:wrap;gap:4px}
+.mari-game-mapctl button{font-size:11px;padding:4px 9px;border-radius:8px;background:rgba(12,12,18,.66);border:1px solid rgba(255,255,255,.16);color:#f4f1f7;cursor:pointer;backdrop-filter:blur(6px)}
+.mari-game-mapctl button:hover{background:rgba(255,255,255,.16)}
+.mari-game-mapbox.locked .mari-game-mapctl [data-g="maplock"]{background:rgba(224,90,138,.42);border-color:#ff8ab5}
+
+.mari-game-topright{position:absolute;right:16px;top:16px;display:flex;gap:8px;align-items:center;z-index:3}
+.mari-game-bubble{padding:6px 12px;border-radius:99px;background:rgba(12,12,18,.66);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(6px);color:#fff;font-size:13px;cursor:pointer}
+.mari-game-bubble:hover{border-color:#ff8ab5}
+.mari-game-exit{padding:6px 10px;border-radius:99px;background:rgba(12,12,18,.5);border:1px solid rgba(255,255,255,.12);color:rgba(255,255,255,.78);font-size:12px;cursor:pointer}
+.mari-game-exit:hover{color:#fff;border-color:rgba(255,255,255,.35)}
+
+.mari-game-corners{position:absolute;right:16px;top:62px;display:flex;flex-direction:column;gap:10px;align-items:flex-end;z-index:4}
+.mari-gcorner{display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:99px;background:rgba(12,12,18,.66);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(6px);color:#fff;font-size:15px;cursor:pointer;min-width:48px;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.mari-gcorner b{font-size:12px;font-weight:700;opacity:.95;font-variant-numeric:tabular-nums}
+.mari-gcorner i{font-style:normal;font-size:10px;opacity:.6}
+.mari-gcorner:hover{border-color:#ff8ab5}
+.mari-gcorner.active{border-color:#ff8ab5;box-shadow:0 0 0 2px rgba(255,138,181,.3)}
+
+.mari-game-pop{position:absolute;right:88px;top:62px;width:min(330px,84vw);max-height:62vh;overflow:auto;padding:10px;border-radius:12px;background:rgba(16,14,22,.95);border:1px solid rgba(255,255,255,.16);box-shadow:0 14px 44px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:8px;z-index:6;font-size:13px}
+.mari-game-pop[hidden]{display:none}
+.mari-game-pop-head{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:13px}
+.mari-game-pop-head button{background:transparent;border:none;color:rgba(255,255,255,.7);cursor:pointer;font-size:13px}
+.mari-game-pop-list{display:flex;flex-direction:column;gap:4px}
+.mari-game-pop-row{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.06)}
+.mari-game-pop-row span{opacity:.75}
+.mari-game-pop-empty{font-size:12px;opacity:.6;line-height:1.6}
+.mari-game-pop .mari-wg{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px}
+
+.mari-game-narr{position:absolute;left:50%;transform:translateX(-50%);bottom:116px;width:min(900px,94vw);max-height:42vh;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(16,14,22,.86),rgba(10,9,14,.92));border:1px solid rgba(255,255,255,.15);border-radius:14px;backdrop-filter:blur(10px);box-shadow:0 16px 52px rgba(0,0,0,.55);z-index:3}
+.mari-game-narr-head{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid rgba(255,255,255,.08);font-size:12px;opacity:.86}
+.mari-game-narr-title{font-weight:700;letter-spacing:1px}
+.mari-game-progress{opacity:.75;font-variant-numeric:tabular-nums}
+.mari-game-gen{margin-left:auto;color:#ffd166;animation:mariGamePulse 1.2s ease-in-out infinite}
+@keyframes mariGamePulse{0%,100%{opacity:.45}50%{opacity:1}}
+.mari-game-narr-body{padding:12px 16px 10px;overflow:auto;font-size:16px;line-height:1.9;min-height:72px;user-select:text}
+.mari-game-narr.collapsed .mari-game-narr-body,.mari-game-narr.collapsed .mari-game-choices{display:none}
+.mari-game-narr.typing .mari-seg:last-child::after{content:'▌';margin-left:2px;color:#ff8ab5;animation:mariGameBlink .8s steps(2) infinite}
+@keyframes mariGameBlink{50%{opacity:0}}
+.mari-seg{margin:0}
+.mari-seg.narr{white-space:normal}
+.mari-seg-wait{opacity:.62;font-style:italic;font-size:14px}
+.mari-seg.dlg{margin:6px 0;padding-left:10px;border-left:2px solid rgba(255,255,255,.2)}
+.mari-seg.dlg .who{font-weight:800;color:#ffb3d1;margin-right:6px}
+.mari-seg.dlg .expr{font-style:normal;font-size:11px;padding:1px 7px;border-radius:99px;background:rgba(255,255,255,.1);margin-right:6px;vertical-align:middle}
+.mari-seg.dlg .to{font-size:12px;opacity:.72;margin-right:6px}
+.mari-seg.dlg .line.thought{font-style:italic;color:#cdd3ff;opacity:.9}
+.mari-seg.dlg .line.action{font-style:italic;opacity:.92}
+.mari-seg.dlg.whisper{border-left-color:#a78bfa}
+.mari-seg.dlg.whisper .line{color:#ddd0ff}
+.mari-seg.dlg.thought{border-left-color:#818cf8}
+.mari-seg.dlg.side{border-left-color:rgba(255,255,255,.14)}
+.mari-seg.dlg.side .line{opacity:.9}
+.mari-seg.dlg.action{border-left-style:dashed}
+.mari-seg.dice{font-size:13px;line-height:1.7;color:#fde68a;background:rgba(253,230,138,.08);border:1px solid rgba(253,230,138,.25);border-radius:8px;padding:6px 10px;margin-top:8px}
+.mari-game-choices{display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px 12px;border-top:1px solid rgba(255,255,255,.07)}
+.mari-gchoice{padding:8px 14px;border-radius:10px;border:1px solid rgba(255,138,181,.45);background:rgba(224,90,138,.16);color:#fff;font-size:14px;cursor:pointer;text-align:left;line-height:1.4;transition:background .12s ease}
+.mari-gchoice:hover{background:rgba(224,90,138,.34)}
+.mari-gchoice.continue{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.07);color:rgba(255,255,255,.82)}
+.mari-gchoice.continue:hover{background:rgba(255,255,255,.16)}
+
+.mari-game-actions{position:absolute;left:50%;transform:translateX(-50%);bottom:62px;width:min(900px,94vw);display:flex;justify-content:space-between;align-items:center;gap:8px;z-index:4;flex-wrap:wrap}
+.mari-game-act-left,.mari-game-act-right{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.mari-game-act-right{margin-left:auto}
+.mari-game-actions button{padding:7px 14px;border-radius:10px;background:rgba(14,12,20,.78);border:1px solid rgba(255,255,255,.18);color:#f4f1f7;font-size:13px;cursor:pointer;backdrop-filter:blur(6px)}
+.mari-game-actions button:hover{background:rgba(40,34,52,.9);border-color:rgba(255,255,255,.34)}
+.mari-game-actions button:disabled{opacity:.5;cursor:wait}
+.mari-game-next{background:linear-gradient(90deg,#e05a8a,#b05ae0) !important;border:none !important;font-weight:800;padding:7px 24px !important;box-shadow:0 6px 18px rgba(224,90,138,.35)}
+.mari-game-next:hover{filter:brightness(1.08)}
+.mari-game-autoplay.on{background:rgba(224,90,138,.36) !important;border-color:#ff8ab5 !important}
+.mari-game-interrupt{background:rgba(220,38,38,.8) !important;border-color:rgba(248,113,113,.7) !important;font-weight:700}
+.mari-game-inputbar{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;width:min(900px,94vw);display:flex;gap:8px;z-index:4}
+.mari-game-inputbar input{flex:1;min-width:0;padding:9px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(10,9,14,.78);color:#fff;font-size:14px;outline:none;backdrop-filter:blur(6px)}
+.mari-game-inputbar input:focus{border-color:#ff8ab5}
+.mari-game-inputbar button{padding:8px 20px;border-radius:10px;border:none;background:#e05a8a;color:#fff;font-weight:700;cursor:pointer;font-size:14px}
+.mari-game-inputbar button:hover{filter:brightness(1.08)}
+
+.mari-game-modal{position:absolute;inset:0;z-index:20;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:18px}
+.mari-game-modal[hidden]{display:none}
+.mari-game-modal-box{width:min(680px,94vw);max-height:82vh;display:flex;flex-direction:column;background:#17141f;border:1px solid rgba(255,255,255,.16);border-radius:14px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.mari-game-modal-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.1);font-size:14px}
+.mari-game-modal-head button{background:transparent;border:none;color:rgba(255,255,255,.75);cursor:pointer;font-size:15px}
+.mari-game-modal-body{padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.75}
+.mari-hist{padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.05);border-left:3px solid rgba(255,255,255,.2)}
+.mari-hist.user{border-left-color:#60a5fa;background:rgba(96,165,250,.12)}
+.mari-hist.ai{border-left-color:#e05a8a}
+.mari-hist>b{display:block;font-size:11px;opacity:.7;margin-bottom:2px;font-weight:700}
+.mari-hist p{margin:0;white-space:normal}
+#mari-game-toggle{position:fixed;right:14px;bottom:14px;z-index:9991;padding:7px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.22);background:rgba(20,16,28,.86);color:#f4f1f7;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+#mari-game-toggle:hover{border-color:#ff8ab5}
+body.mari-game-open #mari-game-toggle{display:none}
+@media (max-width:760px){
+  .mari-game-mapbox{width:min(248px,64vw)}
+  .mari-game-corners{top:56px;gap:6px}
+  .mari-gcorner{padding:5px 9px;font-size:13px}
+  .mari-game-narr{bottom:126px;max-height:38vh}
+  .mari-game-narr-body{font-size:15px;line-height:1.8}
+  .mari-game-actions{bottom:64px}
+  .mari-game-sprite{display:none}
+}
+
+/* 全屏游戏界面打开时：左下角 Marinara 面板默认隐藏，由游戏界面「⋯ 更多」切换显示 */
+body.mari-game-open #mari-panel{display:none !important}
+body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-index:100090;left:12px;bottom:106px;top:auto;max-height:calc(100vh - 150px)}
+
+.mari-game-sprite{bottom:auto;top:46%}
+
+/* 提示词预设编辑区 */
+.mari-presets { margin-top: 10px; border-top: 1px solid var(--SmartThemeBorderColor, #444); padding-top: 8px; }
+.mari-presets-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mari-preset-group { margin-top: 8px; }
+.mari-preset-group-title { font-weight: bold; color: #ffcf7a; margin: 6px 0 4px; }
+.mari-preset-item { border: 1px solid var(--SmartThemeBorderColor, #444); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; background: rgba(255,255,255,0.03); }
+.mari-preset-title { font-weight: bold; font-size: 0.95em; }
+.mari-preset-desc { font-size: 0.82em; opacity: 0.75; margin: 2px 0 4px; }
+.mari-preset-item textarea { width: 100%; box-sizing: border-box; font-size: 0.88em; line-height: 1.45; }
+.mari-preset-actions { display: flex; gap: 6px; margin-top: 4px; }
+.mari-preset-badge { font-size: 0.75em; padding: 0 5px; border-radius: 4px; background: #c0762a; color: #fff; }
+
+/* 提示词预设弹窗（建世界前 / 开局画面 / 设置页通用） */
+#mari-presets-modal { position: fixed; inset: 0; z-index: 100300; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-presets-modal .mari-presets-card { width: min(760px, 96vw); max-height: 90vh; display: flex; flex-direction: column; gap: 6px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
+.mari-presets-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.mari-presets-card-btns { display: flex; gap: 6px; }
+.mari-presets-card-body { overflow: auto; flex: 1; min-height: 200px; padding-right: 4px; }
+.mari-presets-card-body textarea { background: #11141a; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 6px; padding: 6px; }
+/* 🧩 HUD 控件提示词列表弹窗（开局前可从开始画面打开；层级在开始画面之上、控件编辑器之下） */
+#mari-hud-list-modal { position: fixed; inset: 0; z-index: 100115; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-hud-list-modal .mari-presets-card { width: min(680px, 96vw); max-height: 88vh; display: flex; flex-direction: column; gap: 8px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
+#mari-hud-list-modal .mari-presets-card-head button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+#mari-hud-list-modal .mari-hud-prompt-item { border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px 10px; margin-bottom: 8px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 6px; }
+#mari-hud-list-modal .mari-hud-prompt-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+#mari-hud-list-modal .mari-hud-prompt-head em { font-style: normal; opacity: .65; font-size: 11px; }
+#mari-hud-list-modal .mari-hud-prompt-head button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 3px 9px; cursor: pointer; font-size: 12px; }
+#mari-hud-list-modal .mari-hud-prompt-item textarea { width: 100%; box-sizing: border-box; background: #11141a; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 6px; padding: 6px 8px; font-size: 12.5px; line-height: 1.55; font-family: inherit; resize: vertical; }
+#mari-hud-list-modal .mari-hud-prompt-actions { display: flex; justify-content: flex-end; gap: 6px; }
+#mari-hud-list-modal .mari-hud-prompt-actions button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 4px 12px; cursor: pointer; font-size: 12px; }
+#mari-hud-list-modal .mari-hud-prompt-actions button.primary { background: #e05a8a; border-color: #e05a8a; font-weight: 700; }
+.mari-wiz-head-btns { display: flex; align-items: center; gap: 8px; }
+.mari-wiz-presets-btn { cursor: pointer; padding: 4px 10px; border-radius: 8px; border: 1px solid #6b5638; background: #2b2418; color: #ffd58a; font-size: 13px; white-space: nowrap; }
+.mari-wiz-presets-btn:hover { background: #3a301f; }
+
+/* 全屏游戏界面：立绘位显示 NPC 头像 + 角色弹窗里的 NPC 头像列表 */
+.mari-game-sprite.has-face { display: flex; align-items: center; gap: 8px; }
+.mari-game-sprite-face { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%; background-size: cover; background-position: center; border: 2px solid rgba(255,255,255,0.55); box-shadow: 0 2px 10px rgba(0,0,0,0.45); }
+.mari-game-sprite-info { display: flex; flex-direction: column; line-height: 1.25; }
+.mari-game-npc-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.mari-game-npc { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 8px; background: rgba(255,255,255,0.05); }
+.mari-game-npc-face { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 50%; background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; font-weight: bold; background-color: rgba(255,255,255,0.08); }
+.mari-game-npc-info { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.mari-game-npc-info i { font-style: normal; font-size: 0.78em; opacity: 0.7; }
+.mari-game-npc-info span { font-size: 0.8em; opacity: 0.8; }
+
+.mari-wg-editor[hidden]{display:none !important}
+
+
+/* ── 「记录」弹窗：按轮分组的卡片 + 重新生成 / 删除按钮 ── */
+.mari-hist-tip{font-size:11.5px;opacity:.72;line-height:1.65}
+.mari-hist-round{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08)}
+.mari-hist-round-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:700;opacity:.92}
+.mari-hist-round-acts{display:flex;gap:6px;flex-wrap:wrap}
+.mari-hist-btn{padding:3px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#f4f1f7;font-size:11.5px;cursor:pointer;line-height:1.5}
+.mari-hist-btn.regen:hover{border-color:#93c5fd;background:rgba(96,165,250,.22)}
+.mari-hist-btn.del:hover{border-color:#fca5a5;background:rgba(220,38,38,.28)}
+.mari-hist-btn.confirming{border-color:#fca5a5 !important;background:rgba(220,38,38,.6) !important;font-weight:700}
+
+.mari-hist-nosnap{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:400;color:#fde68a;background:rgba(245,158,11,.16);border:1px solid rgba(245,158,11,.35)}
+
+/* ── 读档确认弹窗（检查点恢复） ── */
+#mari-confirm-modal { position: fixed; inset: 0; z-index: 100400; background: rgba(0,0,0,0.62); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-confirm-modal .mari-confirm-card { width: min(520px, 94vw); max-height: 86vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 14px 16px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.65); }
+.mari-confirm-title { font-size: 15px; font-weight: 700; line-height: 1.5; }
+.mari-confirm-body { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.65; color: #d6d8de; }
+.mari-confirm-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.mari-confirm-btns button { padding: 5px 14px; border-radius: 8px; border: 1px solid #4a5160; background: #262a33; color: #e8e8ea; font-size: 13px; cursor: pointer; }
+.mari-confirm-btns button:hover { background: #313642; }
+.mari-confirm-btns button.danger { border-color: #b4534d; background: #5a2623; color: #ffe3e0; font-weight: 700; }
+.mari-confirm-btns button.danger:hover { background: #7a2f2a; }
+.mari-cp-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 6px; font-size: 11px; color: #a7f3d0; background: rgba(16,185,129,.14); border: 1px solid rgba(16,185,129,.35); }
+.mari-cp-tag.warn { color: #fde68a; background: rgba(245,158,11,.14); border-color: rgba(245,158,11,.35); }
+
+/* ── 「日志」页：大模型请求日志（发给模型的内容 / 返回 / tokens / 花费） ── */
+.mari-llm-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mari-llm-tools { display: flex; gap: 6px; }
+.mari-llm-tools button { padding: 3px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #f4f1f7; font-size: 11.5px; cursor: pointer; }
+.mari-llm-tools button.confirming { border-color: #fca5a5 !important; background: rgba(220,38,38,.6) !important; font-weight: 700; }
+.mari-llm-card { border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 7px 9px; margin-top: 7px; background: rgba(255,255,255,.03); display: flex; flex-direction: column; gap: 5px; }
+.mari-llm-card.latest { border-color: rgba(147,197,253,.45); background: rgba(96,165,250,.07); }
+.mari-llm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; }
+.mari-llm-kind { padding: 1px 7px; border-radius: 6px; background: rgba(129,140,248,.22); color: #c7d2fe; }
+.mari-llm-time { font-weight: 400; opacity: .72; font-size: 11.5px; }
+.mari-llm-badge.err { padding: 1px 6px; border-radius: 6px; background: rgba(220,38,38,.4); color: #fecaca; font-size: 11px; }
+.mari-llm-stats { display: flex; flex-wrap: wrap; gap: 5px 6px; font-size: 11.5px; }
+.mari-llm-stat { padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); white-space: nowrap; }
+.mari-llm-stat.cost { color: #fde68a; border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.12); }
+.mari-llm-stat.dim { opacity: .55; }
+.mari-llm-note { font-size: 11px; color: #fde68a; opacity: .9; }
+.mari-llm-err { font-size: 11.5px; color: #fecaca; background: rgba(220,38,38,.18); border: 1px solid rgba(220,38,38,.35); border-radius: 8px; padding: 5px 8px; }
+.mari-llm-msg { font-size: 11.5px; }
+.mari-llm-msg summary { cursor: pointer; padding: 3px 4px; border-radius: 6px; opacity: .92; user-select: none; }
+.mari-llm-msg summary:hover { background: rgba(255,255,255,.06); }
+.mari-llm-pre { margin: 4px 0 2px; padding: 7px 8px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: #11141a; color: #d6d8de; border: 1px solid #2f3540; border-radius: 8px; font-size: 11.5px; line-height: 1.6; font-family: inherit; user-select: text; }
+.mari-llm-price { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; background: rgba(255,255,255,.03); }
+.mari-price-grid { display: flex; flex-direction: column; gap: 4px; }
+.mari-panel-body .mari-price-grid label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0; }
+.mari-panel-body input.mari-price-input { width: 92px; flex: 0 0 92px; margin: 0; text-align: right; padding: 4px 7px; font-size: 13px; user-select: text; -webkit-user-select: text; cursor: text; pointer-events: auto; }
+.mari-llm-stat.cache { color: #93c5fd; border-color: rgba(147,197,253,.35); }
+
+/* ── 酒馆扩展设置页：一键总开关 ── */
+.mari-master-box { margin: 6px 0 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); }
+.mari-master-btn { display: block; width: 100%; padding: 9px 10px !important; border-radius: 8px !important; font-size: 13px; font-weight: 700; text-align: center; cursor: pointer; }
+.mari-master-btn.mari-master-on { background: linear-gradient(90deg, rgba(34,197,94,.38), rgba(16,185,129,.26)) !important; border: 1px solid rgba(74,222,128,.7) !important; color: #dcfce7 !important; }
+.mari-master-btn.mari-master-off { background: linear-gradient(90deg, rgba(239,68,68,.36), rgba(127,29,29,.28)) !important; border: 1px solid rgba(248,113,113,.7) !important; color: #fee2e2 !important; }
+.mari-settings-inline input:disabled { opacity: .4; }
+
+/* ─── HUD 控件管理（设置页：选择显示哪些 / 自定义） ─── */
+.mari-hud-manager { margin: 10px 0; padding: 10px; border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 10px; background: var(--white10a, rgba(255,255,255,.05)); }
+.mari-hud-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.mari-hud-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--black30a, rgba(0,0,0,.25)); border: 1px solid var(--white10a, rgba(255,255,255,.12)); }
+.mari-hud-item-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
+.mari-hud-item-main span { font-size: 0.86em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mari-hud-item-main em { font-style: normal; font-size: 0.72em; opacity: .65; margin-left: auto; white-space: nowrap; }
+.mari-hud-edit-btn { flex: none; background: var(--grey20, #2a2a2e); color: inherit; border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 0.82em; }
+.mari-hud-edit-btn:hover { background: var(--white20a, rgba(255,255,255,.2)); }
+.mari-hud-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.78em; }
+.mari-hud-presets button { background: var(--grey20, #2a2a2e); color: inherit; border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 1em; }
+.mari-hud-presets button:hover { border-color: var(--mainAccent, #7aa2f7); }
+.mari-hud-manager .mari-presets-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.mari-hud-manager .mari-presets-head button { background: #4a72b0; color: #fff; border: 0; border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 0.8em; }
+
+/* ── 设置页分类折叠（下拉分组，避免设置页太长） ── */
+.mari-settings { display: flex; flex-direction: column; gap: 7px; }
+.mari-set-group { border: 1px solid var(--white20a, rgba(255,255,255,.2)); border-radius: 10px; background: var(--white10a, rgba(255,255,255,.04)); overflow: hidden; }
+.mari-set-group > summary { list-style: none; cursor: pointer; padding: 9px 11px; font-weight: 700; font-size: .9em; display: flex; align-items: center; gap: 6px; user-select: none; -webkit-user-select: none; }
+.mari-set-group > summary::-webkit-details-marker { display: none; }
+.mari-set-group > summary::before { content: '▸'; font-size: .85em; opacity: .8; transition: transform .15s ease; }
+.mari-set-group[open] > summary::before { content: '▾'; }
+.mari-set-group > summary:hover { background: var(--white10a, rgba(255,255,255,.08)); }
+.mari-set-body { padding: 2px 11px 11px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--white10a, rgba(255,255,255,.1)); }
+.mari-set-body > label { margin: 0; }
+
+/* ── 所有浮窗可拖动：标题栏/把手手势提示 ── */
+.mari-wg-editor-head, .mari-presets-card-head, .mari-confirm-title, .mari-start-title, .mari-game-modal-head, .mari-hmi-head {
+    cursor: move;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.mari-wg-editor-head button, .mari-presets-card-head button, .mari-game-modal-head button, .mari-hmi-head button { cursor: pointer; }
+.mari-start-title { padding: 2px 0; }
+.mari-wg-editor button[data-wg-ed-fillmap] { background: rgba(224,90,138,.22); border: 1px solid rgba(255,138,181,.45); color: #ffd7e6; border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 12px; }
+.mari-wg-editor-head button { cursor: pointer; }
+/* ── 控件本身可拖动（HUD 数值卡片 / 节点地图 / 家庭户型图 / 右侧圆角控件按钮） ── */
+.mari-game-nodemap { display: flex; flex-direction: column; gap: 6px; }
+.mari-wg-head, .mari-map-name, .mari-hm-head, .mari-gcorner, .mari-game-pop-head {
+    cursor: move;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.mari-wg-btn, .mari-hm-head button, .mari-game-pop-head button, .mari-gcorner button { cursor: pointer; }
+/* ── 预置 HUD 控件库弹窗 / 向导内预置控件区（独立附加设置，随时可增删改）── */
+.mari-wg-editor { z-index: 100350; }
+#mari-preset-widgets-modal { position: fixed; inset: 0; z-index: 100310; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#mari-preset-widgets-modal .mari-presets-card { width: min(720px, 96vw); max-height: 88vh; display: flex; flex-direction: column; gap: 8px; background: #1c1f26; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
+#mari-preset-widgets-modal .mari-presets-card-head { cursor: move; user-select: none; }
+#mari-preset-widgets-modal .mari-presets-card-head button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+#mari-preset-widgets-modal .mari-hud-prompt-item { border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px 10px; margin-bottom: 8px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 6px; }
+#mari-preset-widgets-modal .mari-hud-prompt-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+#mari-preset-widgets-modal .mari-hud-prompt-head em { font-style: normal; opacity: .65; font-size: 11px; }
+#mari-preset-widgets-modal .mari-hud-prompt-head button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 7px; padding: 3px 9px; cursor: pointer; font-size: 12px; }
+.mari-wiz-preset-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.mari-wiz-preset-row { border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px 10px; background: rgba(255,255,255,.03); display: flex; flex-direction: column; gap: 6px; opacity: .72; }
+.mari-wiz-preset-row.on { opacity: 1; border-color: rgba(224,90,138,.5); }
+.mari-wiz-preset-check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; cursor: pointer; }
+.mari-wiz-preset-check em { font-style: normal; opacity: .65; font-size: 11px; }
+.mari-wiz-preset-row textarea { width: 100%; box-sizing: border-box; background: #11141a; color: #e8e8ea; border: 1px solid #3c4250; border-radius: 6px; padding: 6px 8px; font-size: 12.5px; line-height: 1.55; font-family: inherit; resize: vertical; }
+
+/* 设置页预置控件库：只展示 + ✎ 查看修改（创建时的勾选在向导里） */
+.mari-preset-widget-item { flex-direction: column !important; align-items: stretch !important; gap: 4px !important; }
+.mari-preset-widget-row { display: flex; align-items: center; gap: 8px; }
+.mari-preset-widget-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.mari-preset-widget-title b { font-size: .86em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mari-preset-widget-title em { font-style: normal; font-size: .72em; opacity: .65; margin-left: auto; white-space: nowrap; }
+.mari-preset-widget-prompt { font-size: .76em; opacity: .8; white-space: pre-wrap; line-height: 1.5; padding: 5px 7px; border-radius: 6px; background: rgba(0,0,0,.18); border: 1px solid rgba(255,255,255,.08); max-height: 90px; overflow: auto; }
+
+/* 事件规则 HUD 控件（⚡ 触发状态 / 进度） */
+.mari-wg-rule-widget.triggered{border-color:#ef4444!important;box-shadow:0 0 0 1px rgba(239,68,68,.55),0 0 18px rgba(239,68,68,.28)}
+.mari-wg-rules{display:flex;flex-direction:column;gap:7px}
+.mari-wg-rule{display:flex;flex-direction:column;gap:4px;padding:5px 6px;border-radius:8px;background:rgba(255,255,255,.04)}
+.mari-wg-rule.triggered{background:rgba(239,68,68,.12)}
+.mari-wg-rule-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px}
+.mari-wg-rule-state{font-weight:700;color:#fbbf24}
+.mari-wg-rule.triggered .mari-wg-rule-state{color:#ff7a7a}
+.mari-wg-rule-top b{font-variant-numeric:tabular-nums;color:#fff}
+.mari-wg-rule-name{font-size:11px;line-height:1.35;opacity:.78;word-break:break-word}
+.mari-wg-rule-detail{font-size:11px;line-height:1.35;color:#ffd0d0;font-weight:600}
+.mari-wg-rule-empty{font-size:12px;opacity:.7;padding:4px 0}
+.mari-gcorner.triggered{border-color:#ef4444;box-shadow:0 0 0 2px rgba(239,68,68,.45),0 0 16px rgba(239,68,68,.45);animation:mariRulePulse 1.35s ease-in-out infinite}
+.mari-gcorner.triggered b{color:#ff9a9a}
+@keyframes mariRulePulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+
+/* 事件规则缺地图状态 */
+.mari-wg-rule.missing{background:rgba(251,191,36,.08);border:1px dashed rgba(251,191,36,.45)}
+.mari-wg-rule.missing .mari-wg-rule-state{color:#f59e0b}
+.mari-gcorner.missing-map{border-color:#f59e0b;box-shadow:0 0 0 1px rgba(245,158,11,.45)}
+.mari-gcorner.missing-map b{color:#fbbf24}
+
+/* 数值控件：阈值触发提示词（编辑框 + HUD 状态行） */
+.mari-wg-ed-thr-wrap{display:flex;flex-direction:column;gap:6px;margin:6px 0 4px;padding:8px;border-radius:8px;background:rgba(251,191,36,.06);border:1px solid rgba(251,191,36,.22)}
+.mari-wg-ed-thr-wrap.send{background:rgba(96,165,250,.06);border-color:rgba(96,165,250,.26)}
+.mari-wg-ed-thr-wrap.send .mari-wg-ed-thr-head b{color:#93c5fd}
+.mari-wg-ed-thr-wrap.map .mari-wg-ed-thr-head b{color:#ff9dbd}
+.mari-wg-ed-thr-head button{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);border-radius:6px;color:#e8e8ea;font-size:11.5px;padding:3px 8px;cursor:pointer}
+.mari-wg-ed-thr-head button:hover{border-color:#ff9dbd;color:#fff}
+.mari-wg-ed-thr-wrap.send .mari-wg-ed-thr-head button:hover{border-color:#93c5fd}
+.mari-wg-ed-thr-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mari-wg-ed-thr-head b{font-size:12.5px;color:#fbbf24}
+.mari-wg-ed-thrs{display:flex;flex-direction:column;gap:7px}
+.mari-wg-ed-thr{display:flex;flex-direction:column;gap:5px;padding:7px;border-radius:8px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.08)}
+.mari-wg-ed-thr-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mari-wg-ed-thr-line select,.mari-wg-ed-thr-line input[type="number"],.mari-wg-ed-thr-line input[type="text"]{background:#11141a;color:#e8e8ea;border:1px solid #3c4250;border-radius:6px;padding:4px 6px;font-size:12px}
+.mari-wg-ed-thr-line input[type="number"]{width:86px}
+.mari-wg-ed-thr-line input[type="text"]{flex:1 1 160px;min-width:120px}
+.mari-wg-ed-thr-line select{max-width:128px}
+.mari-wg-ed-thr-when{font-size:12px;opacity:.8}
+.mari-wg-ed-thr-line button{background:transparent;border:none;color:#ff8080;cursor:pointer;font-size:13px;padding:2px 6px}
+.mari-wg-ed-thr textarea{width:100%;box-sizing:border-box;background:#11141a;color:#e8e8ea;border:1px solid #3c4250;border-radius:6px;padding:6px 8px;font-size:12.5px;line-height:1.5;font-family:inherit;resize:vertical}
+.mari-wg-thr-line{margin-top:5px;padding-top:5px;border-top:1px dashed rgba(255,255,255,.12);font-size:11.5px;font-weight:600;color:#fbbf24;line-height:1.35;word-break:break-word}
+.mari-wg-thr-line.on{color:#ff7a7a;border-top-color:rgba(239,68,68,.35)}
+
+/* ── 🎎 简易双人姿势舞台（纯 Canvas 2D，类似家庭户型图的常驻控件）── */
+.mari-hud-pairstage { width: 232px; max-width: 100%; pointer-events: auto; }
+.mari-pair-card {
+    position: relative;
+    background: rgba(12, 12, 18, 0.72);
+    border: 1px solid rgba(255, 138, 181, 0.28);
+    border-radius: 12px;
+    padding: 5px 6px 4px;
+    backdrop-filter: blur(6px);
+    box-sizing: border-box;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+.mari-pair-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 1px 3px 4px; flex: none; cursor: grab; user-select: none; }
+.mari-pair-head b { font-size: 10.5px; color: #ffd0e2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mari-pair-head span { font-size: 8.5px; opacity: 0.62; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.mari-pair-stage {
+    position: relative;
+    width: 100%;
+    height: 150px;
+    flex: none;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #120f1d;
+}
+.mari-pair-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.mari-pair-foot { display: flex; align-items: center; gap: 4px; padding: 3px 2px 0; font-size: 9px; min-width: 0; }
+.mari-pair-pose {
+    flex: 1 1 auto; min-width: 0; max-width: 100%;
+    background: rgba(16, 16, 22, 0.86); color: #ffd0e2;
+    border: 1px solid rgba(255, 138, 181, 0.32); border-radius: 6px;
+    font-size: 9px; padding: 2px 4px; cursor: pointer;
+}
+.mari-pair-note { font-style: normal; flex: none; opacity: 0.6; font-size: 8.5px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] {
+    position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important;
+    margin: 0 !important; z-index: 100000 !important;
+}
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-card {
+    width: 100vw; height: 100vh; border-radius: 0; border: none; padding: 10px 12px 8px; background: rgba(9, 10, 16, 0.97); backdrop-filter: none;
+}
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-head { padding: 2px 4px 8px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-head b { font-size: 16px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-head span { font-size: 12px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-head .mari-hm-fullbtn { width: 26px; height: 24px; font-size: 15px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-stage { flex: 1 1 auto; height: auto; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-foot { padding: 8px 4px 2px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-pose { font-size: 12px; padding: 4px 8px; max-width: 420px; }
+.mari-hud-pairstage[data-pair-fullscreen="1"] .mari-pair-note { font-size: 11px; }
+@media (max-width: 700px) {
+    .mari-hud-pairstage { width: 210px; }
+    .mari-pair-stage { height: 132px; }
+    .mari-pair-note { display: none; }
+}
+
+/* ── 家庭户型图：窥视点悬停提示结构化编辑 ── */
+.mari-hm-peep-editor{margin-top:10px;padding:9px;border:1px solid rgba(255,170,205,.22);border-radius:10px;background:rgba(255,255,255,.03)}
+.mari-hm-peep-title{display:flex;align-items:baseline;gap:8px;margin-bottom:7px}
+.mari-hm-peep-title b{font-size:12px;color:#ffd0e2}
+.mari-hm-peep-title span{font-size:10px;opacity:.55}
+.mari-hm-peep-list{display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto;padding-right:2px}
+.mari-hm-peep-row{border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:7px;background:rgba(12,12,18,.5)}
+.mari-hm-peep-row-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;font-size:11.5px;color:#ffe0ec}
+.mari-hm-peep-row-head button{font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#ffb3c7;cursor:pointer}
+.mari-hm-peep-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 7px}
+.mari-hm-peep-grid label{display:flex;flex-direction:column;gap:2px;font-size:10px;color:rgba(255,255,255,.68);min-width:0}
+.mari-hm-peep-grid label.wide{grid-column:1 / -1}
+.mari-hm-peep-grid input,.mari-hm-peep-grid select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11px;font-family:inherit}
+.mari-hm-peep-editor > button{margin-top:7px}
+
+/* ═══════════════════════════════════════════════════════════
+   多角色作息 · 动静调度台（HUD 卡片 + 全屏时间轴面板）
+   ═══════════════════════════════════════════════════════════ */
+.mari-sched-body { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.mari-sched-body-top { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.mari-sched-nowtxt { font-size:12.5px; font-weight:700; color:#d9f1ff; letter-spacing:.2px; }
+.mari-sched-paused { margin-left:4px; font-size:10px; color:#fbbf24; font-weight:500; }
+.mari-sched-open-btn { font-size:10.5px; padding:3px 8px; border-radius:7px; border:1px solid rgba(56,189,248,.45); background:rgba(56,189,248,.14); color:#bae6fd; cursor:pointer; white-space:nowrap; }
+.mari-sched-open-btn:hover { background:rgba(56,189,248,.28); color:#fff; }
+.mari-sched-mini { position:relative; padding:3px 0 11px; }
+.mari-sched-mini-rows { display:flex; flex-direction:column; gap:2px; }
+.mari-sched-mini-row { position:relative; height:7px; border-radius:4px; background:rgba(255,255,255,.07); overflow:hidden; }
+.mari-sched-mini-seg { position:absolute; top:0; bottom:0; }
+.mari-sched-mini-now { position:absolute; top:0; bottom:10px; width:2px; margin-left:-1px; background:#ff4d6d; box-shadow:0 0 5px rgba(255,77,109,.9); z-index:3; pointer-events:none; }
+.mari-sched-mini-ticks { position:absolute; left:0; right:0; bottom:-1px; display:flex; justify-content:space-between; font-size:8px; opacity:.45; pointer-events:none; }
+.mari-sched-chips { display:flex; flex-direction:column; gap:3px; }
+.mari-sched-chip { display:flex; align-items:center; gap:4px; font-size:11px; min-width:0; padding:2px 4px; border-radius:6px; background:rgba(255,255,255,.035); }
+.mari-sched-chip .dot, .mari-sched-insp-title .dot { width:7px; height:7px; border-radius:50%; background:var(--c,#4f8cff); flex:0 0 auto; box-shadow:0 0 5px var(--c,#4f8cff); }
+.mari-sched-chip .nm { font-weight:700; color:#fff; white-space:nowrap; }
+.mari-sched-chip .loc { color:#bae6fd; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:96px; }
+.mari-sched-chip .act { color:rgba(255,255,255,.72); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1 1 auto; min-width:0; }
+.mari-sched-chip .nz { font-size:9.5px; font-weight:700; color:#fde68a; min-width:17px; text-align:right; }
+.mari-sched-chip .nzbar { width:26px; height:4px; border-radius:3px; background:rgba(255,255,255,.12); overflow:hidden; flex:0 0 auto; }
+.mari-sched-chip .nzbar i { display:block; height:100%; background:linear-gradient(90deg,#38bdf8,#f59e0b,#ef4444); }
+.mari-sched-chip .mari-sched-next { font-size:9.5px; color:rgba(255,255,255,.55); white-space:nowrap; }
+.mari-sched-chip.dev { background:rgba(239,68,68,.13); box-shadow:inset 0 0 0 1px rgba(239,68,68,.35); }
+.mari-sched-chip.dev .loc { color:#fca5a5; font-weight:700; }
+.mari-sched-devline { font-size:10.5px; color:#fca5a5; background:rgba(239,68,68,.1); border-radius:6px; padding:3px 6px; line-height:1.4; }
+
+#mari-schedule-panel { position:fixed; inset:0; z-index:100250; display:none; }
+#mari-schedule-panel .mari-sched-backdrop { position:absolute; inset:0; background:rgba(5,7,12,.55); backdrop-filter:blur(2px); }
+#mari-schedule-panel .mari-sched-win { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(1180px,96vw); height:min(760px,90vh); display:flex; flex-direction:column; color:#eef2ff; background:linear-gradient(180deg,#151a26,#0e121b); border:1px solid rgba(125,211,252,.35); border-radius:16px; box-shadow:0 24px 80px rgba(0,0,0,.65); overflow:hidden; font-size:12px; }
+.mari-sched-head { display:flex; align-items:center; gap:10px; padding:9px 12px; background:linear-gradient(90deg,rgba(56,189,248,.18),rgba(167,139,250,.12)); border-bottom:1px solid rgba(255,255,255,.1); cursor:grab; user-select:none; flex:0 0 auto; flex-wrap:wrap; }
+.mari-sched-head:active { cursor:grabbing; }
+.mari-sched-title { font-weight:800; font-size:13.5px; letter-spacing:.3px; }
+.mari-sched-dirty { color:#fbbf24; font-size:10.5px; font-weight:600; margin-left:4px; }
+.mari-sched-clock { display:flex; align-items:center; gap:6px; padding:2px 8px; border-radius:99px; background:rgba(0,0,0,.28); border:1px solid rgba(255,255,255,.12); }
+.mari-sched-clocktxt { font-weight:800; color:#7dd3fc; font-size:12.5px; }
+.mari-sched-pausedflag { font-size:10px; opacity:.7; }
+.mari-sched-headbtns { margin-left:auto; display:flex; gap:5px; flex-wrap:wrap; }
+.mari-sched-btn { padding:4px 9px; border-radius:8px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06); color:#e7edf7; cursor:pointer; font-size:11px; font-family:inherit; white-space:nowrap; }
+.mari-sched-btn:hover { background:rgba(255,255,255,.14); }
+.mari-sched-btn.primary { background:rgba(56,189,248,.24); border-color:rgba(56,189,248,.55); color:#e0f2fe; font-weight:700; }
+.mari-sched-btn.danger { color:#fca5a5; border-color:rgba(239,68,68,.4); background:rgba(239,68,68,.12); }
+.mari-sched-mini-btn { padding:2px 6px; border-radius:6px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06); color:#dbeafe; cursor:pointer; font-size:10px; font-family:inherit; white-space:nowrap; }
+.mari-sched-mini-btn:hover { background:rgba(255,255,255,.14); }
+.mari-sched-mini-btn.danger { color:#fca5a5; border-color:rgba(239,68,68,.35); }
+.mari-sched-tabs { display:flex; align-items:center; gap:4px; padding:5px 10px 0; border-bottom:1px solid rgba(255,255,255,.08); background:rgba(0,0,0,.16); flex:0 0 auto; }
+.mari-sched-tab { padding:6px 12px; border:none; border-bottom:2px solid transparent; background:transparent; color:rgba(255,255,255,.62); cursor:pointer; font-size:12px; font-family:inherit; }
+.mari-sched-tab.active { color:#7dd3fc; border-bottom-color:#38bdf8; font-weight:700; }
+.mari-sched-headtip { margin-left:auto; font-size:10.5px; color:rgba(255,255,255,.5); padding-bottom:5px; }
+.mari-sched-main { flex:1 1 auto; min-height:0; overflow:hidden; position:relative; }
+.mari-sched-tlwrap { display:flex; height:100%; min-height:0; }
+.mari-sched-tl { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; overflow:auto; padding:10px 8px 8px 10px; }
+.mari-sched-ruler-wrap { display:flex; padding-left:142px; margin-bottom:2px; position:sticky; top:0; z-index:5; background:linear-gradient(180deg,#111622 70%,rgba(17,22,34,0)); }
+.mari-sched-ruler { position:relative; flex:1 1 auto; height:22px; margin-right:6px; }
+.mari-sched-tick { position:absolute; top:0; bottom:0; border-left:1px solid rgba(255,255,255,.16); padding-left:3px; font-size:9.5px; color:rgba(255,255,255,.55); }
+.mari-sched-tick.major { border-left-color:rgba(125,211,252,.4); color:#9bd8f7; }
+.mari-sched-rows { display:flex; flex-direction:column; gap:7px; }
+.mari-sched-row { display:flex; align-items:stretch; gap:6px; min-height:56px; }
+.mari-sched-rowlabel { width:136px; flex:0 0 136px; padding:5px 6px; border-radius:9px; background:rgba(255,255,255,.045); border-left:3px solid var(--c,#4f8cff); display:flex; flex-direction:column; gap:3px; min-width:0; }
+.mari-sched-rowtop { display:flex; align-items:center; gap:4px; min-width:0; }
+.mari-sched-rowtop .dot { width:8px; height:8px; border-radius:50%; background:var(--c); flex:0 0 auto; }
+.mari-sched-rowtop .nm { font-weight:700; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1 1 auto; min-width:0; }
+.mari-sched-rowsub { font-size:9.5px; color:rgba(255,255,255,.5); display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.mari-sched-st { padding:1px 5px; border-radius:99px; background:rgba(255,255,255,.08); font-size:9px; }
+.mari-sched-st.ok { color:#6ee7b7; background:rgba(16,185,129,.12); }
+.mari-sched-st.warn { color:#fca5a5; background:rgba(239,68,68,.15); }
+.mari-sched-track { position:relative; flex:1 1 auto; min-width:0; border-radius:9px; background:rgba(255,255,255,.028); border:1px solid rgba(255,255,255,.06); overflow:hidden; cursor:crosshair; }
+.mari-sched-gridline { position:absolute; top:0; bottom:0; border-left:1px dashed rgba(255,255,255,.06); pointer-events:none; }
+.mari-sched-gridline.major { border-left-color:rgba(125,211,252,.14); }
+.mari-sched-nowline { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#ff4d6d; box-shadow:0 0 6px rgba(255,77,109,.9); z-index:4; pointer-events:none; }
+.mari-sched-block { position:absolute; top:5px; bottom:5px; border-radius:7px; background:linear-gradient(180deg,color-mix(in srgb,var(--c) 72%,#fff 6%),var(--c)); opacity:.92; cursor:grab; user-select:none; overflow:hidden; box-shadow:0 1px 5px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.18); z-index:2; touch-action:none; }
+.mari-sched-block:hover { filter:brightness(1.12); z-index:3; }
+.mari-sched-block.selected { box-shadow:0 0 0 2px #fff,0 0 12px var(--c); z-index:6; filter:brightness(1.1); }
+.mari-sched-block.wrap { opacity:.7; border-radius:0 7px 7px 0; }
+.mari-sched-blk-inner { position:absolute; inset:0 8px; display:flex; flex-direction:column; justify-content:center; gap:1px; pointer-events:none; overflow:hidden; }
+.mari-sched-blk-act { font-size:10.5px; font-weight:800; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.5); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.15; }
+.mari-sched-blk-meta { font-size:9px; color:rgba(255,255,255,.88); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-shadow:0 1px 2px rgba(0,0,0,.45); line-height:1.1; }
+.mari-sched-rz-l, .mari-sched-rz-r { position:absolute; top:0; bottom:0; width:7px; cursor:ew-resize; z-index:3; }
+.mari-sched-rz-l { left:0; }
+.mari-sched-rz-r { right:0; }
+.mari-sched-rz-l:hover, .mari-sched-rz-r:hover { background:rgba(255,255,255,.35); }
+.mari-sched-tl-hint { margin-top:8px; font-size:10.5px; color:rgba(255,255,255,.45); line-height:1.5; }
+.mari-sched-insp { width:310px; flex:0 0 310px; border-left:1px solid rgba(255,255,255,.09); background:rgba(0,0,0,.2); overflow:auto; padding:9px 10px 16px; display:flex; flex-direction:column; gap:9px; }
+.mari-sched-insp-sec { background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.07); border-radius:10px; padding:8px; display:flex; flex-direction:column; gap:6px; }
+.mari-sched-insp-title { display:flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; color:#bae6fd; }
+.mari-sched-insp-title .mari-sched-mini-btn { margin-left:auto; }
+.mari-sched-insp-empty { font-size:11px; color:rgba(255,255,255,.42); line-height:1.6; text-align:center; padding:10px 4px; }
+.mari-sched-insp-empty.small { padding:4px; }
+.mari-sched-fld { display:flex; flex-direction:column; gap:3px; font-size:10.5px; color:rgba(255,255,255,.68); min-width:0; }
+.mari-sched-fld input, .mari-sched-fld select, .mari-sched-fld textarea { width:100%; box-sizing:border-box; background:#0e1420; color:#eef2ff; border:1px solid rgba(125,211,252,.22); border-radius:6px; padding:4px 6px; font-size:11.5px; font-family:inherit; }
+.mari-sched-fld input[type=range] { padding:0; accent-color:#38bdf8; }
+.mari-sched-fld textarea { resize:vertical; }
+.mari-sched-fld2 { display:flex; gap:6px; align-items:flex-end; flex-wrap:wrap; }
+.mari-sched-fld2 .mari-sched-fld { flex:1 1 90px; }
+.mari-sched-check { display:flex; align-items:center; gap:5px; font-size:10.5px; color:rgba(255,255,255,.75); cursor:pointer; }
+.mari-sched-btnrow { display:flex; gap:5px; flex-wrap:wrap; }
+.mari-sched-charlist { display:flex; flex-direction:column; gap:5px; }
+.mari-sched-charrow { display:flex; align-items:center; gap:4px; }
+.mari-sched-charrow input[type=color] { width:24px; height:24px; padding:0; border:1px solid rgba(255,255,255,.2); border-radius:5px; background:none; cursor:pointer; flex:0 0 auto; }
+.mari-sched-charrow input[data-sched-char-name] { flex:1 1 auto; min-width:0; background:#0e1420; color:#eef2ff; border:1px solid rgba(125,211,252,.22); border-radius:6px; padding:3px 5px; font-size:11px; }
+.mari-sched-char-n { font-size:9.5px; color:rgba(255,255,255,.45); white-space:nowrap; }
+.mari-sched-setgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 6px; }
+.mari-sched-badge { padding:1px 6px; border-radius:99px; background:rgba(255,255,255,.1); font-size:10px; }
+.mari-sched-badge.warn { background:rgba(239,68,68,.22); color:#fca5a5; }
+.mari-sched-devcard { font-size:10.5px; line-height:1.45; color:#fecaca; background:rgba(239,68,68,.1); border:1px solid rgba(239,68,68,.25); border-radius:7px; padding:5px 6px; display:flex; flex-direction:column; gap:4px; }
+.mari-sched-devbtns { display:flex; gap:4px; flex-wrap:wrap; }
+.mari-sched-devnote { font-size:9.5px; color:rgba(255,255,255,.5); }
+.mari-sched-prompttab, .mari-sched-jsontab { height:100%; overflow:auto; padding:10px 12px 14px; display:flex; flex-direction:column; gap:8px; }
+.mari-sched-promptbar { display:flex; align-items:center; gap:8px; justify-content:space-between; font-size:11px; color:rgba(255,255,255,.65); }
+.mari-sched-promptpre { margin:0; flex:1 1 auto; min-height:0; overflow:auto; white-space:pre-wrap; word-break:break-word; background:#0b0f18; border:1px solid rgba(125,211,252,.25); border-radius:10px; padding:10px 12px; font-size:11.5px; line-height:1.6; color:#dbeafe; font-family:inherit; }
+.mari-sched-placeholders { font-size:10.5px; color:rgba(255,255,255,.55); line-height:1.8; }
+.mari-sched-placeholders code { background:rgba(56,189,248,.14); color:#7dd3fc; padding:1px 5px; border-radius:4px; font-family:ui-monospace,Consolas,monospace; font-size:10px; }
+.mari-sched-jsonarea { flex:1 1 auto; min-height:0; width:100%; box-sizing:border-box; background:#0b0f18; color:#dbeafe; border:1px solid rgba(125,211,252,.25); border-radius:10px; padding:10px; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; line-height:1.5; resize:none; }
+.mari-sched-resize { position:absolute; right:0; bottom:0; width:18px; height:18px; cursor:nwse-resize; background:linear-gradient(135deg,transparent 50%,rgba(125,211,252,.5) 50%); z-index:9; }
+/* 地图配置 / AI 生成作息 */
+.mari-sched-mapmeta { font-size:10.5px; color:rgba(255,255,255,.72); line-height:1.5; }
+.mari-sched-mapmeta b { color:#bae6fd; }
+.mari-sched-roomchips { display:flex; flex-wrap:wrap; gap:4px; max-height:78px; overflow:auto; }
+.mari-sched-roomchips span { padding:1px 6px; border-radius:99px; background:rgba(56,189,248,.12); border:1px solid rgba(56,189,248,.22); color:#bae6fd; font-size:9.5px; }
+.mari-sched-roomchips span.dim { opacity:.6; border-style:dashed; }
+.mari-sched-maprooms { width:100%; box-sizing:border-box; background:#0e1420; color:#eef2ff; border:1px solid rgba(125,211,252,.28); border-radius:7px; padding:5px 7px; font-size:11px; line-height:1.5; font-family:inherit; resize:vertical; }
+.mari-sched-hint { font-size:9.5px; color:rgba(255,255,255,.48); line-height:1.55; }
+.mari-sched-genbanner { display:flex; align-items:center; gap:8px; justify-content:space-between; flex-wrap:wrap; margin-bottom:8px; padding:6px 9px; border-radius:9px; background:rgba(56,189,248,.12); border:1px solid rgba(56,189,248,.32); color:#bae6fd; font-size:11px; line-height:1.5; }
+.mari-sched-genbanner .mari-sched-mini-btn { flex:0 0 auto; }
+.mari-sched-aitab { height:100%; overflow:auto; padding:10px 12px 16px; box-sizing:border-box; }
+.mari-sched-aicard { display:flex; flex-direction:column; gap:8px; background:rgba(255,255,255,.035); border:1px solid rgba(125,211,252,.18); border-radius:11px; padding:11px 12px 13px; }
+.mari-sched-ainote { font-size:11px; line-height:1.65; color:rgba(255,255,255,.72); }
+.mari-sched-aicur { font-size:10.5px; line-height:1.6; color:rgba(255,255,255,.62); background:rgba(56,189,248,.08); border:1px solid rgba(56,189,248,.18); border-radius:8px; padding:6px 8px; }
+.mari-sched-aicur b { color:#bae6fd; }
+.mari-sched-aicur .mari-sched-mini-btn { margin-left:6px; }
+.mari-sched-genprompt { width:100%; box-sizing:border-box; min-height:210px; flex:1 1 auto; background:#0b0f18; color:#dbeafe; border:1px solid rgba(125,211,252,.3); border-radius:9px; padding:9px 10px; font-size:11.5px; line-height:1.6; font-family:inherit; resize:vertical; }
+.mari-sched-genprompt:disabled { opacity:.6; }
+.mari-sched-genmsg { font-size:10.5px; line-height:1.55; border-radius:7px; padding:5px 8px; }
+.mari-sched-genmsg.error { color:#fecaca; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.3); }
+.mari-sched-genmsg.ok { color:#bbf7d0; background:rgba(16,185,129,.12); border:1px solid rgba(16,185,129,.3); }
+.mari-sched-aitab .mari-sched-btnrow { align-items:center; }
+.mari-sched-aitab .mari-sched-btn[disabled] { opacity:.55; cursor:not-allowed; }
+.mari-sched-aitab textarea[data-sched-gen-extra] { min-height:46px; }
+@media (max-width: 760px) {
+    #mari-schedule-panel .mari-sched-win { width:100vw; height:100vh; border-radius:0; left:0; top:0; transform:none; }
+    .mari-sched-tlwrap { flex-direction:column; overflow:auto; }
+    .mari-sched-tl { overflow:visible; }
+    .mari-sched-insp { width:auto; flex:0 0 auto; border-left:none; border-top:1px solid rgba(255,255,255,.09); overflow:visible; }
+    .mari-sched-rowlabel { width:96px; flex-basis:96px; }
+    .mari-sched-ruler-wrap { padding-left:102px; }
+}

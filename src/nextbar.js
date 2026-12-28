@@ -1,3 +1,4 @@
+import { esc } from './core/dom.js';
 // 「下一步」操作条（对齐 Marinara 原版 CYOA 选项 + 持续推进的剧情流）：
 // - 主持人每回合用 [choices: "A"|"B"|"C"] 给出选项 → 这里渲染成可点按钮，点一个 = 直接把它当玩家行动发出去；
 // - 旁边的「▶ 让主持人继续（不用输入）」：玩家不输入，让主持人把剧情自然往下推一步。
@@ -5,7 +6,6 @@
 
 const BAR_ID = 'mari-next-bar';
 
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let barEl = null;
 let currentChoices = [];

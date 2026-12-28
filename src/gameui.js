@@ -1,3 +1,4 @@
+import { esc } from './core/dom.js';
 // 原版 Marinara 风格的全屏游戏界面（对齐 7860 原版「我和秀兰的隐奸之旅」的布局与交互）：
 //   左上：天数·时段·地点 pills + 节点地图（锁定 / 再生成 / 缩小 / 放大）
 //   右上/右侧：角色资料气泡 + 退出；四角 HUD 图标 ❤️📍🔥⏱️（点开看对应控件）
@@ -11,7 +12,6 @@ import { ruleWidgetStatus } from './rules.js';
 import { scheduleSnapshot, createDefaultScheduleWidget } from './schedule.js';
 import { makeDraggable } from './draggable.js';
 
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp100 = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
 const fmtTimer = sec => {
     const s = Math.max(0, Math.round(Number(sec) || 0));

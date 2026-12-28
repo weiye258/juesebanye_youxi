@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-yy-theme="aurora">
+<head>
+<meta charset="utf-8">
+<title>言渊台 · 皮肤预览（开发用）</title>
+<link rel="stylesheet" href="../style.css">
+<style>
+    /* 仅预览页用：模拟酒馆聊天背景 + 把 fixed 元素改成静态排布，一屏看全 */
+    html, body { margin: 0; padding: 0; }
+    body {
+        min-height: 100vh;
+        background:
+            radial-gradient(60% 50% at 80% 0%, rgba(120, 80, 200, .22), transparent 70%),
+            radial-gradient(50% 40% at 10% 100%, rgba(60, 120, 220, .2), transparent 70%),
+            #14151d;
+        color: #d7d9e6;
+        font-family: system-ui, "Microsoft YaHei", sans-serif;
+        padding: 24px;
+        box-sizing: border-box;
+    }
+    .pv-title { font-size: 13px; opacity: .55; margin: 0 0 14px; letter-spacing: .08em; }
+    .pv-grid { display: grid; grid-template-columns: 380px 1fr; gap: 28px; align-items: start; }
+    .pv-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+    #mari-toolbar { position: static !important; display: flex; flex-direction: column; align-items: flex-start; }
+    .mari-mode-menu { position: static !important; margin-top: 10px; width: 240px; }
+    #mari-panel { position: static !important; max-height: none !important; width: 360px !important; }
+    #mari-hud { position: static !important; inset: auto !important; display: block !important; }
+    .mari-hud-tl, .mari-hud-bl, .mari-hud-r { position: static !important; max-height: none !important; width: 220px !important; margin-bottom: 14px; overflow: visible !important; }
+    #mari-next-bar { position: static !important; width: 420px !important; margin: 0 !important; }
+    #mari-toast { position: static !important; opacity: 1 !important; transform: none !important; }
+    .pv-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+    .pv-modal-wrap { background: rgba(2,3,10,.8); padding: 18px; border-radius: 16px; display: flex; justify-content: center; }
+    .mari-wg-editor { position: static !important; background: transparent !important; padding: 0 !important; backdrop-filter: none !important; }
+    .mari-wg-editor-card { max-height: none !important; }
+</style>
+</head>
+<body>
+<p class="pv-title">言渊台 · 皮肤预览（静态样例；真实界面由扩展运行时渲染）</p>
+<div class="pv-grid">
+    <!-- 左列：工具栏 + 面板 -->
+    <div class="pv-col">
+        <div id="mari-toolbar">
+            <button id="mari-mode-btn" class="gm">Marinara: 主持</button>
+            <div class="mari-mode-menu" id="mari-mode-menu">
+                <button>✚ 新建 Marinara 会话…</button>
+                <div class="mari-menu-sep"></div>
+                <button>🧩 预置 HUD 控件…</button>
+                <button>⚙ 插件设置</button>
+                <div class="mari-menu-sep"></div>
+                <button>关闭（纯聊天）</button>
+                <button>扮演模式</button>
+                <button>主持模式</button>
+            </div>
+        </div>
+
+        <div id="mari-panel">
+            <div class="mari-panel-head">
+                <span class="mari-title">Marinara</span>
+                <span class="mari-sub">主持 · 第 3 天 22:10 · 海边的老楼</span>
+                <button class="mari-icon">+</button>
+            </div>
+            <div class="mari-tabs">
+                <button class="active">状态</button>
+                <button>世界</button>
+                <button>角色</button>
+                <button>舞台</button>
+                <button>导演</button>
+                <button>存档</button>
+                <button>日志</button>
+                <button>设置</button>
+            </div>
+            <div class="mari-panel-body">
+                <div class="mari-hud-top">
+                    <div class="mari-pill">探索</div>
+                    <div class="mari-pill">日常 · 普通</div>
+                    <div class="mari-pill">尺度 暧昧</div>
+                    <div class="mari-pill">轻量主持</div>
+                </div>
+                <div class="mari-grid">
+                    <div>时间</div><div>第 3 天 22:10</div>
+                    <div>天气</div><div>微雨</div>
+                    <div>地点</div><div>客厅</div>
+                </div>
+                <div class="mari-section">
+                    <h4>在场角色追踪</h4>
+                    <div class="mari-row"><b>林晚</b><span>好感 68 · 欲望 42 · 微醺</span></div>
+                    <div class="mari-row"><b>周予安</b><span>好感 35 · 欲望 12 · 平静</span></div>
+                </div>
+                <div class="mari-section">
+                    <h4>本回合事件</h4>
+                    <div class="mari-card">
+                        <div class="mari-card-title">雨夜的试探</div>
+                        <div class="mari-card-text">客厅的灯忽明忽暗，她把手里的伞递了过来。</div>
+                        <div class="mari-choices">
+                            <button>接过伞</button><button>笑着摇头</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="mari-hint">提示：按住面板标题栏可拖动；设置里可换皮肤。</div>
+                <div class="mari-section mari-quick">
+                    <button>创建检查点</button>
+                    <button>＋ 新增控件</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右列：HUD 控件 / 卡片 / 下一步条 / 弹窗 -->
+    <div class="pv-col">
+        <div class="pv-row">
+            <div id="mari-hud">
+                <div class="mari-hud-tl">
+                    <div class="mari-hud-pills">
+                        <span class="mari-hud-pill">☔ 雨 · 22:10</span>
+                        <span class="mari-hud-pill">📍 客厅</span>
+                    </div>
+                </div>
+                <div class="mari-hud-bl">
+                    <div class="mari-wg">
+                        <div class="mari-wg-head">
+                            <div class="mari-wg-label"><span>💗 好感 / 欲望</span><b>68/100</b></div>
+                            <button class="mari-wg-btn">▾</button>
+                            <button class="mari-wg-btn">✎</button>
+                        </div>
+                        <div class="mari-wg-body">
+                            <div class="mari-wg-bar rel"><i style="width:68%;background:#ff6fb1"></i>
+                                <span class="mari-wg-tick" style="left:30%"></span><span class="mari-wg-tick" style="left:70%"></span>
+                            </div>
+                            <div class="mari-wg-rel"><div class="mari-wg-stage" style="color:#ff6fb1">暧昧</div></div>
+                        </div>
+                    </div>
+                    <div class="mari-wg">
+                        <div class="mari-wg-head">
+                            <div class="mari-wg-label"><span>⏳ 倒计时</span></div>
+                            <button class="mari-wg-btn">▾</button>
+                            <button class="mari-wg-btn">✎</button>
+                        </div>
+                        <div class="mari-wg-body">
+                            <div class="mari-wg-time running">⏳ 02:45</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mari-hud-r">
+                    <div class="mari-wg">
+                        <div class="mari-wg-head"><div class="mari-wg-label"><span>⚠️ 风险值</span><b>72/100</b></div><button class="mari-wg-btn">▾</button></div>
+                        <div class="mari-wg-body">
+                            <div class="mari-wg-bar"><i style="width:72%;background:#ffa53c"></i></div>
+                        </div>
+                    </div>
+                    <div class="mari-wg mari-wg-gauge">
+                        <div class="mari-wg-head"><div class="mari-wg-label"><span>🎯 暴露风险</span></div><button class="mari-wg-btn">✎</button></div>
+                        <div class="mari-wg-body">
+                            <div class="mari-wg-ring">
+                                <svg viewBox="0 0 68 68" width="68" height="68">
+                                    <circle cx="34" cy="34" r="27" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="6"/>
+                                    <circle cx="34" cy="34" r="27" fill="none" stroke="#9a6bff" stroke-width="6" stroke-linecap="round" stroke-dasharray="88 170" transform="rotate(-90 34 34)"/>
+                                    <text x="34" y="40" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">52</text>
+                                </svg>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pv-col" style="width: 420px;">
+                <div id="mari-next-bar">
+                    <div class="mari-next-head">
+                        <span class="mari-next-title">下一步</span>
+                        <button class="mari-next-continue">▶ 让主持人继续</button>
+                    </div>
+                    <div class="mari-next-list">
+                        <button class="mari-next-choice"><b>A</b><span>接过伞，问她在等谁</span></button>
+                        <button class="mari-next-choice"><b>B</b><span>转身回屋，把门留着</span></button>
+                    </div>
+                </div>
+                <div id="mari-toast" class="show">✔ 已保存作息时间轴</div>
+                <div class="pv-modal-wrap">
+                    <div class="mari-wg-editor">
+                        <div class="mari-wg-editor-card">
+                            <div class="mari-wg-editor-head"><b>编辑控件</b><span>✕</span></div>
+                            <div class="mari-wg-editor-body">
+                                <label>标题<input type="text" value="好感 / 欲望"></label>
+                                <label>当前值<input type="number" value="68"></label>
+                                <label>说明（提示词）<textarea rows="3">关系进度条：按互动增减数值；跨过里程碑改变态度。</textarea></label>
+                            </div>
+                            <div class="mari-wg-editor-foot">
+                                <button class="danger">删除</button>
+                                <button>取消</button>
+                                <button class="primary">保存</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    const q = new URLSearchParams(location.search);
+    if (q.get('theme')) document.documentElement.dataset.yyTheme = q.get('theme');
+</script>
+</body>
+</html>

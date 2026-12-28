@@ -15,7 +15,7 @@ function mariFatalBox(msg) {
         };
         if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
     } catch (_) { /* ignore */ }
-    console.error('[marinara-engine]', msg);
+    console.error('[yanyuantai]', msg);
 }
 
 let getContext = null;
@@ -66,7 +66,7 @@ try {
 }
 import { api } from './src/api.js';
 import { stripSpeakerTagsFromText } from './src/segments.js';
-import { DEFAULT_SETTINGS, MODULE, createUI, renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks } from './src/ui.js';
+import { DEFAULT_SETTINGS, MODULE, LEGACY_MODULE, createUI, renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks } from './src/ui.js';
 import { createWizard } from './src/wizard.js';
 import { registerCommands } from './src/commands.js';
 import { showStartScreen, hideStartScreen, isStartScreenOpen } from './src/start.js';
@@ -76,6 +76,8 @@ import { resolveHudHomeMapConfig, findHudHomeRoom } from './src/hudmap.js';
 import { resolveHudRuleConfig } from './src/rules.js';
 import { defaultPresetWidgets } from './src/widget-presets.js';
 import { makeDraggable } from './src/draggable.js';
+import { applyTheme } from './src/ui/theme.js';
+import { esc } from './src/core/dom.js';
 
 const ctx = getContext();
 if (!extension_settings || typeof extension_settings !== 'object') extension_settings = {};
@@ -103,8 +105,18 @@ if (!eventSource || !event_types) {
     mariFatalBox('找不到酒馆事件总线（events.js），无法初始化');
     throw new Error('eventSource missing');
 }
+// 命名空间迁移（P0）：本副本独立为 yanyuantai 之后，首次启动时把原版 marinara-engine 键下的设置完整拷一份过来。
+// 只拷一次、只读旧键（旧键继续留给原版扩展使用），拷贝后由新键独立演进。
+if (!extension_settings[MODULE] || typeof extension_settings[MODULE] !== 'object') {
+    const legacySettings = extension_settings[LEGACY_MODULE];
+    if (legacySettings && typeof legacySettings === 'object') {
+        try { extension_settings[MODULE] = JSON.parse(JSON.stringify(legacySettings)); } catch (_) { /* ignore */ }
+    }
+}
 const savedExtSettings = extension_settings[MODULE] || {};
 const settings = extension_settings[MODULE] = Object.assign({}, DEFAULT_SETTINGS, savedExtSettings);
+// 应用界面皮肤（在挂载任何 UI 之前先写 <html data-yy-theme>，避免首屏闪烁）
+try { applyTheme(settings.uiTheme); } catch (_) { /* ignore */ }
 settings.presetWidgets = Array.isArray(savedExtSettings.presetWidgets) ? savedExtSettings.presetWidgets.slice() : [];
 // 扮演模式不再硬编码字数上限：旧版默认的 600 tokens 迁成 0（不限制，跟随酒馆 / 模型自己的回复长度；篇幅交给提示词控制）。
 if (!settings.roleplayReplyUnlimitedMigrated) {
@@ -258,7 +270,7 @@ function saveSettings() {
 }
 
 function showToast(msg) {
-    ui ? ui.showToast(msg) : console.warn('[marinara-engine]', msg);
+    ui ? ui.showToast(msg) : console.warn('[yanyuantai]', msg);
 }
 
 // 我们在后台调用的静默生成（世界生成 / 开场 / 润色）：期间不让 GENERATION_ENDED / MESSAGE_RECEIVED 把旧消息当新回复解析。
@@ -393,7 +405,7 @@ async function recordLlmLog(opts, text, captured, durationMs, failure) {
         request: { messages },
         responseText: String(text == null ? '' : text),
     };
-    try { await api.llmLogAppend(chatId, entry); try { if (ui && typeof ui.refreshLlmLog === 'function' && ui.activeTab === 'log') ui.refreshLlmLog(); } catch (_) { /* ignore */ } } catch (err) { console.warn('[marinara-engine] llm log append', err); }
+    try { await api.llmLogAppend(chatId, entry); try { if (ui && typeof ui.refreshLlmLog === 'function' && ui.activeTab === 'log') ui.refreshLlmLog(); } catch (_) { /* ignore */ } } catch (err) { console.warn('[yanyuantai] llm log append', err); }
 }
 
 function nowMs() {
@@ -417,7 +429,7 @@ async function quietGenerate(opts) {
         const ms = Math.round(nowMs() - t0);
         const captured = quietCaptured;
         quietCaptured = null;
-        try { recordLlmLog(opts || {}, String(out == null ? '' : out), captured, ms, failure); } catch (err) { console.warn('[marinara-engine] llm log record', err); }
+        try { recordLlmLog(opts || {}, String(out == null ? '' : out), captured, ms, failure); } catch (err) { console.warn('[yanyuantai] llm log record', err); }
     }
 }
 
@@ -454,7 +466,7 @@ async function refresh() {
     const chatId = currentChatId();
     if (!chatId) { state = null; ui.render(null, []); hideStartScreen(); return; }
     try {
-        try { await sanitizeChatSpeakerTags(); } catch (err) { console.warn('[marinara-engine] sanitizeChatSpeakerTags', err); }
+        try { await sanitizeChatSpeakerTags(); } catch (err) { console.warn('[yanyuantai] sanitizeChatSpeakerTags', err); }
         const res = await api.syncRoster(chatId, collectRoster());
         state = res.state;
         ui.render(state, recentEvents);
@@ -469,7 +481,7 @@ async function refresh() {
         const tg = document.getElementById('mari-game-toggle');
         if (tg) tg.style.display = (settings.enabled && hasGameScreenMode(state)) ? '' : 'none';
         // 全屏游戏界面：首次打开（或刚切到该聊天）静态显示最后一段 + 选项，不重播打字机
-        try { syncGameScreen({ static: !gameUI || !gameUI.isOpen() || gameUI.chatIndex < 0 }); } catch (err) { console.warn('[marinara-engine] game screen', err); }
+        try { syncGameScreen({ static: !gameUI || !gameUI.isOpen() || gameUI.chatIndex < 0 }); } catch (err) { console.warn('[yanyuantai] game screen', err); }
         // 如果上次有回合因为解析失败卡在「原始标签 + 旧选项」，加载/刷新后自动重试修复
         if (hasGameScreenMode(state)) scheduleRepairUnprocessed();
     } catch (err) {
@@ -531,7 +543,7 @@ async function generateOpeningMessage(chatId) {
         const c0 = getContext();
         const snapKey = Array.isArray(c0.chat) ? c0.chat.length : -1;
         if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
-    } catch (err) { console.warn('[marinara-engine] turn snapshot', err); }
+    } catch (err) { console.warn('[yanyuantai] turn snapshot', err); }
     // 用酒馆的静默生成写开场（不依赖聊天里有没有消息），拿到文本后作为主持人消息写入群聊记录。
     const rawText = String(await quietGenerate({
         quietPrompt: presetTpl('openingQuietPrompt', {}) || '现在请写本游戏的开场场景（第 0 回合的第一段主持人叙事）：严格按 <opening_scene>、世界观与在场角色设定直接开写，不要询问玩家，不要写玩家的台词或行动，结尾留出让玩家行动的时机。只输出正文与主持人标签。',
@@ -549,7 +561,7 @@ async function generateOpeningMessage(chatId) {
         res = await preProcessGeneratedText(chatId, rawText);
     } catch (err) {
         procErr = err;
-        console.warn('[marinara-engine] opening process failed', err);
+        console.warn('[yanyuantai] opening process failed', err);
     }
     let text = res ? String(res.text || '') : stripKnownTagsFallback(rawText);
     if (!text.trim()) text = '（开场场景已生成）';
@@ -578,7 +590,7 @@ async function generateOpeningMessage(chatId) {
         extra,
     };
     c.chat.push(msg);
-    try { addOneMessage(msg); } catch (err) { console.warn('[marinara-engine] addOneMessage', err); }
+    try { addOneMessage(msg); } catch (err) { console.warn('[yanyuantai] addOneMessage', err); }
     try { await c.saveChat(); } catch (_) { /* ignore */ }
     const idx = c.chat.length - 1;
     if (res) {
@@ -652,7 +664,7 @@ async function generateContinueMessage(chatId, opts = {}) {
         const c0 = getContext();
         const snapKey = Array.isArray(c0.chat) ? c0.chat.length : -1;
         if (snapKey >= 0) await api.turnSnapshot(chatId, snapKey);
-    } catch (err) { console.warn('[marinara-engine] turn snapshot', err); }
+    } catch (err) { console.warn('[yanyuantai] turn snapshot', err); }
     const text = String(await quietGenerate({
         quietPrompt: prompt,
         quietName: directive ? (opts.directiveName || 'Marinara 导演') : (action ? (isRoleplay ? 'Marinara 扮演回应' : 'Marinara 玩家回合') : (isRoleplay ? 'Marinara 扮演推进' : 'Marinara 下一步')),
@@ -670,7 +682,7 @@ async function generateContinueMessage(chatId, opts = {}) {
         res = await preProcessGeneratedText(chatId, text, { playerAction: action });
     } catch (err) {
         procErr = err;
-        console.warn('[marinara-engine] turn pre-process failed', err);
+        console.warn('[yanyuantai] turn pre-process failed', err);
     }
     let cleaned = res ? String(res.text || '') : stripKnownTagsFallback(text);
     if (!cleaned.trim()) cleaned = opts.fallbackText || '（主持人调整了当前场景）';
@@ -703,7 +715,7 @@ async function generateContinueMessage(chatId, opts = {}) {
         extra,
     };
     c.chat.push(msg);
-    try { addOneMessage(msg); } catch (err) { console.warn('[marinara-engine] addOneMessage', err); }
+    try { addOneMessage(msg); } catch (err) { console.warn('[yanyuantai] addOneMessage', err); }
     try { await c.saveChat(); } catch (_) { /* ignore */ }
     const idx = c.chat.length - 1;
     if (res) {
@@ -900,7 +912,7 @@ async function playerTurn(text, chatId0, opts = {}) {
                     await api.updateChar(chatId, name, { location: roomName });
                     const c = (state.hud.chars || []).find(x => x && x.name === name);
                     if (c) c.location = roomName;
-                } catch (err) { console.warn('[marinara-engine] infer location', name, roomName, err); }
+                } catch (err) { console.warn('[yanyuantai] infer location', name, roomName, err); }
             }
             if (locHints.length) { try { ui.render(state, recentEvents); } catch (_) { /* ignore */ } }
         }
@@ -1137,14 +1149,14 @@ async function handleHistoryAction(info) {
     try {
         const rb = await api.turnRollback(chatId, aiIndex >= 0 ? aiIndex : startIndex);
         if (rb && rb.rolledBack && rb.state) { state = rb.state; rolledBack = true; }
-    } catch (err) { console.warn('[marinara-engine] turn rollback', err); }
+    } catch (err) { console.warn('[yanyuantai] turn rollback', err); }
 
     // ② 删除聊天记录：从最后一条往前删，保证消息序号不偏移
     for (let i = chat.length - 1; i >= startIndex; i--) {
         try {
             if (typeof ctx.deleteMessage === 'function') await ctx.deleteMessage(i);
             else chat.splice(i, 1);
-        } catch (err) { console.warn('[marinara-engine] deleteMessage', err); break; }
+        } catch (err) { console.warn('[yanyuantai] deleteMessage', err); break; }
     }
     if (ctx.chat && ctx.chat.length > startIndex) {
         // 兜底（DOM 里找不到那条消息时 deleteMessage 会直接返回）：直接截断数组并让酒馆重载聊天
@@ -1152,7 +1164,7 @@ async function handleHistoryAction(info) {
             ctx.chat.splice(startIndex);
             await ctx.saveChat();
             if (typeof ctx.reloadCurrentChat === 'function') await ctx.reloadCurrentChat();
-        } catch (err) { console.warn('[marinara-engine] truncate chat', err); }
+        } catch (err) { console.warn('[yanyuantai] truncate chat', err); }
     } else {
         try { await ctx.saveChat(); } catch (_) { /* ignore */ }
     }
@@ -1227,7 +1239,7 @@ function refreshNextBar() {
             onChoose: chooseNextTurn,
             onContinue: continueNextTurn,
         });
-    } catch (err) { console.warn('[marinara-engine] next bar', err); }
+    } catch (err) { console.warn('[yanyuantai] next bar', err); }
 }
 
 // ─── 场景资源自动生成（对齐 Marinara 的 generate-assets）：每回合后自动出场景背景图 / 战斗场景图 / NPC 头像 ───
@@ -1268,7 +1280,7 @@ function maybeAutoAssets(chatId, res, retryCount = 0) {
                     saveSettings();
                 }
             }
-            if (r && r.errors && r.errors.length) console.warn('[marinara-engine] 部分场景资源生成失败', r.errors);
+            if (r && r.errors && r.errors.length) console.warn('[yanyuantai] 部分场景资源生成失败', r.errors);
             if (currentChatId() === chatId) ui.render(state, recentEvents);
             // 免费额度冷却：排队继续生成剩下的图
             if (r && r.pending && Number(r.retryAfterMs) > 0 && retryCount < 8 && settings.autoAssets) {
@@ -1284,7 +1296,7 @@ function maybeAutoAssets(chatId, res, retryCount = 0) {
                 assetsRetry.set(chatId, entry);
             }
         } catch (err) {
-            console.warn('[marinara-engine] 场景资源生成失败', err);
+            console.warn('[yanyuantai] 场景资源生成失败', err);
         } finally {
             assetsBusy.delete(chatId);
             if (assetsQueued.has(chatId)) {
@@ -1317,7 +1329,7 @@ async function setMode(mode) {
         showToast(hint ? `模式 → ${label}｜${hint}` : `模式 → ${label}`);
         return res;
     } catch (err) {
-        console.error('[marinara-engine] setMode failed', err);
+        console.error('[yanyuantai] setMode failed', err);
         showToast(`切换模式失败：${err.message}`);
     }
 }
@@ -1327,7 +1339,6 @@ function mariConfirm(title, lines, okText = '确定') {
     return new Promise((resolve) => {
         const old = document.getElementById('mari-confirm-modal');
         if (old) old.remove();
-        const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const modal = document.createElement('div');
         modal.id = 'mari-confirm-modal';
         modal.innerHTML = `<div class="mari-confirm-card" role="dialog" aria-modal="true">
@@ -1408,11 +1419,11 @@ async function restore(id) {
                 try {
                     if (typeof ctx.deleteMessage === 'function') await ctx.deleteMessage(i);
                     else chat.splice(i, 1);
-                } catch (err) { console.warn('[marinara-engine] deleteMessage', err); break; }
+                } catch (err) { console.warn('[yanyuantai] deleteMessage', err); break; }
             }
             if (ctx.chat && ctx.chat.length > target) {
                 // 兜底：DOM 里删不干净时直接截断数组并让酒馆重载聊天
-                try { ctx.chat.splice(target); await ctx.saveChat(); if (typeof ctx.reloadCurrentChat === 'function') await ctx.reloadCurrentChat(); } catch (err) { console.warn('[marinara-engine] truncate chat', err); }
+                try { ctx.chat.splice(target); await ctx.saveChat(); if (typeof ctx.reloadCurrentChat === 'function') await ctx.reloadCurrentChat(); } catch (err) { console.warn('[yanyuantai] truncate chat', err); }
             } else {
                 try { await ctx.saveChat(); } catch (_) { /* ignore */ }
             }
@@ -2064,7 +2075,7 @@ async function createMarinaraSession(payload) {
         for (let attempt = 0; attempt < 40; attempt++) {
             const live = getContext();
             if (String(live.groupId || '') === String(group.id) && currentChatId() === chatName) { openedOk = true; break; }
-            try { await gc.openGroupById(String(group.id)); } catch (err) { console.warn('[marinara-engine] openGroupById', err); }
+            try { await gc.openGroupById(String(group.id)); } catch (err) { console.warn('[yanyuantai] openGroupById', err); }
             await sleep(attempt === 0 ? 80 : 180);
             const after = getContext();
             if (String(after.groupId || '') === String(group.id) && currentChatId() === chatName) { openedOk = true; break; }
@@ -2077,7 +2088,7 @@ async function createMarinaraSession(payload) {
 
     await api.mode(chatId, payload.mode);
     if (payload.mode === 'game' && payload.rulesetId) {
-        try { await api.selectRuleset(chatId, payload.rulesetId); } catch (err) { console.warn('[marinara-engine] selectRuleset failed', err); }
+        try { await api.selectRuleset(chatId, payload.rulesetId); } catch (err) { console.warn('[yanyuantai] selectRuleset failed', err); }
     }
     const worldSrc = Object.assign({}, payload.world || {});
     if (payload.playerName) worldSrc.playerName = payload.playerName;
@@ -2137,7 +2148,6 @@ function openPresetWidgetsModal() {
     if (old) old.remove();
     return new Promise(resolve => {
         const modal = document.createElement('div');
-        const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         modal.id = 'mari-preset-widgets-modal';
         modal.innerHTML = `<div class="mari-presets-card" role="dialog" aria-label="预置 HUD 控件库">
             <div class="mari-presets-card-head">
@@ -2307,8 +2317,8 @@ const handlers = {
     settings,
     rulesets: availableRulesets,
     saveSettings,
-    onEnabledChange: () => { try { applyEnabledState(); } catch (err) { console.warn('[marinara-engine] applyEnabledState', err); } },
-    refreshGameUI: () => { try { if (gameUI) gameUI.update(state, recentEvents); } catch (err) { console.warn('[marinara-engine] refreshGameUI', err); } },
+    onEnabledChange: () => { try { applyEnabledState(); } catch (err) { console.warn('[yanyuantai] applyEnabledState', err); } },
+    refreshGameUI: () => { try { if (gameUI) gameUI.update(state, recentEvents); } catch (err) { console.warn('[yanyuantai] refreshGameUI', err); } },
     openHudMapInject: (roomId) => openHudMapInjectDialog(roomId || ''),
     runStoryInject,
     setMode,
@@ -2410,7 +2420,7 @@ gameUI = createGameUI({
     onInterrupt: () => { interruptGeneration(); },
     onDirective: (kind) => { runDirective(kind); },
     onOpenPanel: () => { try { ui.togglePanel(true); } catch (_) { /* ignore */ } },
-    onEditWidget: (id) => { try { ui.openWidgetEditor(id); } catch (err) { console.warn('[marinara-engine] openWidgetEditor', err); } },
+    onEditWidget: (id) => { try { ui.openWidgetEditor(id); } catch (err) { console.warn('[yanyuantai] openWidgetEditor', err); } },
     onCloseGamePanel: () => { try { gameUI.setGamePanel(false); } catch (_) { /* ignore */ } },
     onEditChars: () => { try { gameUI.setGamePanel(true); ui.openTab('party'); } catch (_) { /* ignore */ } },
     onExit: () => {
@@ -2419,12 +2429,12 @@ gameUI = createGameUI({
         showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「🎮 游戏界面」可重新打开');
     },
 });
-try { gameUI.mount(); } catch (err) { console.warn('[marinara-engine] gameUI mount', err); }
+try { gameUI.mount(); } catch (err) { console.warn('[yanyuantai] gameUI mount', err); }
 {
     const baseRender = ui.render.bind(ui);
     ui.render = (s, e) => {
         baseRender(s, e);
-        try { gameUI.update(s, e); } catch (err) { console.warn('[marinara-engine] gameUI update', err); }
+        try { gameUI.update(s, e); } catch (err) { console.warn('[yanyuantai] gameUI update', err); }
     };
 }
 
@@ -2603,14 +2613,14 @@ async function applyProcessedResult(chatId, messageId, originalText, res) {
             await api.setStage(chatId, { background: res.scene.bg });
             const stRes = await api.state(chatId);
             if (stRes && stRes.state) state = stRes.state;
-        } catch (err) { console.warn('[marinara-engine] setStage after process', err); }
+        } catch (err) { console.warn('[yanyuantai] setStage after process', err); }
     }
-    try { ui.render(state, recentEvents); } catch (err) { console.warn('[marinara-engine] ui render', err); }
+    try { ui.render(state, recentEvents); } catch (err) { console.warn('[yanyuantai] ui render', err); }
     try { refreshNextBar(); } catch (_) { /* ignore */ }
     // 每回合后自动生成场景背景图 / 战斗场景图 / NPC 头像（不阻塞本轮回复，后台跑完再刷新画面）
     try { maybeAutoAssets(chatId, res); } catch (_) { /* ignore */ }
     // 全屏游戏界面：新回合解析完 → 从头逐段播放这条旁白（打字机），读完末段才出选项
-    try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (err) { console.warn('[marinara-engine] gameUI play', err); }
+    try { if (gameUI) gameUI.onMessageProcessed(chatId); } catch (err) { console.warn('[yanyuantai] gameUI play', err); }
     // 事件规则插件触发（任意控件值到阈值 → 目标角色 / 窥视点 / 提示词）：立刻 toast 并自动补写一段短旁白
     const ruleEvents = (res && Array.isArray(res.ruleEvents)) ? res.ruleEvents : [];
     if (ruleEvents.length) {
@@ -2712,7 +2722,7 @@ async function processReply(messageId, opts = {}) {
             try { await ctx.saveChat(); } catch (_) { /* ignore */ }
         }
     } catch (err) {
-        console.error('[marinara-engine] processReply failed', err);
+        console.error('[yanyuantai] processReply failed', err);
         showToast(`标签处理失败：${(err && err.message) || err}`);
         try { await cleanupFailedReply(chatId, messageId, text, err); } catch (_) { /* ignore */ }
     } finally {
@@ -2779,13 +2789,13 @@ function scheduleRepairUnprocessed(delay = 350) {
     if (repairTimer) clearTimeout(repairTimer);
     repairTimer = setTimeout(() => {
         repairTimer = null;
-        repairUnprocessedTurns().catch(err => console.warn('[marinara-engine] repair turns', err));
+        repairUnprocessedTurns().catch(err => console.warn('[yanyuantai] repair turns', err));
     }, delay);
 }
 
 // 「一键总开关」：刷新酒馆扩展设置页里 Marinara 区块的按钮 / 勾选状态
 function updateMasterSwitchUI() {
-    const block = document.getElementById('marinara-engine-settings');
+    const block = document.getElementById('yanyuantai-settings');
     if (!block) return;
     const on = !!settings.enabled;
     const btn = block.querySelector('#mari-master-toggle');
@@ -2807,7 +2817,7 @@ function updateMasterSwitchUI() {
 // 存档和酒馆聊天记录原样保留；再打开时按当前状态恢复界面。
 function applyEnabledState() {
     const on = !!settings.enabled;
-    try { if (ui && typeof ui.setEnabled === 'function') ui.setEnabled(on); } catch (err) { console.warn('[marinara-engine] ui.setEnabled', err); }
+    try { if (ui && typeof ui.setEnabled === 'function') ui.setEnabled(on); } catch (err) { console.warn('[yanyuantai] ui.setEnabled', err); }
     try { const gt = document.getElementById('mari-game-toggle'); if (gt) gt.style.display = (on && state && hasGameScreenMode(state)) ? '' : 'none'; } catch (_) { /* ignore */ }
     if (!on) {
         try { hideStartScreen(); } catch (_) { /* ignore */ }
@@ -2823,11 +2833,11 @@ function applyEnabledState() {
 }
 
 function setupSettingsBlock() {
-    if (document.getElementById('marinara-engine-settings')) { updateMasterSwitchUI(); return; }
+    if (document.getElementById('yanyuantai-settings')) { updateMasterSwitchUI(); return; }
     const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
     if (!host) return;
     const block = document.createElement('div');
-    block.id = 'marinara-engine-settings';
+    block.id = 'yanyuantai-settings';
     block.className = 'extension_settings_block';
     block.innerHTML = `
         <div class="extensions_settings_title">Marinara 扮演 / 主持</div>
@@ -2974,4 +2984,4 @@ ctx.eventSource.on(ctx.eventTypes.GENERATION_ENDED, chatLength => {
 
 registerCommands(ctx, handlers);
 
-console.log('[marinara-engine] loaded');
+console.log('[yanyuantai] loaded');

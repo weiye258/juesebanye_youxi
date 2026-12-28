@@ -1,0 +1,330 @@
+/* ============================================================================
+ * 言渊台 · 幻夜皮肤层（skin）
+ * 只覆盖「外观属性」（背景 / 边框 / 阴影 / 圆角 / 过渡 / 动效），不改布局尺寸。
+ * 加载顺序：tokens.css → legacy.css → skin.css（构建由 build/build.mjs 合并到 style.css）
+ * ========================================================================== */
+
+/* ── 全局字型与选区 ─────────────────────────────────────────────────────── */
+#mari-toolbar, #mari-panel, #mari-hud, #mari-stage, #mari-toast, #mari-wizard,
+.mari-start, #mari-next-bar, .mari-wg-editor, #mari-hud-list-modal, #mari-game, #mari-game-toggle {
+  font-family: var(--yy-font-sans);
+}
+#mari-panel ::selection, .mari-wg-editor ::selection, .mari-start ::selection { background: var(--yy-accent-soft); color: var(--yy-text); }
+
+/* ── 左下角悬浮按钮（模式切换） ─────────────────────────────────────────── */
+#mari-mode-btn {
+  position: relative;
+  background: linear-gradient(135deg, rgba(28, 34, 68, .88), rgba(10, 12, 28, .92)) !important;
+  color: var(--yy-text) !important;
+  border: 1px solid transparent !important;
+  border-radius: var(--yy-radius-pill) !important;
+  padding: 7px 16px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  letter-spacing: .08em !important;
+  box-shadow: var(--yy-shadow-1), 0 0 22px -8px var(--yy-accent) !important;
+  transition: transform var(--yy-dur-2) var(--yy-ease), box-shadow var(--yy-dur-2) var(--yy-ease), filter var(--yy-dur-2) !important;
+}
+#mari-mode-btn::before {
+  content: "";
+  position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
+  background: var(--yy-grad); background-size: 260% 260%;
+  animation: yyGradShift 7s ease-in-out infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: .9; pointer-events: none;
+}
+#mari-mode-btn:hover { transform: translateY(-1px); filter: brightness(1.07); box-shadow: var(--yy-shadow-1), 0 0 32px -6px var(--yy-accent-2) !important; }
+#mari-mode-btn.rp { color: #bfe0ff !important; }
+#mari-mode-btn.gm { color: #b8ffef !important; }
+
+.mari-mode-menu {
+  background: linear-gradient(165deg, rgba(24, 28, 58, .94), rgba(9, 11, 26, .96)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  border-radius: var(--yy-radius-lg) !important;
+  box-shadow: var(--yy-shadow-2), 0 0 34px -14px var(--yy-accent) !important;
+  backdrop-filter: blur(var(--yy-blur)) saturate(150%) !important;
+  padding: 7px !important;
+  gap: 2px !important;
+  animation: yyPop var(--yy-dur-2) var(--yy-ease-out);
+  transform-origin: bottom left;
+}
+.mari-mode-menu button { color: var(--yy-text) !important; border-radius: 9px !important; transition: background var(--yy-dur-1), transform var(--yy-dur-1), color var(--yy-dur-1); }
+.mari-mode-menu button:hover { background: linear-gradient(90deg, var(--yy-accent-soft), transparent) !important; color: var(--yy-text-on-accent) !important; transform: translateX(2px); }
+.mari-menu-sep { background: linear-gradient(90deg, transparent, var(--yy-border-strong), transparent) !important; }
+
+/* ── 主面板 ─────────────────────────────────────────────────────────────── */
+#mari-panel {
+  background:
+    linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, .055) 50%, transparent 58%),
+    radial-gradient(120% 70% at 0% 0%, var(--yy-aurora-1), transparent 62%),
+    radial-gradient(110% 70% at 100% 100%, var(--yy-aurora-2), transparent 62%),
+    radial-gradient(90% 45% at 50% 105%, var(--yy-aurora-3), transparent 70%),
+    linear-gradient(175deg, rgba(15, 18, 42, .82), rgba(7, 9, 22, .87)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  border-radius: var(--yy-radius-xl) !important;
+  box-shadow: var(--yy-shadow-2), var(--yy-highlight), 0 0 46px -18px var(--yy-accent) !important;
+  backdrop-filter: blur(var(--yy-blur)) saturate(150%) !important;
+  color: var(--yy-text) !important;
+  isolation: isolate;
+}
+#mari-panel::before {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background: var(--yy-grad); opacity: .95; z-index: 3; pointer-events: none;
+}
+#mari-panel:not(.collapsed) { animation: yyPanelIn var(--yy-dur-3) var(--yy-ease-out); }
+#mari-panel.collapsed { border-radius: var(--yy-radius-pill) !important; padding: 0 6px; }
+
+.mari-panel-head { border-bottom: 1px solid var(--yy-border) !important; background: linear-gradient(90deg, rgba(255, 255, 255, .05), transparent 70%); padding: 9px 12px !important; }
+.mari-title {
+  font-weight: 800 !important; font-size: .98em !important; letter-spacing: .14em;
+  background: var(--yy-grad);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent !important;
+  filter: drop-shadow(0 0 12px var(--yy-accent-soft));
+}
+.mari-sub { color: var(--yy-text-dim) !important; opacity: 1 !important; }
+.mari-icon {
+  background: var(--yy-bg-field) !important; border: 1px solid var(--yy-border) !important; color: var(--yy-text) !important;
+  border-radius: 8px !important; width: 24px !important; height: 24px !important; line-height: 20px !important;
+  transition: border-color var(--yy-dur-2), box-shadow var(--yy-dur-2), background var(--yy-dur-2);
+}
+.mari-icon:hover { border-color: var(--yy-border-glow) !important; box-shadow: 0 0 14px -4px var(--yy-accent); background: var(--yy-bg-hover) !important; }
+
+.mari-tabs { gap: 4px !important; padding: 8px 10px !important; border-bottom: 1px solid var(--yy-border) !important; }
+.mari-tabs button {
+  border-radius: var(--yy-radius-pill) !important; border: 1px solid transparent !important; background: transparent !important;
+  color: var(--yy-text-dim) !important; padding: 4px 10px !important; font-size: .78em !important;
+  transition: color var(--yy-dur-2), background var(--yy-dur-2), box-shadow var(--yy-dur-2), transform var(--yy-dur-2);
+}
+.mari-tabs button:hover { color: var(--yy-text) !important; background: var(--yy-bg-hover) !important; transform: translateY(-1px); }
+.mari-tabs button.active {
+  color: var(--yy-text-on-accent) !important; background: var(--yy-grad) !important; font-weight: 700 !important;
+  box-shadow: 0 4px 18px -6px var(--yy-accent), inset 0 1px 0 rgba(255, 255, 255, .35) !important;
+}
+
+.mari-panel-body { color: var(--yy-text); line-height: 1.55; scrollbar-width: thin; scrollbar-color: var(--yy-accent-soft) transparent; }
+.mari-panel-body::-webkit-scrollbar { width: 6px; }
+.mari-panel-body::-webkit-scrollbar-thumb { background: linear-gradient(var(--yy-accent), var(--yy-accent-2)); border-radius: 99px; }
+.mari-section h4 { display: flex; align-items: center; gap: 6px; font-weight: 700 !important; letter-spacing: .06em; opacity: .96 !important; color: var(--yy-text); }
+.mari-section h4::before { content: ""; width: 3px; height: 1em; border-radius: 2px; background: var(--yy-grad); box-shadow: 0 0 10px var(--yy-accent); }
+.mari-row { border-bottom-color: var(--yy-border) !important; }
+.mari-row span { color: var(--yy-text-dim); opacity: 1 !important; }
+.mari-empty, .mari-hint { color: var(--yy-text-faint); opacity: 1 !important; }
+.mari-grid div:nth-child(odd) { color: var(--yy-text-dim); opacity: 1 !important; }
+
+/* 面板内按钮 / 输入件 */
+.mari-panel-body button {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .03)) !important;
+  color: var(--yy-text) !important; border: 1px solid var(--yy-border) !important; border-radius: 9px !important;
+  padding: 5px 10px !important;
+  transition: border-color var(--yy-dur-2), box-shadow var(--yy-dur-2), transform var(--yy-dur-2), background var(--yy-dur-2);
+}
+.mari-panel-body button:hover {
+  border-color: var(--yy-border-glow) !important; background: var(--yy-bg-hover) !important;
+  box-shadow: 0 0 16px -6px var(--yy-accent), var(--yy-highlight) !important; transform: translateY(-1px);
+}
+.mari-panel-body button:active { transform: translateY(0) scale(.985); }
+
+.mari-panel-body input[type="text"], .mari-panel-body input:not([type]), .mari-panel-body input[type="number"],
+.mari-panel-body textarea, .mari-panel-body select,
+.mari-wg-editor input[type=text], .mari-wg-editor input[type=number], .mari-wg-editor select, .mari-wg-editor textarea,
+#mari-hud-list-modal input, #mari-hud-list-modal select, #mari-hud-list-modal textarea {
+  background: var(--yy-bg-field) !important; color: var(--yy-text) !important;
+  border: 1px solid var(--yy-border) !important; border-radius: 9px !important;
+  transition: border-color var(--yy-dur-2), box-shadow var(--yy-dur-2);
+}
+.mari-panel-body input:focus, .mari-panel-body textarea:focus, .mari-panel-body select:focus,
+.mari-wg-editor input:focus, .mari-wg-editor select:focus, .mari-wg-editor textarea:focus,
+#mari-hud-list-modal input:focus, #mari-hud-list-modal select:focus, #mari-hud-list-modal textarea:focus {
+  outline: none !important; border-color: var(--yy-accent) !important;
+  box-shadow: 0 0 0 3px var(--yy-accent-soft), 0 0 18px -8px var(--yy-accent) !important;
+}
+.mari-panel-body input[type="checkbox"], .mari-wg-editor input[type="checkbox"] { accent-color: var(--yy-accent); }
+
+/* 设置页折叠分组 */
+.mari-set-group { border-color: var(--yy-border) !important; background: rgba(255, 255, 255, .02) !important; border-radius: 12px !important; }
+.mari-set-group > summary { color: var(--yy-text) !important; border-radius: 10px; transition: background var(--yy-dur-2); }
+.mari-set-group > summary:hover { background: var(--yy-bg-hover); }
+.mari-set-group[open] > summary { color: var(--yy-accent-3) !important; }
+
+/* 面板里的事件卡 / 选择按钮 */
+.mari-card { background: var(--yy-bg-card) !important; border: 1px solid var(--yy-border) !important; border-radius: 12px !important; box-shadow: var(--yy-highlight); }
+.mari-card-title { color: var(--yy-text) !important; font-weight: 700; }
+.mari-card-text { color: var(--yy-text-dim) !important; }
+.mari-choices button { border-radius: 9px !important; border: 1px solid var(--yy-border) !important; background: var(--yy-bg-field) !important; color: var(--yy-text) !important; transition: all var(--yy-dur-2); }
+.mari-choices button:hover { border-color: var(--yy-border-glow) !important; box-shadow: 0 0 14px -6px var(--yy-accent); transform: translateY(-1px); }
+
+/* ── HUD（左上 / 左下 / 右侧） ───────────────────────────────────────────── */
+.mari-hud-pill, .mari-pill, .mari-map-card, .mari-hm-card, .mari-hud-card {
+  background: linear-gradient(150deg, rgba(22, 26, 58, .78), rgba(8, 10, 24, .84)) !important;
+  border: 1px solid var(--yy-border) !important;
+  color: var(--yy-text) !important;
+  box-shadow: var(--yy-shadow-1), var(--yy-highlight) !important;
+  backdrop-filter: blur(12px) saturate(140%) !important;
+}
+.mari-pill { padding: 3px 10px !important; letter-spacing: .02em; }
+
+.mari-wg {
+  background: radial-gradient(120% 90% at 100% 0%, var(--yy-accent-soft), transparent 58%), linear-gradient(165deg, rgba(26, 30, 64, .8), rgba(9, 11, 26, .86)) !important;
+  border: 1px solid var(--yy-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--yy-shadow-1), var(--yy-highlight) !important;
+  backdrop-filter: blur(14px) saturate(140%) !important;
+  color: var(--yy-text) !important;
+  transition: transform var(--yy-dur-2) var(--yy-ease), border-color var(--yy-dur-2), box-shadow var(--yy-dur-2);
+}
+.mari-wg::before {
+  content: ""; position: absolute; left: 14px; right: 14px; top: -1px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--yy-accent), transparent);
+  opacity: .6; pointer-events: none;
+}
+.mari-wg:hover {
+  transform: translateY(-2px);
+  border-color: var(--yy-border-strong) !important;
+  box-shadow: var(--yy-shadow-1), 0 0 24px -10px var(--yy-accent), var(--yy-highlight) !important;
+}
+.mari-wg-label { color: var(--yy-text-dim); opacity: 1 !important; }
+.mari-wg-label b { color: var(--yy-text); opacity: .92; }
+.mari-wg-btn { border-radius: 6px; transition: background var(--yy-dur-1), opacity var(--yy-dur-1); }
+.mari-wg-btn:hover { background: var(--yy-accent-soft) !important; opacity: 1; }
+
+.mari-wg-bar { position: relative; background: rgba(255, 255, 255, .1) !important; }
+.mari-wg-bar:not(.rel) { overflow: hidden; }
+.mari-wg-bar:not(.rel)::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, .38) 50%, transparent 75%);
+  transform: translateX(-110%);
+  animation: yySweep 3.6s var(--yy-ease) infinite;
+}
+.mari-wg-time.running { color: var(--yy-warn) !important; text-shadow: 0 0 14px rgba(255, 194, 77, .55) !important; }
+.mari-wg-item { background: var(--yy-accent-soft) !important; border-color: var(--yy-border) !important; }
+.mari-inv-cell { background: var(--yy-bg-field) !important; border-color: var(--yy-border) !important; border-radius: 8px !important; }
+.mari-inv-cell.filled { background: var(--yy-accent-soft) !important; border-color: var(--yy-border-strong) !important; }
+.mari-inv-tabs button { border-color: var(--yy-border) !important; }
+.mari-inv-tabs button.on { background: var(--yy-grad) !important; color: var(--yy-text-on-accent) !important; border-color: transparent !important; opacity: 1 !important; }
+.mari-wg-rule-top .mari-wg-rule-name { color: var(--yy-text-dim); }
+
+/* 事件规则触发态：红色呼吸圈 */
+.mari-wg.triggered, .mari-wg-rule-widget.triggered { animation: yyDangerBreath 1.8s ease-in-out infinite; }
+
+/* ── 全屏弹层（控件编辑器 / 预置库 / 向导 / 开始画面） ───────────────────── */
+.mari-wg-editor, #mari-hud-list-modal, #mari-wizard {
+  background: radial-gradient(90% 70% at 50% 25%, rgba(22, 26, 66, .55), rgba(2, 3, 10, .8)) !important;
+  backdrop-filter: blur(8px);
+}
+.mari-wg-editor-card, #mari-hud-list-modal .mari-presets-card, .mari-wiz-card {
+  background:
+    radial-gradient(120% 70% at 0% 0%, var(--yy-aurora-1), transparent 60%),
+    radial-gradient(90% 50% at 100% 100%, var(--yy-aurora-2), transparent 65%),
+    linear-gradient(170deg, rgba(20, 24, 52, .97), rgba(8, 10, 22, .98)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  border-radius: var(--yy-radius-lg) !important;
+  box-shadow: var(--yy-shadow-2), 0 0 70px -26px var(--yy-accent) !important;
+  color: var(--yy-text) !important;
+  animation: yyPop var(--yy-dur-3) var(--yy-ease-out);
+}
+.mari-wg-editor-head, .mari-wg-editor-foot, .mari-presets-card-head { border-color: var(--yy-border) !important; color: var(--yy-text) !important; }
+.mari-wg-editor-foot button { border: 1px solid var(--yy-border) !important; border-radius: 9px !important; transition: all var(--yy-dur-2); }
+.mari-wg-editor-foot button:hover { border-color: var(--yy-border-glow) !important; box-shadow: 0 0 16px -6px var(--yy-accent); }
+.mari-wg-editor-foot button.primary { background: var(--yy-grad) !important; border-color: transparent !important; color: var(--yy-text-on-accent) !important; box-shadow: 0 8px 22px -10px var(--yy-accent-2); }
+.mari-wg-editor-foot button.danger { border-color: rgba(255, 93, 115, .5) !important; color: var(--yy-danger) !important; }
+
+/* 创建向导：步骤条渐变点 */
+.mari-wiz-step.on { background: var(--yy-grad) !important; color: var(--yy-text-on-accent) !important; box-shadow: 0 4px 16px -6px var(--yy-accent) !important; }
+.mari-wiz-step.done { color: var(--yy-accent-3) !important; }
+.mari-wiz-mode.on { border-color: var(--yy-border-glow) !important; box-shadow: 0 0 22px -10px var(--yy-accent), var(--yy-highlight) !important; background: linear-gradient(160deg, var(--yy-accent-soft), transparent) !important; }
+.mari-wiz-foot button.primary { background: var(--yy-grad) !important; border-color: transparent !important; color: var(--yy-text-on-accent) !important; box-shadow: 0 8px 22px -10px var(--yy-accent-2); }
+
+/* 开始画面 */
+.mari-start {
+  background:
+    radial-gradient(60% 50% at 50% 20%, var(--yy-aurora-1), transparent 70%),
+    rgba(3, 4, 12, .72) !important;
+  backdrop-filter: blur(10px);
+}
+.mari-start-card {
+  background:
+    radial-gradient(120% 70% at 0% 0%, var(--yy-aurora-1), transparent 60%),
+    radial-gradient(90% 50% at 100% 100%, var(--yy-aurora-2), transparent 65%),
+    linear-gradient(170deg, rgba(20, 24, 52, .97), rgba(8, 10, 22, .98)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  border-radius: var(--yy-radius-xl) !important;
+  box-shadow: var(--yy-shadow-2), 0 0 90px -30px var(--yy-accent-2) !important;
+  color: var(--yy-text) !important;
+  animation: yyPop var(--yy-dur-3) var(--yy-ease-out);
+}
+.mari-start-title { background: var(--yy-grad) !important; -webkit-background-clip: text !important; background-clip: text !important; }
+.mari-start-btn { background: var(--yy-grad) !important; box-shadow: 0 14px 38px -14px var(--yy-accent-2) !important; transition: transform var(--yy-dur-2) var(--yy-ease), box-shadow var(--yy-dur-2), filter var(--yy-dur-2); }
+.mari-start-btn:hover:not(:disabled) { box-shadow: 0 18px 46px -14px var(--yy-accent-2) !important; filter: brightness(1.08) saturate(1.1); }
+.mari-start-overview { background: rgba(0, 0, 0, .26) !important; border-color: var(--yy-border) !important; }
+
+/* ── 下一步按钮条 ───────────────────────────────────────────────────────── */
+#mari-next-bar {
+  background: linear-gradient(165deg, rgba(22, 26, 58, .88), rgba(9, 11, 26, .92)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  border-radius: var(--yy-radius-lg) !important;
+  box-shadow: var(--yy-shadow-2), var(--yy-highlight), 0 0 36px -18px var(--yy-accent) !important;
+  backdrop-filter: blur(16px) saturate(140%);
+}
+.mari-next-choice { transition: transform var(--yy-dur-2) var(--yy-ease), background var(--yy-dur-2), border-color var(--yy-dur-2), box-shadow var(--yy-dur-2); }
+.mari-next-choice:hover:not(:disabled) { transform: translateX(2px); box-shadow: 0 0 18px -8px var(--yy-accent); }
+#mari-next-bar .mari-next-continue { background: var(--yy-grad) !important; border-color: transparent !important; box-shadow: 0 8px 22px -10px var(--yy-accent-2); }
+
+/* ── 全屏游戏界面开关按钮 ──────────────────────────────────────────────── */
+#mari-game-toggle {
+  background: linear-gradient(135deg, rgba(24, 28, 58, .9), rgba(10, 12, 28, .92)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  color: var(--yy-text) !important;
+  box-shadow: var(--yy-shadow-1), 0 0 22px -8px var(--yy-accent) !important;
+  transition: transform var(--yy-dur-2) var(--yy-ease), box-shadow var(--yy-dur-2) !important;
+}
+#mari-game-toggle:hover { transform: translateY(-2px); box-shadow: var(--yy-shadow-1), 0 0 30px -6px var(--yy-accent-2) !important; border-color: var(--yy-border-glow) !important; }
+
+/* ── Toast ──────────────────────────────────────────────────────────────── */
+#mari-toast {
+  background: linear-gradient(150deg, rgba(22, 26, 58, .96), rgba(8, 10, 24, .97)) !important;
+  border: 1px solid var(--yy-border-strong) !important;
+  border-radius: 12px !important;
+  color: var(--yy-text) !important;
+  box-shadow: var(--yy-shadow-2), 0 0 26px -10px var(--yy-accent) !important;
+  backdrop-filter: blur(12px);
+}
+
+/* ── 总开关块（酒馆扩展设置页） ─────────────────────────────────────────── */
+#yanyuantai-settings .mari-master-box { border-radius: 12px !important; }
+#yanyuantai-settings .mari-master-btn { border-radius: 10px !important; transition: all var(--yy-dur-2); }
+
+/* ── 动效 ───────────────────────────────────────────────────────────────── */
+@keyframes yyGradShift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+@keyframes yyPanelIn {
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes yyPop {
+  from { opacity: 0; transform: translateY(12px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes yySweep {
+  0% { transform: translateX(-110%); }
+  55%, 100% { transform: translateX(120%); }
+}
+@keyframes yyDangerBreath {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(255, 93, 115, .55), 0 0 16px -4px rgba(255, 93, 115, .45); }
+  50% { box-shadow: 0 0 0 1px rgba(255, 93, 115, .8), 0 0 26px -2px rgba(255, 93, 115, .7); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mari-panel, #mari-mode-btn, .mari-wg, .mari-mode-menu, .mari-wg-editor-card,
+  #mari-hud-list-modal .mari-presets-card, .mari-wiz-card, .mari-start-card, #mari-next-bar, #mari-game-toggle {
+    animation: none !important;
+    transition: none !important;
+  }
+  .mari-wg-bar:not(.rel)::after { display: none !important; }
+}

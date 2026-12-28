@@ -1,3 +1,4 @@
+import { esc } from './core/dom.js';
 // Marinara 创建向导 —— 对齐原版 Marinara Engine 的 "New Chat" 创建流程
 // 原版：扮演 5 步（名字&连接 → 预设 → 人格&角色 → 世界书 → 代理）
 //       主持 7 步（连接 → 世界 → 队伍 → 目标 → 世界书 → 特性 → GM）
@@ -6,7 +7,6 @@
 
 import { parseScheduleConfig, resolveScheduleCharactersForState } from './schedule.js';
 
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const MODES = [
     { id: 'roleplay', label: '扮演模式', sub: '色色对戏（主推）', desc: '和角色对戏推进剧情。选多个角色卡自动建群聊同台；带角色追踪（好感 / 欲望 / 衣着 / 内心）、HUD 数值、舞台表情。' },
