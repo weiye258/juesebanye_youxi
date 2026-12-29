@@ -98,7 +98,7 @@ src/widgets/definitions.js  ←—— 唯一事实来源（纯数据 WIDGET_SPEC
 
 | 层 | 命令 | 覆盖 |
 |---|---|---|
-| 扩展单测 | `cd data/aser/extensions/yanyuantai && npm test` | 77 条：segments / tags / widgets / 渲染 / 图标 / imports 静态校验 / 冲突 / 设置迁移 / 本地引擎与规格同源 / 作息时间与偏差 / 数值差值 / 剧情事件行与回退轮次 |
+| 扩展单测 | `cd data/aser/extensions/yanyuantai && npm test` | 78 条：segments / tags / widgets / 渲染 / 图标 / imports 静态校验 / 冲突 / 设置迁移 / 本地引擎与规格同源 / 作息时间与偏差 / 数值差值 / 剧情事件行与回退轮次 |
 | 扩展 lint | `npm run lint` | ESLint，基线 0 error / 3 warning |
 | 后端单测 | `cd plugins/marinara-engine && npm test` | 37 条：routes 契约 / storage / migrations / widgets / ruleEngine 阈值触发 |
 | 后端 lint | `cd plugins/marinara-engine && npm run lint` | 自带 `eslint.config.mjs`，基线 0 error / 11 warning |

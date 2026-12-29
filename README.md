@@ -125,7 +125,7 @@ build/build-widget-spec.mjs   ★ 控件规格同源（P2）：src/widgets/defin
 build/build-local-engine.mjs  ★ 同源构建（P5）：后端 index.js + engine/ + routes/ → vendor/marinara-engine.local.js
 build/local-engine-shim.js    ★ 本地引擎运行时垫片源（fs / path / crypto / express / Buffer 的浏览器实现；含 copyFileSync / renameSync）
 build/local-engine-boot.js    ★ 本地引擎启动器（模块加载器 + 假 express router + __call 请求分发）
-tests/                     单元测试（node --test，77 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发、数值差值、剧情事件行 / 回退轮次）
+tests/                     单元测试（node --test，78 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发、数值差值、剧情事件行 / 回退轮次）
 docs/ARCHITECTURE.md       架构与数据流（请求链路 / 同源构建 / 持久化与迁移 / 约定速查 / 测试矩阵）
 docs/adding-a-widget.md    ★ 新增 HUD 控件教程（内置路线 + 第三方运行时注册 + 常见坑）
 dev/skin-preview.html      皮肤静态预览页（开发验色用）
@@ -149,7 +149,7 @@ style.css                  ★ 构建产物，请勿直接编辑
 ```bash
 npm run build     # 样式 → style.css，并同源重建 vendor 本地引擎（纯 node 内置模块，无需依赖；--no-engine 只建样式）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 77 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差 + 数值差值 + 剧情事件行 / 回退轮次）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 78 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差 + 数值差值 + 剧情事件行 / 回退轮次）
 npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
@@ -204,7 +204,7 @@ plugins/marinara-engine/
 
 ```bash
 cd D:/SillyTavern/plugins/marinara-engine && npm test && npm run lint   # 37 条后端单测 + lint（0 error / 11 warning 基线）
-# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 77 条
+# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 78 条
 ```
 
 ### P5 约定（后端 / 持久化 / 本地引擎）
