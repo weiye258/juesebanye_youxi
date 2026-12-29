@@ -40,6 +40,12 @@ test('ruleEventRows：缺少 createdAt 时按原顺序倒序；无 ruleEvents �
     assert.deepEqual(ruleEventRows({}), []);
 });
 
+test('ruleEventRows：缺 type 的历史事件按旁白展示（旧 narrate 事件无 type 字段）', () => {
+    const rows = ruleEventRows({ ruleEvents: [{ ruleId: 'old', ruleName: '旧规则', text: '旧事件', pending: true }] });
+    assert.equal(rows[0].kind, 'narrate');
+    assert.equal(rows[0].kindLabel, '旁白');
+});
+
 test('nextBarHtml：含选项与回退按钮；无 canRollback 不出回退；busy 时回退/继续禁用', () => {
     const html = nextBarHtml({ choices: ['开门', '转身离开'], mode: 'game', canRollback: true });
     assert.ok(html.includes('data-mari-next-rollback'));

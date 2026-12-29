@@ -362,8 +362,9 @@ export function ruleEventRows(state, limit = 8) {
         id: String(e.id || `rule_evt_${i}`),
         ruleId: String(e.ruleId || ''),
         ruleName: String(e.ruleName || e.ruleId || '规则'),
-        kind: String(e.type || ''),
-        kindLabel: RULE_EVENT_KINDS[String(e.type || '')] || String(e.type || '事件'),
+        // 历史数据兼容：narrate 事件旧版落盘没带 type（只有 character_reply / send_prompt 带），缺省按旁白展示
+        kind: String(e.type || 'narrate'),
+        kindLabel: RULE_EVENT_KINDS[String(e.type || 'narrate')] || String(e.type || 'narrate'),
         who: String(e.who || ''),
         text: String(e.text || ''),
         pending: !!e.pending,
