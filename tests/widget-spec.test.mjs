@@ -18,15 +18,15 @@ const engineDir = resolveEngineDir();
 const specPath = specFileFor(engineDir);
 const backendAvailable = fs.existsSync(specPath);
 const require = createRequire(import.meta.url);
-const KINDS = new Set(['meter', 'stat_block', 'counter', 'timer', 'list', 'inventory_grid', 'homemap', 'nodemap', 'rules', 'pairstage', 'schedule']);
+const KINDS = new Set(['meter', 'stat_block', 'counter', 'timer', 'list', 'inventory_grid', 'homemap', 'nodemap', 'rules', 'pairstage', 'schedule', 'custom']);
 
-test('definitions：13 种类型，type 唯一，kind 合法，order 唯一且递增', () => {
+test('definitions：16 种类型，type 唯一，kind 合法，order 唯一且递增', () => {
     const types = WIDGET_SPEC.types;
-    assert.equal(types.length, 13);
+    assert.equal(types.length, 16);
     const names = new Set(types.map(t => t.type));
-    assert.equal(names.size, 13);
+    assert.equal(names.size, 16);
     const orders = types.map(t => t.order);
-    assert.equal(new Set(orders).size, 13);
+    assert.equal(new Set(orders).size, 16);
     assert.deepEqual([...orders].sort((a, b) => a - b), orders);
     for (const t of types) {
         assert.ok(KINDS.has(t.kind), `未知 kind：${t.type} → ${t.kind}`);
@@ -43,7 +43,7 @@ test('definitions：13 种类型，type 唯一，kind 合法，order 唯一且�
 test('definitions：defaults 纯数据可序列化；函数型初始值只放 defaultsWithContext', () => {
     const backend = widgetSpecForBackend();
     assert.equal(backend.version, 1);
-    assert.equal(backend.types.length, 13);
+    assert.equal(backend.types.length, 16);
     const roundTrip = JSON.parse(JSON.stringify(backend));
     assert.deepEqual(roundTrip, backend);
     for (const t of backend.types) {

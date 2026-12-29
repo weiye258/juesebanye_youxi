@@ -21,9 +21,9 @@ export function messageText(msg) {
     return '';
 }
 
-// 群聊里酒馆会给最后加一条 [Write the next reply only as 某某.] 的群推提示——它会让模型只写那一个角色、
-// 忽略我们的 GM 指令。主持模式下把它改写成「以主持人身份继续、该角色参演」的指令。
-export const GROUP_NUDGE_RE = /^\s*\[Write the next reply only as (.+?)\]\.?\s*$/;
+// 群聊里酒馆会给最后加一条 [Write the next reply only as 某某.] / 中文版 [只以 某某 的身份写下一段回复。] 的群推提示——
+// 它会让模型只写那一个角色、忽略我们的 GM 指令。主持模式下把它改写成「以主持人身份继续、该角色参演」的指令。
+export const GROUP_NUDGE_RE = /^\s*\[(?:Write the next reply only as\s+(.+?)|只以\s*(.+?)\s*的身份[^\]]*?)\]\s*\.?\s*$/;
 
 export function gmGroupNudge(who, st) {
     const whoText = String(who || '').trim().replace(/[.。]+\s*$/, '') || '在场角色';
@@ -35,7 +35,7 @@ export function gmGroupNudge(who, st) {
 }
 
 
-export const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest';
+export const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|next|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest|ntr';
 export const RAW_EXEC_TAG_TEST = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：]`, 'i');
 export const RAW_EXEC_TAG_STRIP = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：][^\\]］】]*[\\]］】]`, 'gi');
 

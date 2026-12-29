@@ -13,6 +13,7 @@ module.exports = {
             "label": "📊 数值块（一行行名字 + 数值，如 好感 50 / 欲望 30）",
             "prompt": "记录角色核心数值（好感 / 欲望 / 状态等）：剧情里关系或状态发生变化时，用控件的更新指令写回新值，并在叙事里表现出数值变化带来的态度差异。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "stats": [
                     {
@@ -32,6 +33,7 @@ module.exports = {
             "label": "▰ 进度条（当前值 / 上限）",
             "prompt": "核心进度条：剧情里的行动与后果会推进或拖慢它；接近上限 / 下限时在叙事里写出相应的机会或压力。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "value": 50,
                 "max": 100,
@@ -48,6 +50,7 @@ module.exports = {
             "label": "⚠️ 仪表（带危险线，如 风险值）",
             "prompt": "风险 / 状态仪表：每次冒险举动或环境变化后增减数值；接近或越过危险线时本回合必须写出迫近的危机或失控感。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "value": 10,
                 "max": 100,
@@ -64,6 +67,7 @@ module.exports = {
             "label": "💗 关系条（带阶段里程碑）",
             "prompt": "关系进度条：按互动增减数值；跨过里程碑阶段时让角色态度发生对应的变化，并在描写里体现出来。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "value": 50,
                 "max": 100,
@@ -93,6 +97,7 @@ module.exports = {
             "label": "🔢 计数器（单个数字）",
             "prompt": "计数器：记录某件可数的事（次数 / 剩余份额等）；每次发生就用控件指令加一或减一，并让剧情反映数量变化。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "count": 0
             },
@@ -106,6 +111,7 @@ module.exports = {
             "label": "⏳ 倒计时（可每秒自动走）",
             "prompt": "倒计时：用控件指令开始 / 重置倒计时；归零立刻演对应的后果并决定停下还是重新计时；未归零前用叙事维持紧迫感。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "seconds": 60,
                 "running": false
@@ -120,6 +126,7 @@ module.exports = {
             "label": "📝 清单（多行条目）",
             "prompt": "线索 / 条目清单：发现新内容时添加简短条目，失效或解决后删除；最多保留 5 条，优先换掉已经用完的旧条目。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "items": []
             },
@@ -133,6 +140,7 @@ module.exports = {
             "label": "🎒 背包（格子 + 分类 + 物品）",
             "prompt": "背包：角色获得、丢失或消耗物品时用控件指令增删；物品要在剧情里实际可用、可丢失。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "slots": 8,
                 "categories": [],
@@ -147,6 +155,7 @@ module.exports = {
             "label": "🏠 HUD 家庭户型图（半景：房间 / 遮挡 / 漏字听感 / 随时插入剧情）",
             "prompt": "用 [char: who=\"角色名\", location=\"房间名\"] 标出其他角色所在的房间；用 [time: location=\"房间名\"] 切换玩家当前所在地点（房间名用户型图里的名字，如 客厅 / 父母卧室 / 我的卧室 / 浴室 / 厕所 / 厨房 / 阳台 / 走廊）。每回合人物进出、躲藏、换房间时都要如实更新位置；半景房间（门缝 / 磨砂 / 半开 / 半帘）只写在场角色能听到或看到的细节，听不清的声音用省略和模糊感表现。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "HUD 家庭户型图",
                 "icon": "🏠",
@@ -162,6 +171,7 @@ module.exports = {
             "label": "🗺 节点地图（当前区域地点节点与连线，可拖到任意位置）",
             "prompt": "用 [map_update: new_location=\"地点名\", connected_to=\"相邻地点\", node_emoji=\"📍\", description=\"一句话\"] 更新/补全当前区域的节点地图（最多 6 个节点，名字尽量短）；玩家移动到新地点时在旁白里写清地点，并把新发现的地点连到已有节点上。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "节点地图",
                 "icon": "🗺",
@@ -176,6 +186,7 @@ module.exports = {
             "label": "⚡ 事件规则（阈值触发器：值到阈值 → 选目标 → 移动/窥视/改控件/旁白）",
             "prompt": "事件规则由程序按配置自动执行（值到阈值 → 选目标 → 做动作），不需要用 [widget] 更新这个控件。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "事件规则（阈值触发）",
                 "icon": "⚡",
@@ -194,6 +205,7 @@ module.exports = {
             "label": "🎎 双人姿势（简易 2D 小人舞台：本地 Canvas 绘制，不加载模型）",
             "prompt": "简易双人姿势舞台：只展示两人当前姿势，由玩家在控件里手动切换，不需要用提示词更新。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "双人姿势",
                 "icon": "🎎",
@@ -213,6 +225,7 @@ module.exports = {
             "label": "🕒 多角色作息 · 动静调度台（24h 时间轴 / 角色轨 / 房间·动作·动静·门状态 / 地图同步 / 阈值触发）",
             "prompt": "【多角色作息 · 动静调度台】\n以下内容由程序计算，是当前场景的硬事实，不要自行改时间、改位置或补写不存在的日程。\n\n当前时间：{{time}}\n回合推进：{{step}}\n当前动静：{{noise}}\n当前在场：{{present}}\n\n角色作息快照：\n{{char_schedules}}\n\n即将触发：\n{{upcoming_events}}\n\n当前位置 / 日程偏差：\n{{deviations}}\n\n写作要求：\n1. 当前时段正在发生的事必须体现在正文里：角色在应在的位置做对应的事；到了切换时间再出场、离场或换房间，不要无故瞬移。\n2. 角色可以临时改变计划，但必须写出原因；改动后的安排视为新的作息，不要嘴上说去厨房、下一段人还在卧室。\n3. 还没到时间的未来日程属于幕后安排，不要提前剧透；只有角色主动说出来或剧情明确揭示时才能让玩家知道。\n4. 动静值和门状态会影响角色听见什么：听不到的角色不能对相关内容作出反应，不能把隔壁的动静当成自己看见的。\n5. 实际位置和日程冲突时，按“偏差”里给出的原因演，不要当作没发生。\n6. 只写剧情正文和角色对话，不要输出时间轴 JSON、控件字段或系统说明。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "label": "多角色作息 · 动静调度台",
                 "icon": "🕒",
@@ -242,6 +255,74 @@ module.exports = {
                         "prompt": "【作息调度台 · 动静阈值】{{widgetLabel}} 的当前动静峰值到了 {{value}}（阈值 {{threshold}}）。本轮必须让附近角色对这个动静做出与位置相符的反应：听见的人可以停下手里的动作、皱眉、朝声源看或问一句；隔着关门的角色只能觉得「隐约有声音」，不能知道具体发生了什么。"
                     }
                 ]
+            }
+        },
+        {
+            "type": "hub",
+            "kind": "custom",
+            "order": 140,
+            "icon": "💬",
+            "label": "💬 秘语 Hub（亲密档案 / 情景卡 / 意图短语 / 高光回顾）",
+            "prompt": "秘语 Hub 控件：维护角色亲密档案 / 情景卡 / 意图短语 / 高光回顾，并按可编辑的档案协议让模型在回复末尾回报阶段与数值变化。控件存在即启用；详细协议与开关在控件的编辑框里改。",
+            "pinned": false,
+            "custom": true,
+            "defaults": {
+                "label": "秘语 Hub",
+                "icon": "💬",
+                "position": "hud_right",
+                "accent": "#f472b6",
+                "prompt": "秘语 Hub 控件：维护角色亲密档案 / 情景卡 / 意图短语 / 高光回顾，并按可编辑的档案协议让模型在回复末尾回报阶段与数值变化。控件存在即启用；详细协议与开关在控件的编辑框里改。",
+                "custom": true,
+                "kind": "custom",
+                "config": {}
+            }
+        },
+        {
+            "type": "host_director",
+            "kind": "custom",
+            "order": 145,
+            "icon": "🎬",
+            "label": "🎬 下一拍调度（多主持人 / 谁接话）",
+            "prompt": "下一拍调度控件：记录主主持与配角主持，并让模型结合当前剧情与插件信息判断下一拍由谁接话 / 哪个角色行动。存在即启用，可在控件编辑框里开关主持控制与修改提示词。",
+            "pinned": false,
+            "custom": true,
+            "defaults": {
+                "label": "下一拍调度",
+                "icon": "🎬",
+                "position": "hud_left",
+                "accent": "#f59e0b",
+                "prompt": "下一拍调度控件：记录主主持与配角主持，并让模型结合当前剧情与插件信息判断下一拍由谁接话 / 哪个角色行动。存在即启用，可在控件编辑框里开关主持控制与修改提示词。",
+                "custom": true,
+                "kind": "custom",
+                "config": {
+                    "hostControl": true,
+                    "mainHostName": "主主持",
+                    "mainHostPrompt": "",
+                    "supportHostName": "配角主持",
+                    "supportHostPrompt": "",
+                    "supportScope": "",
+                    "nextPrompt": "结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。"
+                }
+            }
+        },
+        {
+            "type": "ntr_sim",
+            "kind": "custom",
+            "order": 150,
+            "icon": "👁",
+            "label": "👁 NTR 模拟（视角记录 / 声音传播 / 遮挡地图 / 上下文检查器）",
+            "prompt": "NTR 模拟控件：按当前视角过滤发给模型的历史（听清 / 漏字 / 只听到动静 / 完全没感知），注入可编辑的前置规则，并在模型回复后解析结构化标签更新记录、声音传播、忍耐 / 克制 / 起疑与遮挡地图舞台。控件存在即启用；详细规则与阈值在控件的编辑框里改。",
+            "pinned": false,
+            "custom": true,
+            "defaults": {
+                "label": "NTR 模拟",
+                "icon": "👁",
+                "position": "hud_right",
+                "accent": "#a855f7",
+                "prompt": "NTR 模拟控件：按当前视角过滤发给模型的历史（听清 / 漏字 / 只听到动静 / 完全没感知），注入可编辑的前置规则，并在模型回复后解析结构化标签更新记录、声音传播、忍耐 / 克制 / 起疑与遮挡地图舞台。控件存在即启用；详细规则与阈值在控件的编辑框里改。",
+                "custom": true,
+                "kind": "custom",
+                "config": {}
             }
         }
     ]

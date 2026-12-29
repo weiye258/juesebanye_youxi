@@ -26,7 +26,7 @@ export function createGameUI(handlers) {
 
     // 分段播放与弹窗已拆到 src/gameui/{playback,modals}.js（P3）
     const playback = createPlayback(gs, { closePop, setOpen: (...a) => setOpen(...a) });
-    const { renderNarr, renderProgress, renderChoices, stopTyping, finishTyping, setAutoPlay, nextSegment, toggleAutoPlay, syncFromChat, onMessageProcessed, isRoleplayMode, setGenerating, submitInput } = playback;
+    const { renderNarr, renderProgress, renderChoices, stopTyping, finishTyping, setAutoPlay, nextSegment, toggleAutoPlay, syncFromChat, onMessageProcessed, isRoleplayMode, setGenerating, submitInput, showStreamPreview, clearStreamPreview } = playback;
     const modals = createModals(gs, { segHtml: playback.segHtml });
     const { openModal, closeModal } = modals;
 
@@ -88,6 +88,7 @@ export function createGameUI(handlers) {
                     <span class="mari-game-gen" data-el="gen" hidden>主持人正在写…</span>
                 </div>
                 <div class="mari-game-narr-body" data-el="body"></div>
+                <div class="mari-game-stream" data-el="stream" hidden></div>
                 <div class="mari-game-choices" data-el="choices"></div>
             </div>
             <div class="mari-game-actions">
@@ -117,7 +118,7 @@ export function createGameUI(handlers) {
             </div>
         `;
         document.body.appendChild(gs.root);
-        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'nodemap', 'map', 'homemap', 'pairstage', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
+        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'nodemap', 'map', 'homemap', 'pairstage', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'stream', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
             gs.els[k] = gs.root.querySelector(`[data-el="${k}"]`) || null;
         }
         gs.modalDrag = makeDraggable(
@@ -341,6 +342,7 @@ export function createGameUI(handlers) {
 
     return {
         mount, update, setOpen, isOpen, syncFromChat, onMessageProcessed, setGenerating, setGamePanel,
+        showStreamPreview, clearStreamPreview,
         nextSegment, toggleAutoPlay, refresh() { if (gs.opened) syncFromChat({ playLatest: false }); },
         get chatIndex() { return gs.chatIdx; },
         get segmentIndex() { return gs.activeIndex; },

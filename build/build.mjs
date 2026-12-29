@@ -18,7 +18,7 @@ import { buildLocalEngine, resolveEngineDir } from './build-local-engine.mjs';
 import { buildWidgetSpec } from './build-widget-spec.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const STYLE_PARTS = ['src/styles/tokens.css', 'src/styles/legacy.css', 'src/styles/skin.css'];
+const STYLE_PARTS = ['src/styles/tokens.css', 'src/styles/legacy.css', 'src/styles/skin.css', 'src/styles/floating.css', 'src/styles/hub.css', 'src/styles/ntr.css'];
 
 function buildCss() {
     const banner = [

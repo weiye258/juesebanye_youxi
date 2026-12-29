@@ -167,6 +167,14 @@ export function createChrome(deps) {
         panel.querySelector('#mari-collapse').textContent = uiState.collapsed ? '+' : '−';
         // 展开面板时如果正停在「日志」页，顺手刷新一下大模型请求日志（不然显示的是上次打开时的旧内容）
         if (!uiState.collapsed && uiState.activeTab === 'log') { try { loadLlmLogs(); } catch (_) { /* ignore */ } }
+        // 展开面板时从服务端拉一次最新存档再渲染，避免浏览器里还拿着旧缓存把刚保存/刚改好的控件状态覆盖回去
+        if (!uiState.collapsed && handlers.getState) {
+            try {
+                Promise.resolve(handlers.getState()).then(fresh => {
+                    if (fresh) { try { render(fresh, getLastEvents()); } catch (_) { /* ignore */ } }
+                }).catch(() => { /* ignore */ });
+            } catch (_) { /* ignore */ }
+        }
         // 面板展开时暂时收起 HUD，避免左下角互相遮挡
         hudRoot.classList.toggle('panel-open', !uiState.collapsed);
         // 收起时同步退出游戏界面的「面板打开」态（否则 body.mari-game-panel-open 会把面板重新 display 出来）
@@ -271,7 +279,7 @@ export function createChrome(deps) {
     }
 
     function openTab(tab) {
-        uiState.activeTab = ['hud', 'world', 'party', 'stage', 'director', 'archive', 'log', 'settings'].includes(tab) ? tab : uiState.activeTab;
+        uiState.activeTab = ['hud', 'world', 'party', 'stage', 'director', 'widgets', 'archive', 'log', 'settings'].includes(tab) ? tab : uiState.activeTab;
         togglePanel(true);
         renderTabs();
     }

@@ -18,6 +18,89 @@ function speakerLinesBlock(state) {
     return custom || P('speakerLines');
 }
 
+function hostDirectorWidget(state) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    return widgets.find(w => w && w.type === 'host_director' && w.enabled !== false) || null;
+}
+
+function hostDirectorIsSupport(cfg, name) {
+    const n = String(name || '').trim();
+    if (!n) return false;
+    if (n === String(cfg.supportHostName || '配角主持').trim()) return true;
+    const list = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+    if (list.includes(n)) return true;
+    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
+    return camps[n] === 'support' || camps[n] === '配角阵营';
+}
+
+// 当前这一拍实际接话的主持人（用于写入消息署名 + 提示词）。
+function currentHostInfo(state) {
+    const widget = hostDirectorWidget(state);
+    if (!widget) return null;
+    const cfg = (widget.config && typeof widget.config === 'object') ? widget.config : {};
+    if (cfg.hostControl === false) return null;
+    const next = String((state.active && state.active.nextSpeaker) || '').trim();
+    const isSupport = hostDirectorIsSupport(cfg, next);
+    const name = String((isSupport ? cfg.supportHostName : cfg.mainHostName) || (isSupport ? '配角主持' : '主主持')).trim();
+    const prompt = String((isSupport ? cfg.supportHostPrompt : cfg.mainHostPrompt) || '').trim();
+    return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim() };
+}
+
+function ownerIsSupport(owner, cfg) {
+    const o = String(owner || '').trim();
+    const support = String(cfg.supportHostName || '配角主持').trim();
+    return o === support || o === '配角主持' || o === '副主持' || o.startsWith('配角');
+}
+
+// 按控件归属过滤：主主持只带自己名下的控件，配角主持只带配角名下的控件；没填归属默认算主主持。
+function hudWidgetsForHost(state) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    const info = currentHostInfo(state);
+    if (!info) return widgets;
+    return widgets.filter(w => {
+        if (!w || w.type === 'host_director') return false;
+        const owner = String(w.owner || '').trim();
+        if (!owner) return !info.isSupport;
+        const isSup = ownerIsSupport(owner, info.cfg);
+        return info.isSupport ? isSup : !isSup;
+    });
+}
+
+function hostDirectorBlock(state) {
+    const info = currentHostInfo(state);
+    if (!info) return '';
+    const cfg = info.cfg;
+    const lines = [];
+    lines.push('<host_director>');
+    lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + (info.scope || info.name) + '）' : '（主主持）'}`);
+    if (info.next) lines.push(`上一拍调度指定的下一拍接话 / 行动对象：${info.next}`);
+    if (info.prompt) lines.push(`主持人提示词：\n${info.prompt.slice(0, 3000)}`);
+    const main = String(cfg.mainHostName || '主主持').trim();
+    const support = String(cfg.supportHostName || '配角主持').trim();
+    lines.push(`主持人分工：主主持「${main}」负责主线与大部分剧情；配角主持「${support}」负责配角范围（${info.scope || '未配置'}），只在轮到这些角色接话时由本拍临时获得发言资格。`);
+    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
+    const mainCamp = Object.keys(camps).filter(n => camps[n] === 'main' || camps[n] === '主阵营');
+    const supportCamp = Object.keys(camps).filter(n => camps[n] === 'support' || camps[n] === '配角阵营');
+    if (mainCamp.length || supportCamp.length) {
+        lines.push(`阵营分开（不要混用两边的角色与信息）：主阵营「${main}」：${mainCamp.join('、') || '无'}；配角阵营「${support}」：${supportCamp.join('、') || '无'}。`);
+    }
+    const scopeNames = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+    const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp] : mainCamp)];
+    if (info.isSupport && allowed.length) {
+        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为背景动静或由主持人用旁白略提，不能让他们在本拍开口。`);
+    } else if (!info.isSupport && allowed.length) {
+        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营的角色不归主主持代笔：需要他们出场时只交代位置、动静或已经发生过的结果，不要替他们写大段台词或心理。`);
+    }
+    if (info.next) {
+        lines.push(`【本拍锁定】上一拍指定的接话 / 行动对象是「${info.next}」：本拍正文必须围绕这个角色的台词、动作与神态推进；不要切去写其他角色的台词或心理，更不要把他晾在一边只演别人。`);
+    }
+    lines.push('台词与动作约定：角色自己的台词、动作、神态打包写在同一个台词段里（如 `[角色名] [main] [表情]: 动作/神态 + “台词”`），程序会把这一段归到该角色名下；其余场景叙述、旁白与未归属角色的内容交给主持人。');
+    const nextPrompt = String(cfg.nextPrompt || '').trim() || '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动；回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）。';
+    lines.push(`下一拍调度：\n${nextPrompt.slice(0, 2000)}`);
+    lines.push('</host_director>');
+    return lines.join('\n');
+}
+
 function normalizeHeat(state) {
     const heat = String((state.world && state.world.heat) || '').toLowerCase();
     if (['plain', 'warm', 'adult', 'intense'].includes(heat)) return heat;
@@ -124,12 +207,13 @@ function questBlock(state) {
     }).join('\n');
 }
 
-function mapBlock(state) {
+function mapBlock(state, opts = {}) {
     const map = state.active && state.active.map;
     if (!map || !Array.isArray(map.nodes) || !map.nodes.length) return '';
+    const markCurrent = opts.markCurrent !== false;
     return map.nodes.map(n => {
         const links = (n.connections || []).length ? ` ↔ ${(n.connections || []).join('、')}` : '';
-        const cur = map.current && String(map.current).toLowerCase() === String(n.name).toLowerCase() ? ' [当前]' : '';
+        const cur = markCurrent && map.current && String(map.current).toLowerCase() === String(n.name).toLowerCase() ? ' [当前]' : '';
         return `- ${n.name}${cur}${n.type ? ` (${n.type})` : ''}${links}`;
     }).join('\n');
 }
@@ -170,9 +254,10 @@ function buildTurnPrompt(state, mode, opts = {}) {
     const w = state.world;
     const viewer = opts && opts.viewer ? String(opts.viewer) : '';
     const chars = charsBlock(state, opts);
-    const widgets = hud.widgetPromptLines(state).join('\n');
+    const hostWidgets = mode === 'game' ? hudWidgetsForHost(state) : ((state.hud && state.hud.widgets) || []);
+    const widgets = hud.widgetPromptLines(Object.assign({}, state, { hud: Object.assign({}, state.hud, { widgets: hostWidgets }) })).join('\n');
     const quests = questBlock(state);
-    const map = mapBlock(state);
+    const map = mapBlock(state, { markCurrent: !viewer });
 
     if (mode === 'roleplay') {
         const parts = [];
@@ -215,25 +300,37 @@ function buildTurnPrompt(state, mode, opts = {}) {
     const lines = [];
     lines.push(`<scene_state>`);
     lines.push(`第 ${a.sessionNumber} 场 · 第 ${a.turnNumber} 回合 · 状态：${a.state} · 时间：${stateUtil.formatTime(state)} · 天气：${a.weather}`);
-    lines.push(`地点：${a.location || '未知'}${a.whereYouAre ? ` —— ${a.whereYouAre}` : ''}`);
+    if (viewer) {
+        // 单角色视角：只给当前接话角色知道的场景信息；玩家所在房间、隐藏主线、其他角色私下经历都不能进提示词。
+        const vr = String((opts && opts.viewerRoom) || '').trim();
+        lines.push(`视角：${viewer}${vr ? `（所在：${vr}）` : ''}`);
+        lines.push(`地点：${vr || '未知（以视角角色实际感知为准）'}`);
+    } else {
+        lines.push(`地点：${a.location || '未知'}${a.whereYouAre ? ` —— ${a.whereYouAre}` : ''}`);
+    }
     lines.push(`世界：${w.name || '未命名'} | 类型：${w.genre} | 设定：${w.setting || '未设定'} | 基调：${w.tone} | 难度：${w.difficulty} | 尺度：${heatLabel(normalizeHeat(state))}（${w.rating}）`);
     lines.push(`玩家：${state.playerName}${state.playerIsParty ? '（统御整支队伍）' : ''} | 主持身份：${state.gmMode}${state.gmCharacterName ? `（${state.gmCharacterName}）` : ''}`);
     const roster = state.roster || {};
     if (roster.isGroup && Array.isArray(roster.members) && roster.members.length) {
         lines.push(`聊天类型：群聊（${roster.groupName || '未命名'}） | 登场角色：${roster.members.map(m => m.name).join('、')}`);
     }
-    if (w.overview) lines.push(`世界观总览（既定事实）：\n${w.overview.slice(0, 3000)}`);
-    if (w.storyArc) lines.push(`隐藏的故事主线（不要揭晓）：\n${w.storyArc.slice(0, 2000)}`);
-    if (w.plotTwists && w.plotTwists.length) lines.push(`隐藏的剧情转折（不要揭晓）：\n${w.plotTwists.join('；').slice(0, 1200)}`);
-    if (w.campaignPlan) lines.push(`战役规划：\n${w.campaignPlan.slice(0, 1500)}`);
-    if (w.openingSituation) lines.push(`开局情境：${String(w.openingSituation).slice(0, 500)}`);
-    if (w.encounterPrinciples && w.encounterPrinciples.length) lines.push(`遭遇原则：${w.encounterPrinciples.join('；').slice(0, 600)}`);
-    if (w.factions && w.factions.length) lines.push(`隐藏派系（不要揭晓秘密）：\n${w.factions.map(f => `- ${f.name}${f.description ? `：${f.description}` : ''}`).join('\n').slice(0, 1500)}`);
-    if (w.partyArcs && w.partyArcs.length) lines.push(`隐藏的队伍角色线（不要揭晓；让它们随剧情浮现）：\n${w.partyArcs.map(a2 => `- ${a2.name}：${a2.arc}${a2.goal ? `（目标：${a2.goal}）` : ''}`).join('\n').slice(0, 2000)}`);
-    if (w.characterCards && w.characterCards.length) lines.push(`队伍 / 玩家角色卡：\n${w.characterCards.map(c => `- ${c.name}${c.class ? ` [${c.class}]` : ''}${c.shortDescription ? `：${c.shortDescription}` : ''}${c.extra && c.extra.voice ? `｜口吻：${c.extra.voice}` : ''}${c.extra && c.extra.personalStake ? `｜牵挂：${c.extra.personalStake}` : ''}`).join('\n').slice(0, 2000)}`);
+    if (!viewer) {
+        if (w.overview) lines.push(`世界观总览（既定事实）：\n${w.overview.slice(0, 3000)}`);
+        if (w.storyArc) lines.push(`隐藏的故事主线（不要揭晓）：\n${w.storyArc.slice(0, 2000)}`);
+        if (w.plotTwists && w.plotTwists.length) lines.push(`隐藏的剧情转折（不要揭晓）：\n${w.plotTwists.join('；').slice(0, 1200)}`);
+        if (w.campaignPlan) lines.push(`战役规划：\n${w.campaignPlan.slice(0, 1500)}`);
+        if (w.openingSituation) lines.push(`开局情境：${String(w.openingSituation).slice(0, 500)}`);
+        if (w.encounterPrinciples && w.encounterPrinciples.length) lines.push(`遭遇原则：${w.encounterPrinciples.join('；').slice(0, 600)}`);
+        if (w.factions && w.factions.length) lines.push(`隐藏派系（不要揭晓秘密）：\n${w.factions.map(f => `- ${f.name}${f.description ? `：${f.description}` : ''}`).join('\n').slice(0, 1500)}`);
+        if (w.partyArcs && w.partyArcs.length) lines.push(`隐藏的队伍角色线（不要揭晓；让它们随剧情浮现）：\n${w.partyArcs.map(a2 => `- ${a2.name}：${a2.arc}${a2.goal ? `（目标：${a2.goal}）` : ''}`).join('\n').slice(0, 2000)}`);
+    }
+    if (w.characterCards && w.characterCards.length) {
+        const cards = viewer ? w.characterCards.filter(c => c && c.name === viewer) : w.characterCards;
+        if (cards.length) lines.push(`队伍 / 玩家角色卡：\n${cards.map(c => `- ${c.name}${c.class ? ` [${c.class}]` : ''}${c.shortDescription ? `：${c.shortDescription}` : ''}${c.extra && c.extra.voice ? `｜口吻：${c.extra.voice}` : ''}${c.extra && c.extra.personalStake ? `｜牵挂：${c.extra.personalStake}` : ''}`).join('\n').slice(0, 2000)}`);
+    }
     if (chars) lines.push(`在场角色（追踪）：\n${chars}`);
-    if (quests) lines.push(`任务：\n${quests}`);
-    if (map) lines.push(`地图（已标出当前位置）：\n${map}`);
+    if (quests && !viewer && !opts.hideQuests) lines.push(`任务：\n${quests}`);
+    if (map) lines.push(`地图${viewer ? '（户型布局）' : '（已标出当前位置）'}：\n${map}`);
     if (widgets) lines.push(`HUD 控件：\n${widgets}`);
     const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
     if (ruleEventsBlock) lines.push(ruleEventsBlock);
@@ -249,18 +346,26 @@ function buildTurnPrompt(state, mode, opts = {}) {
         if (Object.keys(state.coins || {}).length) lines.push(`钱币：${JSON.stringify(state.coins)}`);
     }
     if (state.clocks.length) lines.push(`进度时钟：${state.clocks.map(c => `${c.name} ${c.now}/${c.size}${c.failure ? `（失败：${c.failure}）` : ''}`).join('；')}`);
-    if (w.npcs.length) lines.push(`已知 NPC：${w.npcs.map(n => `${n.name}${n.reputation != null ? `（声望 ${n.reputation}）` : ''}${n.notes ? `：${n.notes}` : ''}`).join('；').slice(0, 2000)}`);
+    if (w.npcs.length) {
+        lines.push(`已知 NPC：${w.npcs.map(n => `${n.name}${n.reputation != null ? `（声望 ${n.reputation}）` : ''}${!viewer && n.notes ? `：${n.notes}` : ''}`).join('；').slice(0, 2000)}`);
+    }
     if (a.combat) lines.push(`战斗中：第 ${a.combat.round || 1} 轮${a.combat.enemies ? ` | 敌人：${a.combat.enemies.join('、')}` : ''}`);
-    if (a.perceptionHints) lines.push(`感知：${a.perceptionHints}`);
-    if (a.encounterHint) lines.push(`遭遇提示：${a.encounterHint}`);
-    const whispers2 = (state.journal && state.journal.whispers) || [];
+    if (!viewer && a.perceptionHints) lines.push(`感知：${a.perceptionHints}`);
+    if (!viewer && a.encounterHint) lines.push(`遭遇提示：${a.encounterHint}`);
+    const whispers2 = ((state.journal && state.journal.whispers) || []).filter(x => x && (!viewer || x.target === viewer || x.from === viewer));
     if (whispers2.length) lines.push(`私下低语（只有被点名的对象知道）：\n${whispers2.slice(-6).map(x => `- → ${x.target}: ${String(x.text || '').slice(0, 200)}`).join('\n')}`);
-    if (state.sessionSummaries.length) {
+    if (!viewer && state.sessionSummaries.length) {
         const last = state.sessionSummaries[state.sessionSummaries.length - 1];
         lines.push(`上一场摘要：\n${String(last.summary || '').slice(0, 2000)}`);
     }
+    const hostBlock = hostDirectorBlock(state);
+    if (hostBlock) lines.push(hostBlock);
     lines.push('</scene_state>');
-    if (a.openingPending) {
+    if (viewer) {
+        const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
+        if (perceptionBlock) lines.push(perceptionBlock);
+    }
+    if (a.openingPending && !viewer) {
         const openingSituation = w.openingSituation
             ? `从开局情境出发：${String(w.openingSituation).slice(0, 500)}\n`
             : '';
@@ -278,17 +383,21 @@ function heatLabel(heat) {
     return { plain: '清淡', warm: '暧昧', adult: '成人向', intense: '浓烈' }[heat] || heat;
 }
 
-function buildDirectorInjection(state) {
+function buildDirectorInjection(state, opts = {}) {
     const parts = [];
     const push = state.director.pushStory;
     if (push) parts.push(push.style === 'random' ? P('directorPushRandom') : P('directorPushNatural'));
+    // 单角色视角回合不再下发秘密主线，避免模型把主持层的隐藏真相当成角色已知信息。
     const plot = state.director.secretPlot;
-    if (plot.enabled && plot.arc) parts.push(`[导演 · 秘密主线 · 隐藏] ${plot.arc.slice(0, 1200)}`);
+    if (!opts.viewer && plot.enabled && plot.arc) parts.push(`[导演 · 秘密主线 · 隐藏] ${plot.arc.slice(0, 1200)}`);
     return parts.join('\n');
 }
 
 module.exports = {
     speakerLinesBlock,
+    currentHostInfo,
+    hudWidgetsForHost,
+    hostDirectorBlock,
     normalizeHeat,
     ratingBlock,
     trackerTagLines,

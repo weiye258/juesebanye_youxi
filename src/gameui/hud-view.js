@@ -11,6 +11,24 @@ import { makeDraggable } from '../draggable.js';
 import { clamp100, fmtTimer, periodLabel } from './util.js';
 import { widgetKindOf } from '../widgets/definitions.js';
 
+export function groupCornerWidgets(widgets) {
+    const groups = { bond: [], foot: [], heat: [], timer: [], schedule: [], rules: [], plugins: [] };
+    for (const w of (Array.isArray(widgets) ? widgets : [])) {
+        if (!w) continue;
+        const t = w.type;
+        const kind = widgetKindOf(t);
+        if (t === 'rules') groups.rules.push(w);
+        else if (t === 'timer') groups.timer.push(w);
+        else if (t === 'schedule') groups.schedule.push(w);
+        else if (t === 'stat_block' || t === 'relationship_meter') groups.bond.push(w);
+        else if (t === 'list' || t === 'inventory_grid' || t === 'counter') groups.foot.push(w);
+        else if (kind === 'meter') groups.heat.push(w);
+        else if (kind === 'custom') groups.plugins.push(w);
+        // 地图 / 双人姿势有独立舞台区域；custom 插件控件（NTR 模拟 / 下一拍调度 / 秘语 Hub）各自单独出入口。
+    }
+    return groups;
+}
+
 export function createHudView(gs) {
     const { handlers, getState, getSettings, hiddenSet, visibleWidgets, R } = gs;
 
@@ -51,19 +69,7 @@ export function createHudView(gs) {
     }
 
     function cornerGroups(state) {
-        const widgets = visibleWidgets(state);
-        const groups = { bond: [], foot: [], heat: [], timer: [], schedule: [], rules: [] };
-        for (const w of widgets) {
-            if (!w) continue;
-            const t = w.type;
-            if (t === 'rules') groups.rules.push(w);
-            else if (t === 'timer') groups.timer.push(w);
-            else if (t === 'schedule') groups.schedule.push(w);
-            else if (t === 'stat_block' || t === 'relationship_meter') groups.bond.push(w);
-            else if (t === 'list' || t === 'inventory_grid' || t === 'counter') groups.foot.push(w);
-            else groups.heat.push(w);
-        }
-        return groups;
+        return groupCornerWidgets(visibleWidgets(state));
     }
 
     function renderPills(state) {
@@ -150,9 +156,17 @@ export function createHudView(gs) {
               fallback: groups.schedule && groups.schedule.length ? '未配置' : '点此添加' },
             { kind: 'rules', icon: icon('zap'), title: '事件规则 / 阈值触发器', widgets: groups.rules,
               fallback: '未配置' },
+            // 插件型控件（NTR 模拟 / 下一拍调度 / 秘语 Hub 等）每个都是独立插件，各自一个入口，不合并成组
+            ...groups.plugins.map(w => ({
+                kind: `widget:${w.id}`,
+                icon: `<span class="mari-gcorner-emoji">${esc(w.icon || '✨')}</span>`,
+                title: w.label || w.type,
+                widgets: [w],
+                summary: () => w.label || w.type,
+            })),
         ];
         gs.els.corners.innerHTML = defined.map(d => {
-            const summary = d.widgets.length ? widgetSummary(d.widgets[0], state) : d.fallback;
+            const summary = typeof d.summary === 'function' ? d.summary(d.widgets, state) : (d.widgets.length ? widgetSummary(d.widgets[0], state) : d.fallback);
             const extra = d.widgets.length > 1 ? `<i>+${d.widgets.length - 1}</i>` : '';
             const triggered = d.kind === 'rules' && d.widgets.some(w => ruleWidgetStatus(state, w).active);
             const mapMissing = d.kind === 'rules' && d.widgets.some(w => ruleWidgetStatus(state, w).mapMissing);
@@ -268,8 +282,15 @@ export function createHudView(gs) {
         const state = gs.lastState || getState();
         if (!state) { gs.els.pop.hidden = true; return; }
         const groups = cornerGroups(state);
-        const widgets = groups[gs.popKind] || [];
         const titles = { bond: `${icon('heart')} 羁绊 / 关系`, foot: `${icon('map-pin')} 足迹 / 物品`, heat: `${icon('flame')} 热度 / 状态`, timer: `${icon('clock')} 倒计时 / 时间`, schedule: `${icon('clock')} 多角色作息 / 动静调度台`, rules: `${icon('zap')} 事件规则 / 阈值触发器` };
+        let widgets = groups[gs.popKind] || [];
+        let headTitle = titles[gs.popKind] || '';
+        if (String(gs.popKind || '').startsWith('widget:')) {
+            const wid = String(gs.popKind).slice(7);
+            widgets = visibleWidgets(state).filter(w => w && String(w.id) === wid);
+            const w0 = widgets[0];
+            headTitle = w0 ? `${esc(w0.icon || '✨')} ${esc(w0.label || w0.type || '插件')}` : '插件';
+        }
         if (gs.popKind === 'schedule' && !widgets.length) {
             gs.els.pop.innerHTML = `<div class="mari-game-pop-head"><span>${titles.schedule}</span><button data-g="closepop">${icon('x')}</button></div><div class="mari-game-pop-empty">当前会话还没有作息调度台。</div>`;
             gs.els.pop.hidden = false;
@@ -277,7 +298,7 @@ export function createHudView(gs) {
             if (emptyClose) emptyClose.addEventListener('click', () => closePop(), { once: true });
             return;
         }
-        let html = `<div class="mari-game-pop-head"><span>${titles[gs.popKind] || ''}</span><button data-g="closepop">${icon('x')}</button></div>`;
+        let html = `<div class="mari-game-pop-head"><span>${headTitle || titles[gs.popKind] || ''}</span><button data-g="closepop">${icon('x')}</button></div>`;
         if (widgets.length && R.renderWidget) {
             html += widgets.map(w => R.renderWidget(w, state)).join('');
             // timer 控件里的 data-timer-id 在弹层里不会被 ui.js 的 paintTimers 命中（它只管 hudRoot），补上 data-gtimer 文本刷新

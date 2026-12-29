@@ -4,10 +4,9 @@ import { icon } from './icons.js';
 import { makeDraggable } from '../draggable.js';
 import { wes } from './widget-editor-state.js';
 import { trapDialog } from './a11y.js';
+import { widgetTypeShortName } from '../widgets/registry.js';
 
 export function createWidgetListModal({ getLastState, settings, handlers, showToast, openWidgetEditor }) {
-    // ── 🧩 HUD 控件提示词列表（开局前「开始画面」就能打开，和控件编辑器共用同一个 prompt 字段）──
-    const WIDGET_TYPE_ZH = { progress_bar: '进度条', gauge: '仪表', relationship_meter: '关系条', counter: '计数器', stat_block: '数值块', list: '清单', inventory_grid: '背包', timer: '倒计时', homemap: '家庭户型图', nodemap: '节点地图', rules: '事件规则', pairstage: '双人姿势', schedule: '作息调度台' };
 
 
 
@@ -30,7 +29,7 @@ export function createWidgetListModal({ getLastState, settings, handlers, showTo
             return `<div class="mari-hud-prompt-item" data-wl-id="${esc(w.id)}">
                 <div class="mari-hud-prompt-head">
                     <b>${esc((w.icon || '') + ' ' + (w.label || w.id))}</b>
-                    <em>${esc(WIDGET_TYPE_ZH[w.type] || w.type || '')}${prompt ? '' : ' · 还没有提示词（当前只用内置更新规则）'}</em>
+                    <em>${esc(widgetTypeShortName(w.type))}${prompt ? '' : ' · 还没有提示词（当前只用内置更新规则）'}</em>
                     <span style="flex:1"></span>
                     <button type="button" data-wl-edit="${esc(w.id)}" title="打开完整控件编辑框（标题 / 数值 / 提示词等）">${icon('pencil')} 完整编辑</button>
                 </div>

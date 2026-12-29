@@ -2,7 +2,7 @@
 import { esc } from '../core/dom.js';
 import { icon } from './icons.js';
 import { isThresholdWidgetType } from '../rules.js';
-import { getWidgetType, widgetTypeOptions } from '../widgets/registry.js';
+import { getWidgetType, widgetTypeOptions, customWidgetView } from '../widgets/registry.js';
 
 export function createWidgetForm({ getLastState, settings }) {
     const THR_OP_OPTIONS = [['>=', '≥ 大于等于'], ['>', '> 大于'], ['<=', '≤ 小于等于'], ['<', '< 小于'], ['==', '= 等于'], ['!=', '≠ 不等于']];
@@ -27,10 +27,15 @@ export function createWidgetForm({ getLastState, settings }) {
         const whoMode = String(t.whoMode || 'nearest');
         const setOp = String(t.setOp || 'add');
         const isStat = String((w && w.type) || '').toLowerCase() === 'stat_block';
+        const wDef = w ? getWidgetType(w.type) : null;
+        const isCustom = !!(wDef && wDef.custom);
+        const mapFieldInput = (isStat || isCustom)
+            ? `<input type="text" data-map-field="field" value="${esc(t.field || '')}" placeholder="${isStat ? '比较哪项（如：力量；留空=第一项）' : '数值字段（如：mood；留空=value）'}">`
+            : '';
         return `<div class="mari-wg-ed-thr" data-map-row="1" data-map-id="${esc(id)}">
             <div class="mari-wg-ed-thr-line">
                 <span class="mari-wg-ed-thr-when">当数值</span>
-                ${isStat ? `<input type="text" data-map-field="field" value="${esc(t.field || '')}" placeholder="比较哪项（如：力量；留空=第一项）">` : ''}
+                ${mapFieldInput}
                 <select data-map-field="op">${opOpts}</select>
                 <input type="number" step="any" data-map-field="value" value="${t.value == null ? '' : esc(t.value)}" placeholder="阈值">
                 <select data-map-field="action" title="条件满足时在地图上执行什么（不调用模型）">
@@ -94,11 +99,15 @@ export function createWidgetForm({ getLastState, settings }) {
         const opOpts = THR_OP_OPTIONS.map(([v, label]) => `<option value="${v}" ${v === op ? 'selected' : ''}>${label}</option>`).join('');
         const isStat = String((w && w.type) || '').toLowerCase() === 'stat_block';
         const isSched = String((w && w.type) || '').toLowerCase() === 'schedule';
+        const wDef = w ? getWidgetType(w.type) : null;
+        const isCustom = !!(wDef && wDef.custom);
         const fieldInput = isStat
             ? `<input type="text" data-send-field="field" value="${esc(t.field || '')}" placeholder="比较哪项（如：力量；留空=第一项）">`
-            : isSched
-                ? `<input type="text" data-send-field="field" value="${esc(t.field || 'noise')}" placeholder="字段：noise / maxNoise / noise.角色名 / minutes.角色名" list="mari-wg-thr-sched-fields">`
-                : '';
+            : isCustom
+                ? `<input type="text" data-send-field="field" value="${esc(t.field || '')}" placeholder="数值字段（如：mood；留空=value）">`
+                : isSched
+                    ? `<input type="text" data-send-field="field" value="${esc(t.field || 'noise')}" placeholder="字段：noise / maxNoise / noise.角色名 / minutes.角色名" list="mari-wg-thr-sched-fields">`
+                    : '';
         return `<div class="mari-wg-ed-thr" data-send-row="1" data-send-id="${esc(id)}">
             <div class="mari-wg-ed-thr-line">
                 <span class="mari-wg-ed-thr-when">当数值</span>
@@ -140,13 +149,15 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
         const typeOpts = widgetTypeOptions().map(([v, label]) => `<option value="${v}" ${v === w.type ? 'selected' : ''}>${label}</option>`).join('');
         const posOpts = `<option value="hud_left" ${w.position === 'hud_right' ? '' : 'selected'}>左下角</option><option value="hud_right" ${w.position === 'hud_right' ? 'selected' : ''}>右侧</option>`;
         const typeDef = getWidgetType(w.type);
+        const extraView = (typeDef && typeDef.custom) ? customWidgetView(w) : w;
         const extra = (typeDef && typeof typeDef.editorFields === 'function')
-            ? typeDef.editorFields(w, { settings, state: getLastState(), scope, isNew })
+            ? typeDef.editorFields(extraView, { settings, state: getLastState(), scope, isNew })
             : '';
         const isHome = w.type === 'homemap';
         const isPair = w.type === 'pairstage';
         const isNode = w.type === 'nodemap';
         const isRule = w.type === 'rules';
+        const isHost = w.type === 'host_director';
         const isSchedule = w.type === 'schedule';
         const showThr = isThresholdWidgetType(w.type);
         const mapList = Array.isArray(w.mapTriggers) ? w.mapTriggers : [];
@@ -171,7 +182,17 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
             for (const c of ((st.roster && st.roster.members) || [])) if (c && c.name) set.add(String(c.name));
             return Array.from(set).slice(0, 30);
         })();
-        const boundCharField = (scope !== 'preset' && !isRule)
+        const ownerNames = (() => {
+            const set = new Set(['主主持', '配角主持']);
+            const st = getLastState() || {};
+            for (const w of ((st.hud && st.hud.widgets) || [])) {
+                const o = String((w && w.owner) || '').trim();
+                if (o) set.add(o);
+            }
+            return Array.from(set).slice(0, 12);
+        })();
+        const ownerField = `<label>控件归属（哪个主持人 / 阵营维护这个控件；留空 = 主主持）<input type="text" data-wg-field="owner" list="mari-wg-owners" value="${esc(w.owner || '')}" placeholder="主主持 / 配角主持"><datalist id="mari-wg-owners">${ownerNames.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>`;
+        const boundCharField = (scope !== 'preset' && !isRule && !isHost)
             ? `<label>绑定角色（可选；发送触发器的 who.mode="bound" 会读它）<input type="text" data-wg-field="boundChar" list="mari-wg-bound-chars" value="${esc(w.boundChar || '')}" placeholder="例如：王秀兰"><datalist id="mari-wg-bound-chars">${charNames.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>`
             : '';
         const promptPlaceholder = isHome
@@ -189,6 +210,7 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
                 <label>图标（一个 emoji）<input type="text" data-wg-field="icon" value="${esc(w.icon || '')}"></label>
                 ${isPinnedMap ? '' : `<label>位置<select data-wg-field="position">${posOpts}</select></label>`}
                 <label>主题色（#hex，可留空）<input type="text" data-wg-field="accent" value="${esc(w.accent || '')}" placeholder="#e05a8a"></label>
+                ${ownerField}
                 ${boundCharField}
             </div>
             <div class="mari-wg-ed-grid">${extra}</div>

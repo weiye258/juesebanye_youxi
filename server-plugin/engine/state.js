@@ -68,6 +68,7 @@ function defaultState(chatId) {
             encounterHint: '',
             combat: null,
             openingPending: false,
+            nextSpeaker: '',
             map: { nodes: [], edges: [], current: '' },
             dungeonMap: null,
         },
@@ -82,6 +83,10 @@ function defaultState(chatId) {
         coins: {},
         journal: { quests: [], entries: [], playerNotes: [], whispers: [] },
         hud: { widgets: [], trackers: {}, chars: [], persona: { name: '', status: '', mood: '', outfit: '', note: '' } },
+        // 同房声源（电视等）运行时状态：{ emitters: { tv_living: { on, volume } } }；随存档保存 / 快照回退
+        soundState: { emitters: {} },
+        // 本回合角色移动轨迹（由正文 + [char] 位置推断，地图用来展示同回合内的进出路径）
+        turnMoves: [],
         // 主持模式默认轻量：不查属性面板，但主持人遇到有风险/不确定的行动时会主动叫骰（d20 对 DC，见 lightDice）。
         diceEnabled: false,
         // 轻量主持下的主动掷骰（无属性表，纯 d20 对 DC）——默认开；关了就是纯叙事不掷骰。
@@ -158,6 +163,10 @@ function loadState(chatId) {
         merged.director = Object.assign(base.director, raw.director || {});
         merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
         merged.stage = Object.assign(base.stage, raw.stage || {});
+        // NTR 情景插件并入主持 + 地图系统：旧存档里的 NTR 控件自动升级到 v2 配置（不再使用 localStorage 独立状态）
+        try {
+            if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
+        } catch (_) { /* ignore */ }
         merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
         if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];

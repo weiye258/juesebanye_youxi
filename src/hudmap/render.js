@@ -77,6 +77,17 @@ export function renderHudHomeMap(state, settings, widget) {
     const curText = currentRoom ? `${currentRoom.name}` : (location || '未知地点');
     const unknownNames = Array.from(occMap.unknown || []);
     const locText = `${location || curText}${unknownNames.length ? ` · 未标位置：${unknownNames.join('、')}` : ''}`;
+    const moveByWho = new Map();
+    for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
+        if (!m || !m.who) continue;
+        if (!moveByWho.has(m.who)) moveByWho.set(m.who, []);
+        moveByWho.get(m.who).push(m);
+    }
+    const moveText = Array.from(moveByWho.entries()).map(([who, list]) => {
+        const start = list[0].fromName || list[0].fromRoom || '未知';
+        const steps = list.map(m => m.toName || m.toRoom || '未知');
+        return `${who} ${[start, ...steps].join('→')}`;
+    }).join(' · ');
     const vbW = Math.max(300, ...cfg.rooms.map(r => Number(r.x) + Number(r.w) + 12));
     const vbH = Math.max(196, ...cfg.rooms.map(r => Number(r.y) + Number(r.h) + 12));
     const TOP = 38;
@@ -175,6 +186,7 @@ export function renderHudHomeMap(state, settings, widget) {
         </div>
         <div class="mari-hm-foot">
             <span>📍 ${esc(locText)}</span>
+            ${moveText ? `<span class="mari-hm-moves" title="本回合移动路径">🧭 ${esc(moveText)}</span>` : ''}
             ${peekList.length ? `<span style="color:#ff9dbd">👁 ${esc(peekList.map(p => `${p.who || '有人'}·${p.peepName || '窥视'}`).join(' / '))}</span>` : ''}
             <em>半景 ${halfCount} 间</em>
             ${cfg.storyInject.enabled ? `<button type="button" class="mari-hm-inject-btn" data-mari-hudmap-inject="1">🎬 ${esc(cfg.storyInject.buttonLabel)}</button>` : ''}

@@ -27,7 +27,7 @@ export const rt = {
     // [会话] 服务端可用规则集
     availableRulesets: [],
 
-    // [界面] 主面板控制器 / 全屏游戏界面控制器（createUI / createGameUI 的返回值）
+    // [界面] 主面板控制器 / 全屏游戏界面控制器（createUI / createGameUI 的返回值；功能插件 controller 在 core/features.js 里按 id 管理）
     ui: null,
     gameUI: null,
     // 玩家点了全屏游戏界面的「退出」→ 本聊天内不再自动弹出（可点右下角按钮重开）
@@ -37,6 +37,8 @@ export const rt = {
     quietDepth: 0,
     // [生成] 静默生成期间捕获到的「最终发给大模型的消息」（见 captureFinalRequest）
     quietCaptured: null,
+    // [生成] 主持回合流式预览开关（STREAM_TOKEN_RECEIVED 只在这期间更新全屏预览）
+    streamPreviewActive: false,
     // [生成] 「让主持人继续」进行中
     nextBusy: false,
     // [生成] 酒馆正在流式生成（用于「下一步」栏的禁用状态）
@@ -71,6 +73,7 @@ export function resetRuntimeForTests() {
     rt.gameScreenDismissed = false;
     rt.quietDepth = 0;
     rt.quietCaptured = null;
+    rt.streamPreviewActive = false;
     rt.nextBusy = false;
     rt.stGenerating = false;
     rt.interruptedByPlayer = false;

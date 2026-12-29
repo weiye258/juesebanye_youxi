@@ -25,6 +25,8 @@ export function createWizardFlow(deps) {
             overview: '', goals: '', rulesetId: ((getRulesets() || [])[0] || {}).id || '',
             heat: 'adult', extra: '', polishMsg: '', polishErr: '', genMsg: '', genErr: '',
             worldgen: null, diceEnabled: false, autoGenWorld: true,
+            mainHostName: '主主持', mainHostPrompt: '', supportHostName: '配角主持', supportHostPrompt: '',
+            extraSupportChars: '', camps: {},
             customHud: false, customHudText: '',
             presetWidgets: readPresetWidgets(),
             genPresetIds: [],
@@ -155,6 +157,15 @@ export function createWizardFlow(deps) {
                 if (world.blueprint && typeof world.blueprint === 'object') world.blueprint.hudWidgets = world.hudWidgets;
             }
         }
+        const camps = (wz.state.camps && typeof wz.state.camps === 'object') ? wz.state.camps : {};
+        const mainChars = sel.filter(c => camps[c.avatar] !== 'support').map(c => c.name);
+        const extraSupport = String(wz.state.extraSupportChars || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+        const supportChars = sel.filter(c => camps[c.avatar] === 'support').map(c => c.name).concat(extraSupport);
+        const hosts = mode === 'game' ? {
+            main: { name: wz.state.mainHostName.trim() || '主主持', prompt: wz.state.mainHostPrompt.trim(), chars: mainChars },
+            support: { name: wz.state.supportHostName.trim() || '配角主持', prompt: wz.state.supportHostPrompt.trim(), chars: supportChars },
+            camps: Object.fromEntries(sel.map(c => [c.name, camps[c.avatar] === 'support' ? 'support' : 'main'])),
+        } : null;
         return {
             mode,
             name,
@@ -165,6 +176,7 @@ export function createWizardFlow(deps) {
             goals: wz.state.goals.trim(),
             rulesetId: wz.state.rulesetId,
             diceEnabled: !!wz.state.diceEnabled,
+            hosts,
         };
     }
 

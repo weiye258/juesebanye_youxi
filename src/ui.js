@@ -2,7 +2,7 @@ import { esc } from './core/dom.js';
 import { icon } from './ui/icons.js';
 import { widgetCollapsed } from './ui/widgets-view.js';
 import { renderHud } from './ui/hud-view.js';
-import { renderSettings } from './ui/settings-view.js';
+import { renderSettings, renderWidgetControls } from './ui/settings-view.js';
 import { createWidgetEditor } from './ui/widget-editor.js';
 import { createStageLayer } from './ui/stage.js';
 import { createHudLayer } from './ui/hud-layer.js';
@@ -16,6 +16,8 @@ import { registerBuiltinWidgetTypes } from './widgets/builtin.js';
 import { registerWidgetType, getWidgetType, listWidgetTypes, widgetTypeOptions } from './widgets/registry.js';
 import { invCategory } from './widgets/render-body.js';
 import { trackDeltas } from './widgets/delta.js';
+import { registerFeature, getFeature, listFeatures, destroyFeatures } from './core/features.js';
+import { DEFAULT_PLUGIN_INTEGRATION_PROMPT } from './core/plugin-prompt.js';
 
 // 控件类型注册表：内置 13 种在此注册一次（幂等），第三方扩展可通过 window.YanyuantaiWidgets.register() 追加自己的类型。
 registerBuiltinWidgetTypes();
@@ -26,6 +28,13 @@ try {
             get: getWidgetType,
             list: () => listWidgetTypes(),
             options: () => widgetTypeOptions(),
+        };
+        // 功能插件注册表（非 HUD 控件的独立功能模块，如秘语 Hub）：第三方扩展在言渊台加载后可注册
+        window.YanyuantaiFeatures = {
+            register: registerFeature,
+            get: getFeature,
+            list: () => listFeatures(),
+            destroy: () => destroyFeatures(),
         };
     }
 } catch (_) { /* ignore */ }
@@ -53,6 +62,7 @@ export const DEFAULT_SETTINGS = {
     presetWidgetsJunkCleaned: false,
     presetWidgetsRulesSeeded: false,
     presetWidgetsScheduleSeeded: false,
+    presetWidgetsFeatureWidgetsSeeded: false,
     showStage: false,
     stageOpacity: 0.55,
     autoAssets: true,
@@ -74,6 +84,8 @@ export const DEFAULT_SETTINGS = {
     writeCardsToChat: false,
     strictGmTags: true,
     customGmPrompt: '',
+    // 所有功能插件共用的可配置“插件融入提示词”：自动加在每个插件规则块前面（设置 → 插件管理里可改）
+    pluginIntegrationPrompt: DEFAULT_PLUGIN_INTEGRATION_PROMPT,
     rulesetId: 'marinara/d20-core',
     // 大模型请求日志 + 费用估算（单价：元 / 百万 tokens；全为 0 = 不知道单价，只显示 tokens 不算钱）
     // 默认填的是 GLM（硅基流动）的常见标价：未命中缓存输入 0.8、输出 2.8、缓存命中 0.23，设置页可随时改
@@ -131,6 +143,7 @@ export function createUI(handlers) {
             <div class="mari-tab-group" data-group="story" role="presentation">
                 <button data-tab="director" role="tab" aria-selected="false">导演</button>
                 <button data-tab="stage" role="tab" aria-selected="false">舞台</button>
+                <button data-tab="widgets" role="tab" aria-selected="false">控件</button>
             </div>
             <div class="mari-tab-group" data-group="system" role="presentation">
                 <button data-tab="archive" role="tab" aria-selected="false">存档</button>
@@ -304,17 +317,20 @@ export function createUI(handlers) {
             b.setAttribute('aria-selected', on ? 'true' : 'false');
         });
         // 设置页不依赖当前会话：刚进酒馆还没选角色 / 没进入任何 Marinara 会话时也能打开，管理预置 HUD 控件和全局设置。
-        if (!lastState && uiState.activeTab === 'settings') {
-            body.innerHTML = renderSettings(settings, handlers.rulesets || [], null);
+        if (!lastState && (uiState.activeTab === 'settings' || uiState.activeTab === 'widgets')) {
+            body.innerHTML = uiState.activeTab === 'widgets'
+                ? renderWidgetControls(settings, null)
+                : renderSettings(settings, handlers.rulesets || [], null);
             bindBody();
             return;
         }
         if (!lastState) {
-            body.innerHTML = `<div class="mari-empty">还没有 Marinara 状态。<div style="margin:8px 0"><button data-mari-action="new-session">${icon('plus')} 新建 Marinara 会话…</button></div>或者打开一个已有聊天，再用左下角 Marinara 菜单切模式（扮演 / 主持）。<div class="mari-hint" style="margin-top:8px">全局设置和 ${icon('puzzle')} 预置 HUD 控件不依赖当前会话：左下角 Marinara 菜单里点「${icon('settings')} 插件设置」或「${icon('puzzle')} 预置 HUD 控件…」就能直接打开（展开面板后点「设置」标签也可以）。</div></div>`;
+            body.innerHTML = `<div class="mari-empty">还没有 Marinara 状态。<div style="margin:8px 0"><button data-mari-action="new-session">${icon('plus')} 新建 Marinara 会话…</button></div>或者打开一个已有聊天，再用左下角 Marinara 菜单切模式（扮演 / 主持）。<div class="mari-hint" style="margin-top:8px">全局设置和「控件」标签页不依赖当前会话：左下角 Marinara 菜单里点「${icon('settings')} 插件设置」或「${icon('puzzle')} 预置 HUD 控件…」就能直接打开（展开面板后点「设置」或「控件」标签也可以）。</div></div>`;
             bindBody();
             return;
         }
         if (uiState.activeTab === 'hud') body.innerHTML = renderHud(lastState, lastEvents);
+        else if (uiState.activeTab === 'widgets') body.innerHTML = renderWidgetControls(settings, lastState);
         else if (uiState.activeTab === 'world') body.innerHTML = renderWorldPanel(lastState);
         else if (uiState.activeTab === 'party') body.innerHTML = renderPartyPanel(lastState);
         else if (uiState.activeTab === 'stage') body.innerHTML = renderStagePanel(lastState);

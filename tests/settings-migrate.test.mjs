@@ -67,7 +67,10 @@ test('同类型控件已存在时不重复塞入（rules/schedule）', () => {
     applySettingsMigrations(settings, {});
     assert.equal(settings.presetWidgets.filter(w => w.type === 'rules').length, 1);
     assert.equal(settings.presetWidgets.filter(w => w.type === 'schedule').length, 1);
-    assert.equal(settings.presetWidgets.length, 2);
+    // 本次新增的 hub / ntr_sim 预置也会被补进来，各一份
+    assert.equal(settings.presetWidgets.filter(w => w.type === 'hub').length, 1);
+    assert.equal(settings.presetWidgets.filter(w => w.type === 'ntr_sim').length, 1);
+    assert.equal(settings.presetWidgets.length, 4);
 });
 
 test('坏输入不抛异常', () => {

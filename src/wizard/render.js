@@ -135,9 +135,9 @@ export function createWizardRender(deps) {
         return `<div class="mari-wiz-polish mari-wiz-preset-widgets">
             <div class="mari-wiz-hud-review-title">${icon('puzzle')} 预置 HUD 控件（在这里勾选这次创建要加入哪些 · 已勾选 ${selectedCount} / ${list.length}）</div>
             <div class="mari-wiz-polish-row">
-                <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="preset-widgets-manage" title="打开预置控件管理器：新增 / 编辑 / 删除预置控件（和设置页是同一份）">＋ 新增 / 编辑 / 删除预置控件…</button>
+                <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="preset-widgets-manage" title="打开预置控件管理器：新增 / 编辑 / 删除预置控件">＋ 新增 / 编辑 / 删除预置控件…</button>
             </div>
-            <div class="mari-wiz-hint">勾选 = 创建世界时把这个控件整份（含它的标题 / 数值 / prompt 生成逻辑）拼进世界生成提示词并原样加入新世界；不勾选或删除的不会出现。这里改的文字会立即保存到插件设置里的预置控件库，和设置页、管理器始终是同一份。</div>
+            <div class="mari-wiz-hint">勾选 = 创建世界时把这个控件整份（含它的标题 / 数值 / prompt 生成逻辑）拼进世界生成提示词并原样加入新世界；不勾选或删除的不会出现。这里改的文字会立即保存到插件设置里的预置控件库，和预置控件管理器始终是同一份。</div>
             ${list.length ? `<div class="mari-wiz-preset-list">${rows}</div>` : '<div class="mari-wiz-hint">还没有预置控件。点上面的按钮添加一个（例如倒计时），写好生成逻辑并勾选；不想要就在管理器里删除或取消勾选。</div>'}
             ${wz.state.customHud ? '<div class="mari-wiz-hint">注意：你勾了下面的「我自己定 HUD 控件」JSON，创建时会改用那份 JSON，忽略这里的预置勾选。</div>' : ''}
         </div>`;
@@ -160,6 +160,43 @@ export function createWizardRender(deps) {
         wz.el.next.textContent = wz.state.step === st.length - 1 ? '创建并开局' : '下一步';
         wz.el.next.disabled = wz.busy || wz.generating;
         setErr('');
+    }
+
+    function hostConfigSectionHtml() {
+        const picked = wz.chars.filter(c => wz.state.avatars.includes(c.avatar));
+        const camps = wz.state.camps || {};
+        const rows = picked.map(c => {
+            const camp = camps[c.avatar] === 'support' ? 'support' : 'main';
+            return `<div class="mari-wiz-camp-row">
+                <b>${esc(c.name)}</b>
+                <select data-wiz-camp="${esc(c.avatar)}">
+                    <option value="main"${camp === 'main' ? ' selected' : ''}>主阵营（主主持）</option>
+                    <option value="support"${camp === 'support' ? ' selected' : ''}>配角阵营（配角主持）</option>
+                </select>
+            </div>`;
+        }).join('');
+        return `<div class="mari-wiz-hosts">
+            <div class="mari-wiz-label">主持人与阵营 <span>主持模式：主主持负责主线，配角主持只负责它名下的配角角色</span></div>
+            <div class="mari-wiz-grid2">
+                <label class="mari-wiz-field">主主持人名称
+                    <input type="text" data-wiz-field="mainHostName" value="${esc(wz.state.mainHostName || '主主持')}" placeholder="主主持">
+                </label>
+                <label class="mari-wiz-field">配角主持人名称
+                    <input type="text" data-wiz-field="supportHostName" value="${esc(wz.state.supportHostName || '配角主持')}" placeholder="配角主持">
+                </label>
+            </div>
+            <label class="mari-wiz-field">主主持提示词（可选）
+                <textarea rows="2" data-wiz-field="mainHostPrompt" placeholder="主主持的风格、职责、口吻……">${esc(wz.state.mainHostPrompt || '')}</textarea>
+            </label>
+            <label class="mari-wiz-field">配角主持提示词（可选）
+                <textarea rows="2" data-wiz-field="supportHostPrompt" placeholder="配角主持只负责哪些角色、怎么接话……">${esc(wz.state.supportHostPrompt || '')}</textarea>
+            </label>
+            ${picked.length ? `<div class="mari-wiz-camp-list">${rows}</div>` : '<div class="mari-wiz-hint">先勾选角色卡，再给每个角色分阵营。</div>'}
+            <label class="mari-wiz-field">配角主持额外控制的角色（名字，顿号 / 逗号分隔，可选）
+                <input type="text" data-wiz-field="extraSupportChars" value="${esc(wz.state.extraSupportChars || '')}" placeholder="例如：邻居阿姨、保安（不是已选角色卡时用）">
+            </label>
+            <div class="mari-wiz-hint">创建时会把主持人与阵营写入「🎬 下一拍调度」控件：轮到配角阵营角色接话时，由配角主持本次临时接手；其余回合仍由主主持控制。阵营也会分开写进发给模型的提示词。</div>
+        </div>`;
     }
 
     function renderStep(key) {
@@ -188,7 +225,8 @@ export function createWizardRender(deps) {
                     <input type="text" data-wiz-field="playerName" value="${esc(wz.state.playerName)}" placeholder="例如：旅人（可留空）">
                 </label>
                 <div class="mari-wiz-label">选择角色卡 <span>${esc(selInfo)}</span></div>
-                <div class="mari-wiz-chars">${list || `<div class="mari-wiz-hint">${wz.charsReady ? '酒馆里还没有角色卡。先去「角色管理」创建或导入一个角色，再回来新建。' : '正在读取角色卡列表…'}</div>`}</div>`;
+                <div class="mari-wiz-chars">${list || `<div class="mari-wiz-hint">${wz.charsReady ? '酒馆里还没有角色卡。先去「角色管理」创建或导入一个角色，再回来新建。' : '正在读取角色卡列表…'}</div>`}</div>
+                ${wz.state.mode === 'game' ? hostConfigSectionHtml() : ''}`;
         }
         if (key === 'world') {
             return `
@@ -239,7 +277,7 @@ export function createWizardRender(deps) {
                             <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="hud-template">按已选角色生成一份模板</button>
                         </div>
                         <textarea rows="10" class="mari-wiz-hud-json" data-wiz-field="customHudText" spellcheck="false" placeholder='[{"id":"widget_id","type":"timer","label":"控件标题","icon":"⏳","position":"hud_left","prompt":"这个控件的生成 / 运行逻辑：何时更新、归零会发生什么","config":{"seconds":0,"running":false}}]'>${esc(wz.state.customHudText)}</textarea>
-                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。每个控件里的 <b>prompt</b> 就是这个控件的生成 / 运行提示词：开局前可在开始画面点「${icon('puzzle')} HUD 控件提示词」查看和修改，开局后每回合也会随控件发给主持人。生成后还能在 HUD 上点 ${icon('pencil')} 改；创建后也可以随时在面板「设置 → HUD 控件」里勾选、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
+                        <div class="mari-wiz-hint">可用 type：progress_bar / gauge / relationship_meter / counter / stat_block / list / inventory_grid / timer。每个控件里的 <b>prompt</b> 就是这个控件的生成 / 运行提示词：开局前可在开始画面点「${icon('puzzle')} HUD 控件提示词」查看和修改，开局后每回合也会随控件发给主持人。生成后还能在 HUD 上点 ${icon('pencil')} 改；创建后也可以随时在面板「控件」标签页里勾选、点「＋ 新增控件」自己加（不用写 JSON，存档都会保留）。</div>
                     ` : ''}
                 </div>`;
         }
@@ -285,6 +323,13 @@ export function createWizardRender(deps) {
             }
         }
         if (wz.state.mode === 'game') {
+            const camps = wz.state.camps || {};
+            const picked = wz.chars.filter(c => wz.state.avatars.includes(c.avatar));
+            const mainChars = picked.filter(c => camps[c.avatar] !== 'support').map(c => c.name);
+            const extraSupport = String(wz.state.extraSupportChars || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+            const supportChars = picked.filter(c => camps[c.avatar] === 'support').map(c => c.name).concat(extraSupport);
+            rows.push(['主持人', `${wz.state.mainHostName.trim() || '主主持'} / ${wz.state.supportHostName.trim() || '配角主持'}`]);
+            rows.push(['阵营', `主阵营：${mainChars.join('、') || '无'} ｜ 配角阵营（配角主管）：${supportChars.join('、') || '无'}`]);
             rows.push(['主持方式', wz.state.diceEnabled ? '完整骰子 / 属性（进阶）' : '轻量主持（主动掷骰 + 每回合下一步选项）']);
             if (wz.state.diceEnabled) {
                 const rs = (getRulesets() || []).find(r => r.id === wz.state.rulesetId);

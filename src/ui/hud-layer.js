@@ -13,6 +13,7 @@ import { widgetTypePrompt } from '../widgets/registry.js';
 import { fmtTimer } from '../widgets/render-body.js';
 import { pairPoseOptionsHtml } from '../widgets/editor-fields.js';
 import { renderWidget, renderMap, renderCharCards, renderQuestCard, renderClocks } from './widgets-view.js';
+import { syncFeatureWidgets } from '../widgets/feature-widgets.js';
 
 export function createHudLayer(deps) {
     const { settings, handlers, hudRoot, hudEls, hiddenWidgets, blankWidget, newWidgetId, loadCollapsed, loadHiddenWidgets, showToast, getLastState } = deps;
@@ -255,6 +256,7 @@ export function createHudLayer(deps) {
     function applyHud(state) {
         const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation';
         hudRoot.style.display = show ? 'block' : 'none';
+        syncFeatureWidgets(settings.enabled, state);
         if (!show) return;
         loadHiddenWidgets(state.chatId);
         const cid = state.chatId || 'global';
@@ -322,6 +324,7 @@ export function createHudLayer(deps) {
         hudEls.r.style.display = hudEls.r.innerHTML ? '' : 'none';
         wireHudWidgetDrags(state.chatId);
         syncTimers(widgets);
+        syncFeatureWidgets(settings.enabled, state);
     }
 
     // 停掉倒计时定时器（总开关关闭 / 界面隐藏 / 卸载时调用）
@@ -329,9 +332,36 @@ export function createHudLayer(deps) {
         if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
     }
 
+    // 旧版功能插件（秘语 Hub / NTR 模拟）收进统一控件体系：已有聊天若曾用过它们，进入时一次性补上对应控件。
+    // 补过之后用户删除 / 隐藏都由控件列表决定，不会反复塞回来。
+    function maybeMigrateFeatureWidgets(state) {
+        if (!state || !state.chatId || !state.mode || state.mode === 'conversation') return;
+        if (!state.hud || !Array.isArray(state.hud.widgets)) return;
+        const key = `mari.featureWidgetMigrated.${state.chatId}`;
+        try { if (localStorage.getItem(key)) return; } catch (_) { return; }
+        try { localStorage.setItem(key, '1'); } catch (_) { /* ignore */ }
+        let changed = false;
+        const widgets = state.hud.widgets;
+        // 秘语 Hub 仍有旧版 localStorage 档案兼容迁移；NTR 情景已并入主持 + 地图系统，不再检查 / 迁移旧本地状态
+        const hasLegacy = () => {
+            try { return !!localStorage.getItem('yyhub_v1'); } catch (_) { return false; }
+        };
+        if (hasLegacy() && !widgets.some(w => w && w.type === 'hub')) {
+            const w = blankWidget('hub');
+            w.id = newWidgetId('hub');
+            widgets.push(w);
+            changed = true;
+        }
+        if (!changed) return;
+        try {
+            Promise.resolve(handlers.saveWidgets ? handlers.saveWidgets(widgets) : null).catch(() => {});
+        } catch (_) { /* ignore */ }
+    }
+
     // 进会话时的一次性修补：旧地图开关→控件迁移 + 作息控件修复（render() 在 applyHud 之前调用）
     function migrateHudState(state) {
         maybeMigrateMapWidgets(state);
+        maybeMigrateFeatureWidgets(state);
         maybeRepairScheduleWidgets(state);
     }
 

@@ -27,7 +27,7 @@ export function createWidgetEditor(deps) {
         refreshWidgetListModal: (...a) => listRef.refreshWidgetListModal(...a),
     });
     saveRef = createWidgetSave({
-        getLastState, handlers, showToast,
+        getLastState, settings, handlers, showToast,
         blankWidget: core.blankWidget, newWidgetId: core.newWidgetId, closeWidgetEditor: core.closeWidgetEditor,
         presetWidgetList: core.presetWidgetList, readMapTriggerRows, readSendTriggerRows,
         refreshWidgetListModal: (...a) => listRef.refreshWidgetListModal(...a),

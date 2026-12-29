@@ -56,7 +56,7 @@ const DEFAULTS = {
 - 像 [emote: …]、[widget: …]、[skill_check: …]、[choices: …] 这类场景 / 状态 / 追踪指令不算一拍：在发生变化的地方单独一行或行内写出即可（它们会从正文里被剥掉）。
 </output_format>`,
 
-    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…" location="所在房间"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法；location 可选，填角色当前所在的具体房间 / 地点（如「父母卧室」「浴室」「厨房」），离开或换房间时同步更新，HUD 户型图会把他标到对应房间。写它同时会把该角色标记为在场。角色登场、换位置或心情 / 衣着 / 外观 / 想法变化时使用。
+    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…" location="所在房间"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法；location 可选，填角色当前所在的具体房间 / 地点（如「父母卧室」「浴室」「厨房」），离开或换房间时同步更新，HUD 户型图会把他标到对应房间。**角色在正文里每次跨房间（同回合内从客厅进厨房、又晃回客厅也算）都必须在那句话后紧跟写一条 [char: who="角色名" location="房间名"]，同一回合可写多条，不要只在回合结尾汇总最终位置**——HUD 地图按这些标签记录本回合移动路径。写它同时会把该角色标记为在场。角色登场、换位置或心情 / 衣着 / 外观 / 想法变化时使用。
 - [bond: who="角色名" affection="+5" desire="+8" stage="暧昧" note="…"] —— 关系追踪：好感（0-100）与欲望（0-100）既能写增减量（+5 / -3）也能写绝对值；stage 是关系标签；note 是留给后续回合的简短私密备注。亲密、信任或情欲真正变化时更新，幅度要小而合理（每回合 ±1 到 ±10）。
 - [presence: who="角色名" present="no"] —— 某人离开场景（present="yes" 表示回到场景）。
 - [time: advance="15" weather="小雨" location="客厅"] —— 世界状态：推进剧情内经过的分钟数，和 / 或更新天气、地点。本回合有实际时间流逝就写 advance。
@@ -64,7 +64,7 @@ const DEFAULTS = {
 - [emote: who="角色名" mood="happy"] —— 设置该角色的舞台立绘表情（happy 开心、sad 难过、angry 生气、shy 害羞、aroused 动情、surprised 惊讶、thinking 思考、smug 得意、love 倾心、fear 恐惧……）。
 - [whisper: character="角色名" text="…"] —— 只有该角色知道的私下交底。
 - [notes: content="…"] —— 只给叙述者自己看的备注。
-- [bg: …] [sfx: …] [ambient: …] —— 场景提示（背景 / 音效氛围）。`,
+- [bg: …] [sfx: …] [ambient: emitter="tv_living", on=true, volume=0.6] —— 场景提示（背景 / 音效氛围）。同房声源（电视 / 收音机等）打开、关闭或明显调整音量时写 [ambient: emitter="声源id", on=true|false, volume=0~1]；id 见 <perception_map> 的同房声源列表，不写标签程序不会记录声源，同房掩蔽 / 漏字不会生效。`,
 
     // HUD 控件更新标签：从追踪/场景标签里单独拆出来，设置页集中在「HUD 控件」分组里改。
     widgetTagLines: `- [widget: id, value: n] —— 更新某个进度条 / 仪表 / 关系条控件；[widget: id, stat: "名字", value: n] —— 更新数值块（stat_block）里的一项；[widget: id, add: "物品或条目"] / [widget: id, remove: "物品或条目"] —— 背包 / 清单控件增减条目（清单最多保留 5 条）；[widget: id, count: n] —— 计数器控件；[widget: id, running: true, seconds: 60] —— 开始 / 重置倒计时控件，running: false 暂停。

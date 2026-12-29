@@ -277,7 +277,9 @@ async function rollbackLastTurn() {
     const chat = ctx.chat || [];
     const last = findLastRound(chat);
     if (!last) { showToast('还没有可以回退的回合'); return; }
-    const snapKey = last.aiIndex >= 0 ? last.aiIndex : last.startIndex;
+    const lastMsg = last.aiIndex >= 0 ? chat[last.aiIndex] : null;
+    const snapRaw = lastMsg && lastMsg.extra && lastMsg.extra.mariSnapKey;
+    const snapKey = Number.isFinite(Number(snapRaw)) ? Number(snapRaw) : (last.aiIndex >= 0 ? last.aiIndex : last.startIndex);
     let hasSnap = false;
     try {
         const r = await api.turnSnapshots(chatId);

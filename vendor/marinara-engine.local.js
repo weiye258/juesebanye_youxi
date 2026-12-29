@@ -876,6 +876,7 @@ __def("engine/hud.js", function (module, exports, require, __dirname, Buffer) {
 // 数据由世界生成写入、由 AI 回复里的 [widget: ...] 指令更新、玩家也可以在面板里手改。
 
 const scheduleEngine = require('./schedule');
+const ntr = require('./ntr');
 
 const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
@@ -887,14 +888,67 @@ function num(v, fallback = null) {
 
 function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
 
+// ---- 第三方 / 运行时自定义控件（P6） ----
+// 约定：widget.custom === true（kind: 'custom'）时，后端不再把未知 type 猜成内置类型；
+// type / config 与自定义顶层字段原样（做了 JSON 安全清洗和大小限制）保留，便于前端插件 reload 后继续渲染。
+const CUSTOM_RESERVED_KEYS = new Set([
+    'id', 'type', 'kind', 'custom', 'label', 'icon', 'position', 'accent', 'config',
+    'value', 'max', 'startingValue', 'dangerBelow', 'milestones', 'count', 'stats',
+    'items', 'seconds', 'running', 'slots', 'categories', 'contents', 'valueHints',
+    'prompt', 'boundChar', 'thresholds', 'sendTriggers', 'mapTriggers', 'owner',
+    'homeMapConfig', 'ruleConfig', 'mapWidgetId', 'scheduleConfig', 'scheduleRuntime',
+    'actorA', 'actorB', 'pose', 'poseLabel',
+]);
+const CUSTOM_DROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function sanitizeCustomValue(v, depth = 0) {
+    if (v == null) return null;
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string') return v.slice(0, 4000);
+    if (depth >= 6) return undefined;
+    if (Array.isArray(v)) {
+        return v.slice(0, 200).map(x => sanitizeCustomValue(x, depth + 1)).filter(x => x !== undefined);
+    }
+    if (typeof v === 'object') {
+        const out = {};
+        let n = 0;
+        for (const [k, val] of Object.entries(v)) {
+            if (n >= 100) break;
+            if (CUSTOM_DROP_KEYS.has(k)) continue;
+            const sv = sanitizeCustomValue(val, depth + 1);
+            if (sv === undefined) continue;
+            out[String(k).slice(0, 60)] = sv;
+            n++;
+        }
+        return out;
+    }
+    return undefined;
+}
+function sanitizeCustomConfig(rawCfg) {
+    if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) return {};
+    const cfg = sanitizeCustomValue(rawCfg, 0);
+    if (!cfg || typeof cfg !== 'object') return {};
+    try {
+        if (JSON.stringify(cfg).length > 60000) {
+            const out = {};
+            if (cfg.promptLine != null) out.promptLine = String(cfg.promptLine).slice(0, 1000);
+            return out;
+        }
+    } catch (_) { return {}; }
+    return cfg;
+}
+
 function normalizeWidget(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
-    const cfg = (raw.config && typeof raw.config === 'object') ? raw.config : {};
+    const cfg = (raw.config && typeof raw.config === 'object' && !Array.isArray(raw.config)) ? raw.config : {};
     const pick = key => (raw[key] !== undefined ? raw[key] : cfg[key]);
     const label = String(raw.label || raw.name || raw.id || `控件${idx + 1}`).slice(0, 80);
     const id = String(raw.id || label).trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || `widget_${idx + 1}`;
+    const isCustom = raw.custom === true || raw.kind === 'custom' || cfg.custom === true || cfg.kind === 'custom';
     let type = String(raw.type || '').toLowerCase();
-    if (!WIDGET_TYPES.has(type)) {
+    if (isCustom) {
+        type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
+    } else if (!WIDGET_TYPES.has(type)) {
         if (cfg.items || raw.items) type = 'list';
         else if (cfg.stats || raw.stats) type = 'stat_block';
         else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
@@ -927,6 +981,8 @@ function normalizeWidget(raw, idx = 0) {
         prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
         // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
         boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
+        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持）
+        owner: String(raw.owner != null ? raw.owner : (cfg.owner != null ? cfg.owner : '')).slice(0, 60),
         // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
         thresholds: [],
     };
@@ -1035,6 +1091,24 @@ function normalizeWidget(raw, idx = 0) {
     if (type === 'timer') {
         if (w.seconds == null) w.seconds = 0;
     }
+    if (isCustom) {
+        const cfgObj = sanitizeCustomConfig(cfg);
+        const extra = {};
+        for (const [k, v] of Object.entries(raw)) {
+            if (k === 'config' || CUSTOM_RESERVED_KEYS.has(k) || CUSTOM_DROP_KEYS.has(k)) continue;
+            const sv = sanitizeCustomValue(v, 0);
+            if (sv !== undefined) extra[String(k).slice(0, 60)] = sv;
+        }
+        const merged = Object.assign({}, extra, cfgObj);
+        for (const [k, v] of Object.entries(merged)) {
+            if (CUSTOM_DROP_KEYS.has(k) || CUSTOM_RESERVED_KEYS.has(k)) continue;
+            if (w[k] === undefined) w[k] = v;
+        }
+        w.custom = true;
+        w.kind = 'custom';
+        w.config = cfgObj;
+        if (cfgObj.promptLine != null) w.promptLine = String(cfgObj.promptLine).slice(0, 1000);
+    }
     return w;
 }
 
@@ -1047,6 +1121,12 @@ function findWidget(state, key) {
 }
 
 function widgetBrief(w) {
+    if (w && w.custom) {
+        const brief = w.brief != null ? w.brief : (w.config && w.config.brief);
+        if (brief != null) return String(brief);
+        if (w.promptLine) return String(w.promptLine);
+        return w.value != null ? String(w.value) : '自定义控件';
+    }
     const kind = widgetKind(w.type);
     if (kind === 'meter') return `${w.value}/${w.max}${w.dangerBelow != null ? ` (危险线 ${w.dangerBelow})` : ''}`;
     if (kind === 'stat_block') return (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') || '（空）';
@@ -1071,6 +1151,8 @@ function widgetPromptLines(state) {
         if (kind === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
         // 作息调度台：整块替换为按当前游戏时间计算出的硬事实 + 可编辑提示词模板
         if (kind === 'schedule') return scheduleEngine.renderPrompt(w, state);
+        // NTR 情景插件：只随归属主持人下发，动态块由当前游戏状态 + 控件配置实时拼出（不维护独立账本/视角）
+        if (w.type === 'ntr_sim') return ntr.renderPrompt(w, state);
         if (kind === 'pairstage') {
             const line = `- [${w.id}] ${w.icon || '🎎'}${w.label} (pairstage) = 双人姿势舞台（展示中：${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}，由玩家在控件里手动切换，不需要更新这个控件）`;
             const customPrompt = String(w.prompt || '').trim();
@@ -1114,6 +1196,7 @@ function widgetPromptLines(state) {
         if (kind === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
         if (kind === 'meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
         if (customPrompt) desc += ` | 提示词：${customPrompt}`;
+        if (w.custom && w.promptLine) desc += ` | 控件摘要：${String(w.promptLine).slice(0, 1000)}`;
         return desc;
     }).filter(Boolean);
     return lines;
@@ -1388,6 +1471,573 @@ function migrateState(raw) {
 module.exports = { CURRENT_VERSION, MIGRATIONS, versionOf, migrateState };
 });
 
+__def("engine/movement.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 回合移动记录：主持模式里模型常在正文中途写「走进厨房」「晃回客厅」，但只在结尾写一条 [char]，
+// 导致 HUD 地图只看到回合末位置、看不到本回合中间的移动路径。
+// 这里按户型图的房间名/关键词 + 常见位移动词，从原始回复里确定性提取移动轨迹；
+// 再与回合结束后的实际站位对账，保证地图最终位置与移动记录一致。
+
+const perception = require('./perception');
+
+const norm = s => String(s == null ? '' : s).trim().toLowerCase();
+const MAX_MOVES = 16;
+
+// 人物称呼/亲属词不能当成房间关键词，否则「妈妈回来了」会被误判成移动。
+const NON_ROOM_TERMS = new Set([
+    '我的', '自己', '自己房间', '自己的房间', '家里', '家人', '父母', '爸妈', '爸爸', '妈妈', '母亲', '父亲',
+    '儿子', '女儿', '峰儿', '你', '我', '他', '她', '他们', '她们', '大家',
+]);
+
+const MOVE_VERB_RE = /(走进来?|走进|进了|进来|进到|跨进|迈进|踏进|进|走到|走向|走去|去了|去|回到|回了|晃回|晃到|退到|退回|退进|回|来到|过来|冲向|跑进|跑回|逃回|溜回|溜进|上楼|下楼)/;
+const DEICTIC_IN_RE = /(进来|走进来|进到|进了|走进|跨进|迈进|踏进|过来|来到)/;
+const CLAUSE_SPLIT_RE = /[，,。；;！!？?\n]/;
+
+function personAliases(name) {
+    const full = String(name || '').trim();
+    const out = new Set();
+    if (!full || full.length < 2 || full.length > 24) return out;
+    out.add(full);
+    // 中文姓名只保留名字（王建国 → 建国、王秀兰 → 秀兰）
+    if (full.length >= 3 && /^[\u4e00-\u9fa5]+$/.test(full)) out.add(full.slice(1));
+    return out;
+}
+
+function buildPeople(state, cfg) {
+    const people = perception.collectOccupants(state, cfg);
+    const aliasToName = new Map();
+    const canonical = new Map();
+    for (const p of people) {
+        const name = String(p.name || '').trim();
+        if (!name) continue;
+        canonical.set(norm(name), name);
+        for (const a of personAliases(name)) aliasToName.set(norm(a), name);
+    }
+    if (state && state.playerName) {
+        const pn = String(state.playerName).trim();
+        if (pn) canonical.set(norm(pn), pn);
+        for (const a of personAliases(pn)) aliasToName.set(norm(a), pn);
+    }
+    for (const c of ((state.hud && state.hud.chars) || [])) {
+        const name = String((c && c.name) || '').trim();
+        if (!name) continue;
+        canonical.set(norm(name), name);
+        for (const a of personAliases(name)) aliasToName.set(norm(a), name);
+    }
+    for (const n of ((state.world && state.world.npcs) || [])) {
+        const name = String((n && n.name) || '').trim();
+        if (!name) continue;
+        canonical.set(norm(name), name);
+        for (const a of personAliases(name)) aliasToName.set(norm(a), name);
+    }
+    for (const m of ((state.roster && state.roster.members) || [])) {
+        const name = String((m && m.name) || '').trim();
+        if (!name) continue;
+        canonical.set(norm(name), name);
+        for (const a of personAliases(name)) aliasToName.set(norm(a), name);
+    }
+    const aliasList = Array.from(aliasToName.keys()).sort((a, b) => b.length - a.length);
+    return { people, aliasToName, canonical, aliasList };
+}
+
+function buildRoomTerms(cfg) {
+    const terms = [];
+    for (const r of (cfg && cfg.rooms) || []) {
+        const candidates = [r.name, ...(r.keywords || [])];
+        for (const raw of candidates) {
+            const term = norm(raw);
+            if (!term || term.length < 2 || NON_ROOM_TERMS.has(term)) continue;
+            if (terms.some(t => t.term === term)) continue;
+            terms.push({ term, room: r });
+        }
+    }
+    terms.sort((a, b) => b.term.length - a.term.length);
+    return terms;
+}
+
+function parseSpeakerLine(line) {
+    const s = String(line || '').trim();
+    if (!s) return null;
+    if (/^\[[^\]]+\]\s*$/.test(s)) return null;
+    let m = /^\[([^\[\]\n]{1,24})\]\s*\[([^\]]+)\](?:\s*\[([^\]]+)\])?\s*[:：]\s*([\s\S]*)$/.exec(s);
+    if (m) return { speaker: m[1].trim(), content: m[4] };
+    m = /^([^\s\[\]:：]{1,24})\s*[:：]\s*\[([^\]]+)\](?:\s*\[([^\]]+)\])?\s*[:：]?\s*([\s\S]*)$/.exec(s);
+    if (m) return { speaker: m[1].trim(), content: m[4] };
+    m = /^([^\s\[\]:：]{1,24})\s*\[([^\]]+)\](?:\s*\[([^\]]+)\])?\s*[:：]\s*([\s\S]*)$/.exec(s);
+    if (m) return { speaker: m[1].trim(), content: m[4] };
+    m = /^([^\s\[\]:：]{2,12})\s*[:：]\s*([\s\S]*)$/.exec(s);
+    if (m) return { speaker: m[1].trim(), content: m[2] };
+    return { speaker: '', content: s };
+}
+
+function findAliasesInClause(clause, aliasList) {
+    const low = clause.toLowerCase();
+    const hits = [];
+    const covered = [];
+    for (const alias of aliasList) {
+        let from = 0;
+        while (from <= low.length) {
+            const idx = low.indexOf(alias, from);
+            if (idx < 0) break;
+            const end = idx + alias.length;
+            const overlaps = covered.some(([a, b]) => idx < b && end > a);
+            if (!overlaps) {
+                hits.push({ alias, idx, end });
+                covered.push([idx, end]);
+            }
+            from = end;
+        }
+    }
+    hits.sort((a, b) => a.idx - b.idx || b.alias.length - a.alias.length);
+    return hits;
+}
+
+function pickSubject(clause, verbIdx, speakerName, peopleInfo) {
+    const hits = findAliasesInClause(clause, peopleInfo.aliasList);
+    if (hits.length) {
+        const before = hits.filter(h => h.idx <= verbIdx);
+        const chosen = before.length ? before[before.length - 1] : hits[0];
+        return peopleInfo.aliasToName.get(norm(chosen.alias)) || '';
+    }
+    if (speakerName) {
+        const key = norm(speakerName);
+        return peopleInfo.canonical.get(key) || peopleInfo.aliasToName.get(key) || '';
+    }
+    return '';
+}
+
+function findTargetRoom(clause, verbIdx, roomTerms, sceneRoom) {
+    const low = clause.toLowerCase();
+    let bestAfter = null;
+    let bestAfterStart = Infinity;
+    let bestAfterLen = 0;
+    for (const rt of roomTerms) {
+        let from = 0;
+        while (from <= low.length) {
+            const idx = low.indexOf(rt.term, from);
+            if (idx < 0) break;
+            const end = idx + rt.term.length;
+            if (idx >= verbIdx) {
+                if (idx < bestAfterStart || (idx === bestAfterStart && rt.term.length > bestAfterLen)) {
+                    bestAfter = rt.room;
+                    bestAfterStart = idx;
+                    bestAfterLen = rt.term.length;
+                }
+            }
+            from = end;
+        }
+    }
+    if (bestAfter) return bestAfter;
+    if (DEICTIC_IN_RE.test(clause)) return sceneRoom || null;
+    return null;
+}
+
+function recordMoveFromClause(clause, speakerName, currentRooms, ctx) {
+    const verb = MOVE_VERB_RE.exec(clause);
+    if (!verb) return;
+    const verbIdx = verb.index;
+    const who = pickSubject(clause, verbIdx, speakerName, ctx.peopleInfo);
+    if (!who) return;
+    const target = findTargetRoom(clause, verbIdx, ctx.roomTerms, ctx.sceneRoom);
+    if (!target) return;
+    const current = currentRooms.get(norm(who)) || '';
+    if (target.id === current) return;
+    const fromRoom = ctx.roomById.get(current) || null;
+    ctx.moves.push({
+        who,
+        fromRoom: current,
+        toRoom: target.id,
+        fromName: fromRoom ? fromRoom.name : '',
+        toName: target.name,
+        source: 'narration',
+    });
+    currentRooms.set(norm(who), target.id);
+}
+
+/**
+ * 从本回合原始回复提取移动路径，并以回合结束时的 state 站位对账。
+ * 返回 state.turnMoves 数组（也会写入 state.turnMoves）。
+ */
+function inferTurnMoves(state, mapCfgRaw, rawText, preState) {
+    if (!state) return [];
+    const cfg = perception.parseConfig(mapCfgRaw);
+    if (!cfg || !Array.isArray(cfg.rooms) || !cfg.rooms.length) {
+        state.turnMoves = [];
+        return [];
+    }
+    const roomById = new Map(cfg.rooms.map(r => [String(r.id), r]));
+    const peopleInfo = buildPeople(state, cfg);
+    const roomTerms = buildRoomTerms(cfg);
+    const prePeople = preState ? perception.collectOccupants(preState, cfg) : [];
+    const currentRooms = new Map();
+    for (const p of prePeople) if (p.room) currentRooms.set(norm(p.name), p.room);
+    for (const p of peopleInfo.people) {
+        if (p.room && !currentRooms.has(norm(p.name))) currentRooms.set(norm(p.name), p.room);
+    }
+
+    // 当前场景房间：优先本回合结尾的 [time location] / 实际地点，其次 [char] 位置。
+    const postSceneLocation = String((state.active && (state.active.location || state.active.whereYouAre)) || '').trim();
+    let sceneRoom = perception.matchRoom(cfg, postSceneLocation);
+    if (!sceneRoom) {
+        const m = /\[time\b[^\]]*location\s*=\s*["“']([^"”']+)["”']/i.exec(String(rawText || ''));
+        if (m) sceneRoom = perception.matchRoom(cfg, m[1]);
+    }
+
+    const ctx = { peopleInfo, roomTerms, sceneRoom, roomById, moves: [] };
+    const lines = String(rawText || '').split(/\r?\n/);
+    for (const line of lines) {
+        const parsed = parseSpeakerLine(line);
+        if (!parsed || !parsed.content) continue;
+        const speakerName = parsed.speaker;
+        const clauses = parsed.content.split(CLAUSE_SPLIT_RE);
+        for (const clause of clauses) {
+            if (!clause) continue;
+            recordMoveFromClause(clause.trim(), speakerName, currentRooms, ctx);
+            if (ctx.moves.length >= MAX_MOVES) break;
+        }
+        if (ctx.moves.length >= MAX_MOVES) break;
+    }
+
+    // 与最终实际站位对账：如果模型没写中间移动标签，至少补上「回合前 → 回合后」的净移动。
+    const finalPeople = perception.collectOccupants(state, cfg);
+    for (const p of finalPeople) {
+        if (!p.room) continue;
+        const key = norm(p.name);
+        const cur = currentRooms.get(key) || '';
+        if (cur === p.room) continue;
+        const fromRoom = roomById.get(cur) || null;
+        const toRoom = roomById.get(p.room) || null;
+        if (fromRoom || toRoom) {
+            ctx.moves.push({
+                who: String(p.name),
+                fromRoom: cur,
+                toRoom: p.room,
+                fromName: fromRoom ? fromRoom.name : '',
+                toName: toRoom ? toRoom.name : '',
+                source: 'state',
+            });
+        }
+        currentRooms.set(key, p.room);
+        if (ctx.moves.length >= MAX_MOVES) break;
+    }
+
+    state.turnMoves = ctx.moves.slice(0, MAX_MOVES);
+    return state.turnMoves;
+}
+
+function formatMoves(moves) {
+    if (!Array.isArray(moves) || !moves.length) return '';
+    const byWho = new Map();
+    for (const m of moves) {
+        if (!m || !m.who) continue;
+        if (!byWho.has(m.who)) byWho.set(m.who, []);
+        byWho.get(m.who).push(m);
+    }
+    const parts = [];
+    for (const [who, list] of byWho.entries()) {
+        const start = list[0].fromName || list[0].fromRoom || '未知';
+        const steps = list.map(m => m.toName || m.toRoom || '未知');
+        parts.push(`${who} ${[start, ...steps].join('→')}`);
+    }
+    return parts.join(' · ');
+}
+
+module.exports = { inferTurnMoves, formatMoves };
+});
+
+__def("engine/ntr.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// NTR 情景插件（已并入主持 + 地图系统）
+// 唯一数据源：当前游戏 state（角色、位置、户型感知、酒馆历史） + 本 HUD 控件的 config。
+// 不再维护独立账号本 / 独立视角 / 独立历史过滤 / localStorage 状态。
+
+const STAGE_ORDER = ['hidden', 'hinted', 'glimpse', 'suspected', 'confront'];
+const STAGE_NAMES = {
+    hidden: '完全隐蔽',
+    hinted: '已有风声',
+    glimpse: '惊鸿一瞥',
+    suspected: '起疑',
+    confront: '对质',
+};
+const STAGE_ALIASES = {
+    hidden: 'hidden', '隐蔽': 'hidden', '完全隐蔽': 'hidden', '隐秘': 'hidden',
+    hinted: 'hinted', '风声': 'hinted', '已有风声': 'hinted', '暗示': 'hinted',
+    glimpse: 'glimpse', '惊鸿一瞥': 'glimpse', '瞥见': 'glimpse',
+    suspected: 'suspected', '起疑': 'suspected', '怀疑': 'suspected',
+    confront: 'confront', '对质': 'confront', '摊牌': 'confront',
+};
+const STAT_KEYS = ['suspicion', 'tension', 'composure'];
+const STAT_LABELS = { suspicion: '起疑', tension: '忍耐', composure: '克制' };
+
+const LEGACY_PROMPT_PREFIX = 'NTR 模拟控件：按当前视角过滤发给模型的历史';
+
+const DEFAULT_PROMPT = 'NTR 情景规则：围绕「观察者被蒙在鼓里」的隐秘关系线来演。观察者只知道自己在场看见 / 听见的部分；隐秘双方的互动、位置与漏音按户型声学自动处理，不要替任何角色补全他不知道的真相。重点写隐秘方的紧张、克制、试探，以及观察者的怀疑、察觉与逼近；用 [ntr: stat / stage] 同步数值与阶段变化，不要把这些标签写进正文。';
+const DEFAULT_TAG_GUIDE = [
+    '- [ntr: stat, who=角色名, key=suspicion, delta=+8] —— 改观察者的起疑（0~100）；key 可选 suspicion / tension / composure；delta 可正可负，也可以用 value= 直接设值。',
+    '- [ntr: stat, who=角色名, key=tension, delta=+5] —— 改隐秘方的忍耐 / 克制（0~100）。',
+    '- [ntr: stage, name=hinted] —— 推进阶段：hidden（完全隐蔽）/ hinted（已有风声）/ glimpse（惊鸿一瞥）/ suspected（起疑）/ confront（对质）。',
+    '- 位置请用 [char: who="角色名", location="房间名"]；本插件不再记录独立账本 / 独立视角。',
+].join('\n');
+
+function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
+function num(v, d = 0) { const n = Number(v); return Number.isFinite(n) ? n : d; }
+
+function collectNames(state) {
+    const out = [];
+    const push = n => {
+        const s = String(n == null ? '' : n).trim();
+        if (s && !out.includes(s)) out.push(s);
+    };
+    push(state && state.playerName);
+    for (const c of ((state && state.hud && state.hud.chars) || [])) push(c && c.name);
+    for (const m of ((state && state.roster && state.roster.members) || [])) push(m && m.name);
+    for (const n of ((state && state.world && state.world.npcs) || [])) push(n && n.name);
+    for (const p of ((state && state.party) || [])) push(p && p.name);
+    return out;
+}
+
+// 观察者：配置优先 → world.npcs 里的 antagonist（反派 / 丈夫类角色）→ 除玩家外第一个角色。
+// 隐秘双方：配置优先 → A 默认玩家，B 默认除观察者 / A 外第一个登场角色。
+function resolveRoles(state, cfg = {}) {
+    const names = collectNames(state);
+    const has = n => !!n && names.includes(n);
+    const player = String((state && state.playerName) || '').trim();
+    const npcs = (state && state.world && Array.isArray(state.world.npcs)) ? state.world.npcs : [];
+    const antagonist = ((npcs.find(n => n && n.role === 'antagonist') || {}).name || '').trim();
+
+    let observer = has(cfg.observer) ? String(cfg.observer).trim() : '';
+    if (!observer && antagonist && antagonist !== player && has(antagonist)) observer = antagonist;
+    if (!observer) observer = names.find(n => n !== player) || '';
+
+    let pairA = has(cfg.pairA) && String(cfg.pairA).trim() !== observer ? String(cfg.pairA).trim() : '';
+    let pairB = has(cfg.pairB) && String(cfg.pairB).trim() !== observer && String(cfg.pairB).trim() !== pairA ? String(cfg.pairB).trim() : '';
+    if (!pairA) pairA = (player && player !== observer) ? player : (names.find(n => n !== observer && n !== pairB) || '');
+    if (!pairB) {
+        const hudNames = ((state && state.hud && state.hud.chars) || []).map(c => c && c.name);
+        pairB = hudNames.find(n => n && n !== observer && n !== pairA && n !== player)
+            || ((state && state.roster && state.roster.members) || []).map(m => m && m.name).find(n => n && n !== observer && n !== pairA && n !== player)
+            || names.find(n => n !== observer && n !== pairA && n !== player)
+            || names.find(n => n !== observer && n !== pairA)
+            || '';
+    }
+    return { observer, pairA, pairB, player, names };
+}
+
+function defaultStatsFor(roles) {
+    const stats = {};
+    if (roles.observer) stats[roles.observer] = { suspicion: 12 };
+    if (roles.pairA) stats[roles.pairA] = { tension: 50, composure: 60 };
+    if (roles.pairB) stats[roles.pairB] = { tension: 40, composure: 70 };
+    return stats;
+}
+
+function normalizeStats(rawStats, roles) {
+    const out = {};
+    if (rawStats && typeof rawStats === 'object' && !Array.isArray(rawStats)) {
+        for (const [who, vals] of Object.entries(rawStats).slice(0, 30)) {
+            if (!who || !vals || typeof vals !== 'object') continue;
+            const item = {};
+            for (const key of STAT_KEYS) {
+                if (vals[key] !== undefined && Number.isFinite(Number(vals[key]))) item[key] = clamp(Math.round(Number(vals[key])), 0, 100);
+            }
+            if (Object.keys(item).length) out[String(who).slice(0, 60)] = item;
+        }
+    }
+    const defaults = defaultStatsFor(roles);
+    for (const [who, vals] of Object.entries(defaults)) {
+        out[who] = Object.assign({}, vals, out[who] || {});
+    }
+    return out;
+}
+
+function normalizeConfig(raw, state) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const roles = resolveRoles(state, src);
+    const stageKey = STAGE_ALIASES[String(src.stage || '').trim().toLowerCase()] || 'hidden';
+    return {
+        version: 2,
+        stage: stageKey,
+        observer: src.observer && roles.names.includes(String(src.observer).trim()) ? String(src.observer).trim() : '',
+        pairA: src.pairA && roles.names.includes(String(src.pairA).trim()) ? String(src.pairA).trim() : '',
+        pairB: src.pairB && roles.names.includes(String(src.pairB).trim()) ? String(src.pairB).trim() : '',
+        suspicionThreshold: clamp(Math.round(num(src.suspicionThreshold, 45)), 1, 100),
+        tagGuide: String(src.tagGuide == null || src.tagGuide === '' ? DEFAULT_TAG_GUIDE : src.tagGuide).slice(0, 4000),
+        stats: normalizeStats(src.stats, roles),
+    };
+}
+
+function promptTextFor(widget) {
+    const p = String((widget && widget.prompt) || '').trim();
+    if (!p || p.startsWith(LEGACY_PROMPT_PREFIX)) return DEFAULT_PROMPT;
+    return p;
+}
+
+function locOf(state, name) {
+    const n = String(name || '').trim();
+    if (!n) return '';
+    const hc = ((state && state.hud && state.hud.chars) || []).find(c => c && String(c.name).trim() === n);
+    if (hc && hc.location) return String(hc.location);
+    const npc = ((state && state.world && state.world.npcs) || []).find(x => x && String(x.name).trim() === n);
+    if (npc && npc.location) return String(npc.location);
+    const mem = ((state && state.roleplayMemory && state.roleplayMemory.turns) || []).slice(-1)[0];
+    if (mem && mem.charRooms && mem.charRooms[n]) return String(mem.charRooms[n]);
+    return '';
+}
+
+function statText(cfg, who, keys) {
+    const st = (cfg.stats && cfg.stats[who]) || {};
+    return keys.filter(k => st[k] != null).map(k => `${STAT_LABELS[k]} ${st[k]}/100`).join('，');
+}
+
+function nextHostViewer(state) {
+    return String((state && state.active && state.active.nextSpeaker) || '').trim();
+}
+
+// 渲染进 HUD 控件提示词（只随归属主持人下发；不再走独立 beforePrompt 钩子）
+function renderPrompt(widget, state) {
+    const cfg = normalizeConfig(widget && widget.config, state);
+    const roles = resolveRoles(state, cfg);
+    const next = nextHostViewer(state);
+    const lines = [];
+    lines.push(`- [${widget.id}] ${widget.icon || '👁'}${widget.label || 'NTR 模拟'} (ntr_sim) = NTR 情景插件（依附主持调度、地图感知与酒馆历史；不维护独立账本 / 独立视角）`);
+    const obsBits = [cfg.stats[roles.observer] && statText(cfg, roles.observer, ['suspicion']) || '起疑 0/100'];
+    const obsLoc = locOf(state, roles.observer);
+    lines.push(`【NTR 情景】阶段：${STAGE_NAMES[cfg.stage]}（${cfg.stage}）`);
+    if (roles.observer) lines.push(`观察者：${roles.observer}（${obsBits.join('，')}，起疑阈值 ${cfg.suspicionThreshold}${obsLoc ? `，所在 ${obsLoc}` : ''}）`);
+    const pairBits = [];
+    if (roles.pairA) {
+        const loc = locOf(state, roles.pairA);
+        pairBits.push(`${roles.pairA}（${statText(cfg, roles.pairA, ['tension', 'composure']) || '忍耐 0/100，克制 0/100'}${loc ? `，所在 ${loc}` : ''}）`);
+    }
+    if (roles.pairB) {
+        const loc = locOf(state, roles.pairB);
+        pairBits.push(`${roles.pairB}（${statText(cfg, roles.pairB, ['tension', 'composure']) || '忍耐 0/100，克制 0/100'}${loc ? `，所在 ${loc}` : ''}）`);
+    }
+    if (pairBits.length) lines.push(`隐秘双方：${pairBits.join(' ｜ ')}`);
+    if (next) {
+        const nloc = locOf(state, next);
+        const roleHint = next === roles.observer ? '（观察者视角：只能依据自己看到 / 听到的，不要透露隐秘方私下发生的事）'
+            : (next === roles.pairA || next === roles.pairB) ? '（隐秘方视角：知道自己的秘密，但不知道观察者此刻掌握多少）' : '';
+        lines.push(`本拍接话 / 视角：${next}${nloc ? `（${nloc}）` : ''}${roleHint}`);
+    }
+    if (state && state.active && state.active.location) lines.push(`玩家当前位置：${state.active.location}`);
+    lines.push(`情景提示词：\n${promptTextFor(widget).slice(0, 3000)}`);
+    lines.push(`状态同步标签（只更新本控件配置；记录 / 位置以酒馆历史和角色位置标签为准）：\n${cfg.tagGuide}`);
+    return lines.join('\n');
+}
+
+function applyTag(state, raw) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    const widget = widgets.find(w => w && w.type === 'ntr_sim' && w.enabled !== false);
+    if (!widget) return { ok: false, reason: '当前会话没有 NTR 情景控件' };
+
+    const s = String(raw || '');
+    const p = {};
+    const positional = [];
+    // 兼容 key="value" 与 Marinara 逗号写法：stat, who=王建国, key=suspicion, delta=+8
+    for (const tok of s.split(/[,，]/).map(x => x.trim()).filter(Boolean)) {
+        const m = /^([A-Za-z_][\w-]*)\s*(?::|=)\s*(.*)$/.exec(tok);
+        if (!m) { positional.push(tok.replace(/^["'“”]+|["'“”]+$/g, '')); continue; }
+        let v = m[2].trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+        p[m[1].toLowerCase()] = v;
+    }
+    const q = /([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let qm;
+    while ((qm = q.exec(s)) !== null) p[qm[1].toLowerCase()] = qm[2] !== undefined ? qm[2] : qm[3];
+    if (p._raw) positional.push(String(p._raw).trim());
+
+    const action = String(p.action || positional[0] || 'stat').toLowerCase();
+    const cfg = normalizeConfig(widget.config, state);
+    const roles = resolveRoles(state, cfg);
+    const changes = [];
+
+    if (action === 'stage') {
+        const rawName = String(p.name || p.stage || positional[1] || '').trim();
+        const key = STAGE_ALIASES[rawName.toLowerCase()] || STAGE_ALIASES[rawName];
+        if (!key) return { ok: false, reason: `未知的 NTR 阶段：${rawName || '（空）'}` };
+        const before = cfg.stage;
+        let nextStage = key;
+        const obsNow = Number((cfg.stats[roles.observer] || {}).suspicion) || 0;
+        if (roles.observer && obsNow >= cfg.suspicionThreshold && STAGE_ORDER.indexOf(nextStage) < STAGE_ORDER.indexOf('suspected')) {
+            nextStage = 'suspected';
+        }
+        cfg.stage = nextStage;
+        changes.push(`阶段：${STAGE_NAMES[before] || before} → ${STAGE_NAMES[nextStage] || nextStage}`);
+        widget.config = cfg;
+        return { ok: true, widget, changes, text: `${widget.label || 'NTR 模拟'}：${changes.join('；')}` };
+    }
+
+    if (action === 'stat') {
+        const key = String(p.key || '').trim().toLowerCase();
+        if (!STAT_KEYS.includes(key)) return { ok: false, reason: `未知的 NTR 数值项：${key || '（空）'}（只支持 suspicion / tension / composure）` };
+        const defaultWho = key === 'suspicion' ? roles.observer : (roles.pairA || roles.pairB);
+        const who = String(p.who || p.name || positional[1] || defaultWho || '').trim();
+        if (!who) return { ok: false, reason: '缺少角色名（who=角色名）' };
+        if (roles.names.length && !roles.names.includes(who) && !(cfg.stats && cfg.stats[who])) {
+            return { ok: false, reason: `角色「${who}」不在当前登场角色里` };
+        }
+        const statObj = cfg.stats[who] || (cfg.stats[who] = {});
+        const prev = clamp(Math.round(num(statObj[key], 0)), 0, 100);
+        let next;
+        if (p.value !== undefined) next = Number(p.value);
+        else if (p.delta !== undefined) next = prev + Number(String(p.delta).replace(/^＋/, '+'));
+        else return { ok: false, reason: '[ntr: stat] 需要 delta= 或 value=' };
+        if (!Number.isFinite(next)) return { ok: false, reason: '[ntr: stat] 的 delta / value 不是数字' };
+        next = clamp(Math.round(next), 0, 100);
+        statObj[key] = next;
+        changes.push(`${who} ${STAT_LABELS[key]} ${prev} → ${next}`);
+        if (who === roles.observer && key === 'suspicion' && next >= cfg.suspicionThreshold
+            && STAGE_ORDER.indexOf(cfg.stage) < STAGE_ORDER.indexOf('suspected')) {
+            cfg.stage = 'suspected';
+            changes.push(`达到起疑阈值 ${cfg.suspicionThreshold}，阶段自动升为「起疑」`);
+        }
+        widget.config = cfg;
+        return { ok: true, widget, changes, text: `${widget.label || 'NTR 模拟'}：${changes.join('；')}` };
+    }
+
+    return { ok: false, reason: 'NTR 情景插件已并入主持 / 地图系统：位置请用 [char: location="房间"]，记录由酒馆历史自动投影；[ntr] 只支持 stat / stage' };
+}
+
+function migrateNtrWidgets(state) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    let changed = false;
+    for (const w of widgets) {
+        if (!w || w.type !== 'ntr_sim') continue;
+        const cfg = normalizeConfig(w.config, state);
+        if (!w.config || w.config.version !== 2) {
+            w.config = cfg;
+            changed = true;
+        }
+        if (!w.prompt || String(w.prompt).trim().startsWith(LEGACY_PROMPT_PREFIX)) {
+            w.prompt = DEFAULT_PROMPT;
+            changed = true;
+        }
+        if (!w.custom) { w.custom = true; w.kind = 'custom'; changed = true; }
+    }
+    return changed;
+}
+
+module.exports = {
+    STAGE_ORDER,
+    STAGE_NAMES,
+    STAT_KEYS,
+    STAT_LABELS,
+    DEFAULT_PROMPT,
+    DEFAULT_TAG_GUIDE,
+    LEGACY_PROMPT_PREFIX,
+    normalizeConfig,
+    resolveRoles,
+    defaultStatsFor,
+    renderPrompt,
+    applyTag,
+    migrateNtrWidgets,
+    locOf,
+};
+});
+
 __def("engine/perception.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -1413,7 +2063,29 @@ const DEFAULT_HEAR_CLARITY = {
 };
 const DOOR_CLARITY = { open: 0.85, ajar: 0.62, half: 0.5, closed: 0.16, locked: 0.05 };
 
+// 同房间说话方式的基础清晰度（只影响同房对话；跨房间门 / 墙 / 窥视点逻辑保持现状）
+const DEFAULT_SPEECH = { normal: 0.96, soft: 0.70, whisper: 0.45, closeWhisper: 0.78, shout: 1.0 };
+const DEFAULT_SPEECH_KEYWORDS = {
+    whisper: ['耳语', '气声', '贴耳', '咬着耳朵', '悄声'],
+    soft: ['低声', '小声', '轻声', '压低', '低语', '悄悄', '轻嗓'],
+    shout: ['大声', '喊', '吼', '尖叫', '嚷', '高喊', '嗓门', '高声'],
+};
+const DEFAULT_EMITTER = { id: 'tv_living', room: 'living', name: '电视', kind: 'tv', on: false, volume: 0.6, mask: 0.5 };
+const OCC_LEVEL_RANK = { full: 0, partial: 1, blurred: 2, silhouette: 3, none: 4 };
+const OCC_LEVEL_LABEL = { full: '清楚可见', partial: '只看得到局部', blurred: '隔着模糊遮挡', silhouette: '只有模糊剪影', none: '看不见' };
+const OCC_DEFAULT_BY_ID = {
+    occ_bed: { kind: 'blanket', level: 'partial', visClarity: 0.45, partsVisible: ['头部', '肩膀'], partsHidden: ['胸部以下'], text: '床上的毛毯盖到胸口，只露出头和肩，身体以下被毛毯和床沿挡住' },
+    occ_sofa: { kind: 'sofa', level: 'partial', visClarity: 0.5, partsVisible: ['头部', '肩膀'], partsHidden: ['腰部以下', '手部'], text: '沙发靠背挡住腰部以下，只露出头和肩膀' },
+    occ_bath_glass: { kind: 'glass', level: 'blurred', visClarity: 0.25, partsVisible: ['轮廓', '姿态'], partsHidden: ['五官', '表情', '细节'], text: '隔着磨砂玻璃只能看到模糊的轮廓和移动的色块，看不清脸和具体动作' },
+    occ_desk: { kind: 'furniture', level: 'partial', visClarity: 0.55, partsVisible: ['头部', '上半身'], partsHidden: ['桌下', '腿部'], text: '书桌挡住桌下的腿和身体，只露出上半身' },
+    occ_counter: { kind: 'furniture', level: 'partial', visClarity: 0.5, partsVisible: ['头部', '肩膀'], partsHidden: ['腰部以下'], text: '灶台台面挡住腰部以下，只露出头和肩' },
+    occ_rack: { kind: 'furniture', level: 'partial', visClarity: 0.35, partsVisible: ['头部'], partsHidden: ['头部以下'], text: '晾衣架和衣物挡住头部以下，只露出头' },
+    occ_car: { kind: 'furniture', level: 'partial', visClarity: 0.5, partsVisible: ['头部', '上半身'], partsHidden: ['腰部以下'], text: '车体挡住车门旁的人下半身' },
+    occ_wardrobe: { kind: 'furniture', level: 'partial', visClarity: 0.45, partsVisible: ['半身'], partsHidden: ['另一半身体'], text: '衣柜门只留出半个身位，只看到半个身子' },
+};
+
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+function normClarity(v, d) { return Number.isFinite(Number(v)) ? clamp(Number(v), 0, 1) : d; }
 
 function parseConfig(raw) {
     if (!raw) return null;
@@ -1449,13 +2121,30 @@ function parseConfig(raw) {
             clarity: Number.isFinite(Number(p.clarity)) ? clamp(Number(p.clarity), 0, 1) : 0.5,
             sound: String(p.sound || ''),
         })) : [];
-        const occluders = Array.isArray(obj.occluders) ? obj.occluders.filter(o => o && o.room).map((o, i) => ({
-            id: String(o.id || `occ_${i + 1}`),
-            room: String(o.room),
-            name: String(o.name || '遮挡物'),
-            blocks: Array.isArray(o.blocks) ? o.blocks.map(String) : [],
-            note: String(o.note || ''),
-        })) : [];
+        const occluders = Array.isArray(obj.occluders) ? obj.occluders.filter(o => o && o.room).map((o, i) => {
+            const d = OCC_DEFAULT_BY_ID[o.id] || {};
+            const kind = String(o.kind || d.kind || 'furniture').slice(0, 20);
+            let level = String(o.level || d.level || '').toLowerCase();
+            if (!OCC_LEVEL_RANK[level] || level === 'full') level = (kind === 'glass' || kind === 'curtain') ? 'blurred' : 'partial';
+            const partsVisible = Array.isArray(o.partsVisible) ? o.partsVisible.map(String).filter(Boolean) : (d.partsVisible || []);
+            const partsHidden = Array.isArray(o.partsHidden) ? o.partsHidden.map(String).filter(Boolean) : (d.partsHidden || (Array.isArray(o.blocks) ? o.blocks.map(String) : []));
+            return {
+                id: String(o.id || `occ_${i + 1}`),
+                room: String(o.room),
+                name: String(o.name || '遮挡物'),
+                kind,
+                level,
+                effect: String(o.effect || d.effect || level).slice(0, 20),
+                visClarity: normClarity(o.visClarity, d.visClarity != null ? d.visClarity : (level === 'blurred' ? 0.25 : 0.45)),
+                blocks: Array.isArray(o.blocks) ? o.blocks.map(String) : [],
+                partsVisible,
+                partsHidden,
+                appliesFrom: Array.isArray(o.appliesFrom) ? o.appliesFrom.map(String).filter(Boolean) : (d.appliesFrom || ['same']),
+                targets: Array.isArray(o.targets) ? o.targets.map(String).filter(Boolean) : (d.targets || []),
+                text: String(o.text || d.text || o.note || '').slice(0, 240),
+                note: String(o.note || d.note || '').slice(0, 160),
+            };
+        }) : [];
         const eff = obj.effects && typeof obj.effects === 'object' ? obj.effects : {};
         const hearClarity = Object.assign({}, DEFAULT_HEAR_CLARITY);
         if (eff.hearClarity && typeof eff.hearClarity === 'object') {
@@ -1465,10 +2154,31 @@ function parseConfig(raw) {
                 }
             }
         }
+        const speech = Object.assign({}, DEFAULT_SPEECH);
+        if (eff.speech && typeof eff.speech === 'object') {
+            for (const k of Object.keys(DEFAULT_SPEECH)) {
+                if (Number.isFinite(Number(eff.speech[k]))) speech[k] = clamp(Number(eff.speech[k]), 0, 1);
+            }
+        }
+        const speechKeywords = {};
+        for (const k of Object.keys(DEFAULT_SPEECH_KEYWORDS)) {
+            const src = (eff.speechKeywords && Array.isArray(eff.speechKeywords[k])) ? eff.speechKeywords[k] : DEFAULT_SPEECH_KEYWORDS[k];
+            speechKeywords[k] = src.map(s => String(s || '').trim()).filter(Boolean).slice(0, 24);
+        }
+        const srcEmitters = Array.isArray(obj.emitters) ? obj.emitters.filter(e => e && e.id && e.room) : [DEFAULT_EMITTER];
+        const emitters = srcEmitters.map((e, i) => ({
+            id: String(e.id || `emitter_${i + 1}`),
+            room: String(e.room),
+            name: String(e.name || (e.id === 'tv_living' ? '电视' : '声源')),
+            kind: String(e.kind || (e.id === 'tv_living' ? 'tv' : 'other')).slice(0, 16),
+            on: !!e.on,
+            volume: clamp(Number(e.volume), 0, 1) || (Number(e.volume) === 0 ? 0 : 0.5),
+            mask: clamp(Number(e.mask), 0, 1) || (Number(e.mask) === 0 ? 0 : 0.5),
+        }));
         return {
-            rooms, doors, peepPoints, occluders,
+            rooms, doors, peepPoints, occluders, emitters,
             hearMissingChar: String(eff.hearMissingChar || '□').slice(0, 1),
-            hearClarity,
+            hearClarity, speech, speechKeywords,
         };
     } catch (_) {
         return null;
@@ -1593,22 +2303,143 @@ function sameRoomClarity(cfg) {
     return 0.96;
 }
 
-function observe(cfg, fromRoomId, targetRoomId, targetRoom, peep) {
+function emittersInRoom(cfg, state, roomId) {
+    const list = (cfg && Array.isArray(cfg.emitters)) ? cfg.emitters : [];
+    return list.filter(e => e && e.room === roomId).map(e => {
+        const rt = state && state.soundState && state.soundState.emitters && state.soundState.emitters[e.id];
+        const on = rt && rt.on != null ? !!rt.on : !!e.on;
+        const volume = rt && Number.isFinite(Number(rt.volume)) ? clamp(Number(rt.volume), 0, 1) : clamp(Number(e.volume) || 0, 0, 1);
+        const mask = clamp(Number(e.mask) || 0, 0, 1);
+        return { id: e.id, room: e.room, name: e.name, kind: e.kind, on, volume, mask, effectiveMask: on ? clamp(volume * mask, 0, 1) : 0 };
+    });
+}
+
+function roomMaskInfo(cfg, state, roomId) {
+    const all = emittersInRoom(cfg, state, roomId);
+    const active = all.filter(e => e.on && e.effectiveMask > 0);
+    let keep = 1;
+    for (const e of active) keep *= (1 - e.effectiveMask);
+    return { mask: clamp(1 - keep, 0, 1), active, all };
+}
+
+function speechBase(cfg, mode, close) {
+    const table = (cfg && cfg.speech) || DEFAULT_SPEECH;
+    const m = String(mode || 'normal').toLowerCase();
+    if (m === 'whisper') {
+        const v = close ? table.closeWhisper : table.whisper;
+        return Number.isFinite(Number(v)) ? clamp(Number(v), 0, 1) : (close ? DEFAULT_SPEECH.closeWhisper : DEFAULT_SPEECH.whisper);
+    }
+    if (m === 'soft') return Number.isFinite(Number(table.soft)) ? clamp(Number(table.soft), 0, 1) : DEFAULT_SPEECH.soft;
+    if (m === 'shout') return Number.isFinite(Number(table.shout)) ? clamp(Number(table.shout), 0, 1) : DEFAULT_SPEECH.shout;
+    return Number.isFinite(Number(table.normal)) ? clamp(Number(table.normal), 0, 1) : DEFAULT_SPEECH.normal;
+}
+
+// 按台词类型 / 内容关键词识别说话方式（可配置；程序确定性判断，不让模型自己报）
+function detectSpeechMode(text, cfg, partyType) {
+    const pt = String(partyType || '').toLowerCase();
+    if (pt === 'whisper') return 'whisper';
+    if (pt === 'thought' || pt === 'action') return '';
+    const src = String(text || '').toLowerCase();
+    if (!src) return 'normal';
+    const kws = (cfg && cfg.speechKeywords) || DEFAULT_SPEECH_KEYWORDS;
+    for (const mode of ['whisper', 'soft', 'shout']) {
+        const list = Array.isArray(kws[mode]) ? kws[mode] : DEFAULT_SPEECH_KEYWORDS[mode];
+        for (const kw of list) {
+            const k = String(kw || '').trim().toLowerCase();
+            if (k && src.includes(k)) return mode;
+        }
+    }
+    return 'normal';
+}
+
+// 同房说话最终听清度 = 说话方式基础清晰度 ×（1 - 同房声源掩蔽）
+function sameRoomSpeechClarity(cfg, state, roomId, mode, opts = {}) {
+    const base = speechBase(cfg, mode || 'normal', !!opts.close);
+    const maskInfo = roomMaskInfo(cfg, state, roomId);
+    return clamp(base * (1 - maskInfo.mask), 0, 1);
+}
+
+function occludersForSameRoom(cfg, roomId, targetName) {
+    if (!cfg || !Array.isArray(cfg.occluders)) return [];
+    return cfg.occluders.filter(o => {
+        if (!o || o.room !== roomId) return false;
+        const from = Array.isArray(o.appliesFrom) && o.appliesFrom.length ? o.appliesFrom : ['same'];
+        if (!from.includes('same') && !from.includes('*')) return false;
+        if (Array.isArray(o.targets) && o.targets.length && targetName && !o.targets.includes(targetName)) return false;
+        return true;
+    });
+}
+
+function combineOccluders(base, occs) {
+    const out = Object.assign({}, base, {
+        partsVisible: Array.isArray(base.partsVisible) ? base.partsVisible.slice() : [],
+        partsHidden: [],
+        occluders: [],
+        blurred: false,
+    });
+    if (!occs.length) return out;
+    let rank = OCC_LEVEL_RANK[out.level] != null ? OCC_LEVEL_RANK[out.level] : 0;
+    const names = [];
+    const texts = [];
+    let visClarity = out.visClarity != null ? out.visClarity : 1;
+    for (const o of occs) {
+        const r = OCC_LEVEL_RANK[o.level] != null ? OCC_LEVEL_RANK[o.level] : 1;
+        if (r > rank) { rank = r; out.level = o.level; }
+        if (o.kind === 'glass') out.blurred = true;
+        if (o.level === 'blurred') out.blurred = true;
+        if (o.visClarity != null) visClarity = Math.min(visClarity, clamp(Number(o.visClarity), 0, 1));
+        names.push(o.name || '遮挡物');
+        if (o.text || o.note) texts.push(o.text || o.note);
+        if (Array.isArray(o.partsVisible) && o.partsVisible.length) {
+            out.partsVisible = out.partsVisible.length
+                ? out.partsVisible.filter(p => o.partsVisible.includes(p))
+                : o.partsVisible.slice();
+        }
+        if (Array.isArray(o.partsHidden)) out.partsHidden.push(...o.partsHidden.filter(Boolean));
+        out.occluders.push({ id: o.id, name: o.name, kind: o.kind, level: o.level, visClarity: o.visClarity, text: o.text || o.note || '' });
+    }
+    out.visClarity = visClarity;
+    out.partsHidden = [...new Set(out.partsHidden)];
+    out.occluded = true;
+    out.via = [out.via, ...names].filter(Boolean).join(' + ');
+    out.visible = [out.visible, ...texts].filter(Boolean).join('；');
+    return out;
+}
+
+function observe(cfg, fromRoomId, targetRoomId, targetRoom, peep, ctx = {}) {
     if (fromRoomId === targetRoomId) {
         let level = 'full';
         let via = '同处一室';
         let visible = '同处一室，清楚可见';
+        let visClarity = 1;
         if (targetRoom.light === 'off') {
             level = 'silhouette';
             via = '熄灯的屋子';
             visible = '屋里熄着灯，只能借着窗外微光看见一道轮廓';
+            visClarity = 0.15;
         } else if (targetRoom.light === 'dim') {
             level = 'partial';
             via = '昏暗的屋子';
             visible = '屋里光线很暗，只看得清轮廓和局部动作';
+            visClarity = 0.55;
         }
+        let out = { level, via, visible, visClarity, partsVisible: [], partsHidden: [], blurred: level === 'silhouette', occluded: false, occluders: [] };
+        const occs = occludersForSameRoom(cfg, targetRoomId, ctx && ctx.targetName);
+        if (occs.length) out = combineOccluders(out, occs);
         const soundSrc = targetRoom.sound || '低低的动静';
-        return { level, via, visible, clarity: sameRoomClarity(cfg), hearText: `（同屋，听得清）${soundSrc}` };
+        const maskInfo = ctx && ctx.state ? roomMaskInfo(cfg, ctx.state, fromRoomId) : { mask: 0, active: [], all: [] };
+        const hasMode = !!(ctx && ctx.speechMode);
+        const base = hasMode ? speechBase(cfg, ctx.speechMode, !!ctx.close) : sameRoomClarity(cfg);
+        const clarity = clamp(base * (1 - maskInfo.mask), 0, 1);
+        let hearText;
+        if (maskInfo.active.length && maskInfo.mask > 0.005) {
+            hearText = `（同屋，${maskInfo.active.map(e => `${e.name}声掩蔽约${Math.round(e.effectiveMask * 100)}%`).join('、')}）${maskSound(soundSrc, clarity, cfg.hearMissingChar)}`;
+        } else if (clarity >= 0.95) {
+            hearText = `（同屋，听得清）${soundSrc}`;
+        } else {
+            hearText = `（同屋，声音压低）${maskSound(soundSrc, clarity, cfg.hearMissingChar)}`;
+        }
+        return Object.assign(out, { clarity, hearText, mask: maskInfo.mask, emitters: maskInfo.active });
     }
     if (peep) {
         let level = peep.level;
@@ -1656,6 +2487,29 @@ function resolveMapRaw(state, mapCfgRaw) {
     return raw;
 }
 
+function emitterGuideLines(cfg, state, roomById) {
+    const list = Array.isArray(cfg.emitters) ? cfg.emitters.filter(e => e && e.id) : [];
+    if (!list.length) return [];
+    const st = (state && state.soundState && state.soundState.emitters) || {};
+    const parts = list.map(e => {
+        const cur = st[e.id] || {};
+        const on = cur.on !== undefined ? !!cur.on : !!e.on;
+        const rawVol = cur.volume !== undefined ? Number(cur.volume) : Number(e.volume);
+        const vol = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 0.6;
+        const mask = Number.isFinite(Number(e.mask)) ? Math.max(0, Math.min(1, Number(e.mask))) : 0.5;
+        const room = roomById.get(String(e.room || '')) || null;
+        return `${e.name || e.id}（id: ${e.id}，在${room ? room.name : (e.room || '未知位置')}，当前${on ? '开' : '关'}，音量${Math.round(vol * 100)}%，掩蔽系数${Math.round(mask * 100)}%）`;
+    });
+    return [
+        `【同房声源】${parts.join('；')}。`,
+        '- 剧情里打开/关闭电视等声源、或明显调大/调小音量时，必须写 [ambient: emitter="声源id", on=true/false, volume=0~1]；不写标签程序不会记录，同房掩蔽和漏字不会生效。',
+    ];
+}
+
+const MOVEMENT_GUIDE_LINES = [
+    '【移动标签】正文里角色每次跨房间（包括同回合内从客厅进厨房、又回到客厅），必须在那句话后紧跟写 [char: who="角色名" location="房间名"]；同一回合多次移动就写多条，不要只在结尾汇总最终位置——程序会按这些标签和正文记录本回合移动路径，HUD 地图才能看到中场移动。',
+];
+
 function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
     const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
     if (!cfg) return '';
@@ -1687,10 +2541,10 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             const targetRoom = roomById.get(target.room);
             if (!targetRoom) continue;
             const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
-            const res = observe(cfg, obs.room, target.room, targetRoom, peep);
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, sameRoom: target.room === obs.room });
             const label = target.isPlayer ? `${playerName}（玩家）` : target.name;
             if (target.room === obs.room) {
-                notes.push(`看到${label}也在${rname(obs.room)}：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+                notes.push(`看到${label}也在${rname(obs.room)}：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else if (res.level !== 'none' && res.visible) {
                 notes.push(`隐约看到${label}：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else {
@@ -1698,11 +2552,14 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             }
             if (res.hearText) notes.push(`听到${label}那个方向传来：${res.hearText}`);
         }
+        const roomMaskNow = roomMaskInfo(cfg, state, obs.room);
+        if (roomMaskNow.active.length) notes.push(`同房声源：${roomMaskNow.active.map(e => `${e.name}开着（音量${Math.round(e.volume * 100)}%，掩蔽约${Math.round(e.effectiveMask * 100)}%）`).join('、')}，同房说话会被盖住一部分`);
         if (unknown.length) {
             const otherUnknown = unknown.filter(p => p.name !== viewerName).map(p => p.name);
             if (otherUnknown.length) notes.push(`位置未知：${otherUnknown.join('、')}（不要默认他们就在你身边）`);
         }
         lines.push(`【你此刻的感知】${notes.length ? '\n- ' + notes.join('\n- ') : '周围没有可感知的异常'}`);
+        lines.push(...MOVEMENT_GUIDE_LINES, ...emitterGuideLines(cfg, state, roomById));
         const viewerRule = (promptPresets && typeof promptPresets.tpl === 'function'
             ? promptPresets.tpl('roleplayPerceptionViewerRule', { viewer: viewerName })
             : '') || `规则：以上只属于「${viewerName}」本人的感知。没有看见 / 听见的内容保持不知情（可以起疑、试探，但不能直接知道真相或补全没听清的字）；不同角色的感知不要互相串联。`;
@@ -1732,16 +2589,19 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             const targetRoom = roomById.get(target.room);
             if (!targetRoom) continue;
             const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
-            const res = observe(cfg, obs.room, target.room, targetRoom, peep);
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, sameRoom: target.room === obs.room });
             if (res.level !== 'none' && res.visible) {
-                notes.push(`看到${target.name}（在${rname(target.room)}）：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+                notes.push(`看到${target.name}（在${rname(target.room)}）：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else {
                 notes.push(`看不到${target.name}（在${rname(target.room)}，${res.via}）`);
             }
             if (res.hearText) notes.push(`听到${target.name}方向：${res.hearText}`);
         }
+        const roomMaskNow = roomMaskInfo(cfg, state, obs.room);
+        if (roomMaskNow.active.length) notes.push(`同房声源：${roomMaskNow.active.map(e => `${e.name}开着（音量${Math.round(e.volume * 100)}%，掩蔽约${Math.round(e.effectiveMask * 100)}%）`).join('、')}`);
         lines.push(`- ${obs.name}（在${rname(obs.room)}）：${notes.length ? notes.join('；') : '周围没有可感知的异常'}`);
     }
+    lines.push(...MOVEMENT_GUIDE_LINES, ...emitterGuideLines(cfg, state, roomById));
     const sharedRule = (promptPresets && typeof promptPresets.tpl === 'function'
         ? promptPresets.tpl('roleplayPerceptionSharedRule', {})
         : '') || '规则：只让角色对上面属于他自己的感知做出反应；不同观察者的感知不要互相串联；没有看见 / 听见的角色应保持不知情（可以起疑、试探，但不能直接知道真相）。若位置未记录的角色被玩家/剧情提到在某房间，先用 [char: who="角色名" location="房间名"] 把他放对位置，不要默认带进玩家房间。';
@@ -1854,14 +2714,32 @@ function findLedgerTurn(turns, content) {
     return null;
 }
 
-function accessForChar(name, role, content, ledger, cfg, currentRooms, roomById) {
+function sameRoomClarityForTurn(cfg, state, roomId, content, ledger) {
+    const mode = (ledger && ledger.sound && ledger.sound.mode) ? ledger.sound.mode : detectSpeechMode(content, cfg);
+    let mask = null;
+    if (ledger && ledger.sound && Number.isFinite(Number(ledger.sound.roomMask))) {
+        mask = clamp(Number(ledger.sound.roomMask), 0, 1);
+    }
+    if (mask == null) mask = roomMaskInfo(cfg, state, roomId).mask;
+    const base = speechBase(cfg, mode || 'normal', false);
+    return clamp(base * (1 - mask), 0, 1);
+}
+
+function accessForChar(name, role, content, ledger, cfg, currentRooms, roomById, gameSceneRoom, gameMode, state) {
     if (!name) return 1;
     if (ledger) {
-        if (Array.isArray(ledger.participants) && ledger.participants.includes(name)) return 1;
         const from = (ledger.charRooms && ledger.charRooms[name]) || '';
         const to = ledger.room || '';
+        const listed = Array.isArray(ledger.participants) && ledger.participants.includes(name);
+        const sameRoom = !!(from && to && from === to);
+        // 主持模式只认「地图位置证明在场」的参与者；旧扮演模式账本会把文中提到的名字都记成参与者，
+        // 即使 charRooms 显示他在另一个房间，也不能因此直接当听清。
+        if (listed && (!gameMode || !from || !to || sameRoom)) {
+            if (sameRoom) return sameRoomClarityForTurn(cfg, state, from, content, ledger);
+            return 1;
+        }
         if (from && to) {
-            if (from === to) return 1;
+            if (from === to) return sameRoomClarityForTurn(cfg, state, from, content, ledger);
             const tr = roomById.get(to);
             if (tr) {
                 const peep = findPeep(cfg, from, to);
@@ -1870,12 +2748,13 @@ function accessForChar(name, role, content, ledger, cfg, currentRooms, roomById)
         }
         return wallClarity(cfg);
     }
-    // 旧消息没有逐回合记录：出现在旁白里的角色算在场，否则按当前房间 + 文本推断房间算听清度。
-    if (role === 'assistant' && content.includes(name)) return 1;
-    const to = inferSceneRoom(cfg, content);
+    // 旧消息没有逐回合记录：扮演模式单角色回复时，出现在旁白里的角色按在场处理；
+    // 主持模式是群像长文，几乎每段都会提到所有角色名，不能据此判断在场，必须按当前场景与房间距离算听清度。
+    if (!gameMode && role === 'assistant' && content.includes(name)) return 1;
+    const to = (gameMode && gameSceneRoom) ? gameSceneRoom : inferSceneRoom(cfg, content);
     const from = currentRooms[name] || '';
     if (from && to) {
-        if (from === to) return 1;
+        if (from === to) return sameRoomClarityForTurn(cfg, state, from, content, null);
         const tr = roomById.get(to);
         if (tr) {
             const peep = findPeep(cfg, from, to);
@@ -1906,7 +2785,9 @@ function maskContentForPrompt(content, clarity, missing) {
 }
 
 function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
-    if (!state || state.mode !== 'roleplay' || !Array.isArray(history)) return { history, meta: null, viewer: '' };
+    if (!state || !Array.isArray(history)) return { history, meta: null, viewer: '' };
+    const isGame = state.mode === 'game' && !!opts.allowGame;
+    if (state.mode !== 'roleplay' && !isGame) return { history, meta: null, viewer: '' };
     const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
     if (!cfg) return { history, meta: null, viewer: '' };
     const playerName = String((state && state.playerName) || '玩家').trim() || '玩家';
@@ -1916,11 +2797,18 @@ function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
     for (const p of people) if (p.name) currentRooms[p.name] = p.room || '';
     const playerRoom = (people.find(p => p.isPlayer) || {}).room || '';
     const present = people.filter(p => !p.isPlayer && p.room && playerRoom && p.room === playerRoom).map(p => p.name);
-    const narratorMode = !!opts.narratorMode;
-    const viewer = narratorMode ? '' : (opts.ignoreGroupNudge ? '' : detectTargetChar(state, history));
+    // 主持模式 + 地图声音开启：本拍由 active.nextSpeaker 指定接话/行动角色；若那是地图上认得的角色，
+    // 就按这个角色的听觉裁剪历史（听不清的对话用 □ 漏字），而不是把全知历史交给主持人。
+    const explicitViewer = String(opts.viewer || '').trim();
+    const knownViewer = explicitViewer && Object.prototype.hasOwnProperty.call(currentRooms, explicitViewer) ? explicitViewer : '';
+    const narratorMode = !!opts.narratorMode && !knownViewer;
+    const viewer = knownViewer || (narratorMode ? '' : (opts.ignoreGroupNudge ? '' : detectTargetChar(state, history)));
     const audience = viewer ? [viewer] : (present.length ? [playerName, ...present] : [playerName]);
     const audienceNpcs = narratorMode ? [] : audience.filter(n => n !== playerName);
     const missing = cfg.hearMissingChar || '□';
+    const gameSceneRoom = isGame
+        ? ((matchRoom(cfg, (state.active && (state.active.location || state.active.whereYouAre)) || '') || {}).id || '')
+        : '';
     const turns = (state.roleplayMemory && Array.isArray(state.roleplayMemory.turns)) ? state.roleplayMemory.turns : [];
     // 旁白模式：完整历史不砍，只为在场每个角色单独生成「他实际听到的历史」。
     const knowledge = narratorMode && present.length ? Object.fromEntries(present.map(n => [n, []])) : null;
@@ -1940,8 +2828,10 @@ function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
         // 防御性清理：即使前端没清掉上一轮注入的感知卡，也不让它作为历史再发给模型。
         if (role === 'system' && /<perception_map>|<context_isolation>|【真实位置 · 仅叙述者知道|^登场的群聊角色：/m.test(rawContent)) continue;
         if (!isStoryMessage(m)) { out.push(m); continue; }
-        // 玩家最新一条输入是「现在正在说的话/做的事」，保持原文发给模型。
-        if (idx === lastUserIdx && role === 'user') { out.push(m); continue; }
+        // 玩家最新一条输入是「现在正在说的话/做的事」：只有当前视角能听到/看到时才保持原文。
+        // 主持模式下若视角角色在别的房间（viewer 与玩家不同房间），这条输入同样要按听觉漏字。
+        const viewerInPlayerRoom = !viewer || (currentRooms[viewer] && currentRooms[viewer] === playerRoom);
+        if (idx === lastUserIdx && role === 'user' && viewerInPlayerRoom) { out.push(m); continue; }
         const content = rawContent;
         let ledger = findLedgerTurn(turns, content);
         if (!ledger && idx + 1 < history.length && isStoryMessage(history[idx + 1])) {
@@ -1953,7 +2843,7 @@ function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
             out.push(m);
             if (knowledge) {
                 for (const who of Object.keys(knowledge)) {
-                    const c = accessForChar(who, role, content, ledger, cfg, currentRooms, roomById);
+                    const c = accessForChar(who, role, content, ledger, cfg, currentRooms, roomById, gameSceneRoom, isGame, state);
                     // 旁白历史里已经有原文：听得清 / 在场的消息不再重复写进角色卡，只列「听不清 / 听不到」的例外。
                     if (c >= 0.95) continue;
                     let text;
@@ -1967,7 +2857,7 @@ function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
         if (!audienceNpcs.length) { out.push(m); continue; }
         let minClarity = 1;
         for (const who of audienceNpcs) {
-            const c = accessForChar(who, role, content, ledger, cfg, currentRooms, roomById);
+            const c = accessForChar(who, role, content, ledger, cfg, currentRooms, roomById, gameSceneRoom, isGame, state);
             if (c < minClarity) minClarity = c;
         }
         if (minClarity >= 0.95) { out.push(m); continue; }
@@ -2008,6 +2898,7 @@ function filterRoleplayHistory(state, history, mapCfgRaw, opts = {}) {
         audience,
         present,
         playerRoom: (roomById.get(playerRoom) && roomById.get(playerRoom).name) || '',
+        viewerRoom: viewer ? ((roomById.get(currentRooms[viewer] || '') || {}).name || '') : '',
         missingChar: missing,
         changed, masked: maskedCount, hidden: hiddenCount,
         knowledge,
@@ -2050,7 +2941,8 @@ function buildContextIsolationBlock(state, mapCfgRaw, meta) {
         : '';
     if (preset) lines.push(String(preset).trim());
     if (meta.viewer) {
-        lines.push(`- 当前生成角色：${meta.viewer}${meta.playerRoom ? `（场景：${meta.playerRoom}）` : ''}。历史对话已经按${meta.viewer}的听觉过滤；${meta.viewer}没听到的内容一律不知道。`);
+        const sceneName = meta.viewerRoom || meta.playerRoom;
+        lines.push(`- 当前生成角色：${meta.viewer}${sceneName ? `（场景：${sceneName}）` : ''}。历史对话已经按${meta.viewer}的听觉过滤；${meta.viewer}没听到的内容一律不知道。`);
     } else if (meta.present && meta.present.length) {
         lines.push(`- 当前场景在场：${[playerName, ...meta.present].join('、')}${meta.playerRoom ? `（${meta.playerRoom}）` : ''}。历史对话按在场所有人共同能听到的部分过滤，避免任何角色看到别人的私聊原文。`);
     } else {
@@ -2061,8 +2953,275 @@ function buildContextIsolationBlock(state, mapCfgRaw, meta) {
     return lines.join('\n');
 }
 
+function buildRoomSoundSnapshot(cfg, state, roomId, text) {
+    const mi = roomMaskInfo(cfg, state, roomId);
+    const mode = detectSpeechMode(text, cfg) || 'normal';
+    return {
+        mode,
+        roomMask: Number(mi.mask.toFixed(3)),
+        emitters: mi.all.map(e => ({
+            id: e.id, name: e.name, kind: e.kind, room: e.room,
+            on: e.on, volume: Number(e.volume.toFixed(3)), mask: e.mask,
+            effectiveMask: Number(e.effectiveMask.toFixed(3)),
+        })),
+    };
+}
+
+function stripOuterQuotes(s) {
+    const t = String(s || '').trim();
+    const m = /^(["“「『])([\s\S]*)(["”」』])$/.exec(t);
+    return (m && String(m[2]).trim().length) ? String(m[2]).trim() : t;
+}
+
+// 服务端台词解析：标准行（[秀兰] [main] [happy]: …）优先，聊天里被清洗成的普通引号台词走引号 + 说话人归属兜底。
+const STAGE_PARTY_LINE_RE = /^\s*(?:\[([^\[\]]+?)\]|([^\s\[\]:：]{1,24}))\s*\[(main|side|extra|action|thought|whisper(?:\s*:\s*([^\[\]]*))?)\]\s*(?:\[([^\[\]]+?)\]\s*)?:\s*(\S[\s\S]*)$/i;
+
+function parseStageDialogueLines(text) {
+    const out = [];
+    for (const raw of String(text || '').split(/\r?\n/)) {
+        const m = STAGE_PARTY_LINE_RE.exec(raw.replace(/：/g, ':'));
+        if (!m) continue;
+        const speaker = String(m[1] || m[2] || '').trim();
+        if (!speaker || speaker.length > 40) continue;
+        let typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
+        let target = '';
+        if (typeRaw.startsWith('whisper')) {
+            target = String(m[4] || '').trim();
+            typeRaw = 'whisper';
+        }
+        if (typeRaw === 'extra') typeRaw = 'side';
+        if (typeRaw === 'thought' || typeRaw === 'action') continue;
+        const content = stripOuterQuotes(String(m[6] || '').trim());
+        if (!content) continue;
+        out.push({
+            speaker: speaker.slice(0, 40), partyType: typeRaw,
+            expression: String(m[5] || '').trim().slice(0, 40),
+            whisperTarget: target.slice(0, 40), content,
+        });
+    }
+    return out;
+}
+
+function nameAliasMap(state, people) {
+    const map = new Map();
+    const full = new Set();
+    const add = (n) => { if (n && !full.has(n)) full.add(n); };
+    for (const p of people) add(p.name);
+    add(String((state && state.playerName) || '').trim());
+    for (const c of ((state && state.hud && state.hud.chars) || [])) add(c && c.name);
+    for (const n of ((state && state.world && state.world.npcs) || [])) add(n && n.name);
+    for (const n of full) {
+        const s = String(n).trim();
+        if (!s) continue;
+        map.set(s.toLowerCase(), s);
+        if (s.length >= 3) {
+            const short = s.slice(1);
+            if (short.length >= 2 && !map.has(short.toLowerCase())) map.set(short.toLowerCase(), s);
+        }
+    }
+    return map;
+}
+
+function resolveNameFromText(text, aliasMap) {
+    const src = String(text || '').toLowerCase();
+    if (!src) return '';
+    let best = '';
+    let bestIdx = -1;
+    let bestLen = 0;
+    for (const [alias, full] of aliasMap.entries()) {
+        const idx = src.lastIndexOf(alias);
+        if (idx < 0) continue;
+        if (idx > bestIdx || (idx === bestIdx && alias.length > bestLen)) {
+            best = full; bestIdx = idx; bestLen = alias.length;
+        }
+    }
+    return best;
+}
+
+function extractProseQuotes(text) {
+    const out = [];
+    const src = String(text || '');
+    const re = /["“「『]([^"“”」』\n]{1,260})["”」』]/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+        const content = String(m[1] || '').trim();
+        if (!content || /^choice\s*[:：]/i.test(content)) continue;
+        // 旁白里的拟声词（“吱”“啪”“哗啦”）不当成角色台词气泡
+        if (content.length <= 2 && /^[吱啪咔哒嘎嗡咚咣砰叮嘶啦哗滴答咕噜呼哧噗通]+$/.test(content)) continue;
+        out.push({ content, index: m.index, end: re.lastIndex });
+    }
+    return out;
+}
+
+function extractBubblesFromMessage(msg, cfg, state, people, roomId, viewerName, missing) {
+    const text = String(msg && msg.content || '');
+    if (!text.trim()) return [];
+    const aliasMap = nameAliasMap(state, people);
+    const msgNameRaw = String(msg && msg.name || '').trim();
+    const msgNameFull = msgNameRaw ? (aliasMap.get(msgNameRaw.toLowerCase()) || '') : '';
+    const roomPeople = new Set(people.filter(p => p.room === roomId).map(p => p.name));
+    const rawLines = parseStageDialogueLines(text);
+    const entries = [];
+    if (rawLines.length) {
+        for (const l of rawLines) entries.push(l);
+    } else {
+        const quotes = extractProseQuotes(text);
+        for (const q of quotes) {
+            let speaker = '';
+            let beforeClean = '';
+            if (msgNameFull) {
+                // 角色自己的群聊回复（群聊里的王建国 / 王秀兰卡）：引号台词都归这条消息的说话人
+                speaker = msgNameFull;
+            } else {
+                const before = text.slice(Math.max(0, q.index - 80), q.index);
+                // 先把前面已经出现过的引号内容抹掉，避免上一条台词里喊到的名字被误当成说话人
+                beforeClean = before.replace(/["“「『][^"“”」』\n]{1,260}["”」』]/g, m => ' '.repeat(m.length));
+                const after = text.slice(q.end, Math.min(text.length, q.end + 14)).split(/["“「『]/)[0];
+                speaker = resolveNameFromText(beforeClean, aliasMap) || resolveNameFromText(after, aliasMap);
+            }
+            if (!speaker && msgNameRaw && !msgNameFull) {
+                // 主持人消息里提到“X 说”之外的引号不归属任何人，避免瞎配气泡
+                speaker = '';
+            }
+            if (!speaker) continue;
+            const context = (msgNameFull ? text.slice(Math.max(0, q.index - 32), q.index) : beforeClean.slice(-32)) + ' ' + q.content;
+            entries.push({ speaker, partyType: 'main', expression: '', whisperTarget: '', content: q.content, _context: context });
+        }
+    }
+    const maskInfo = roomMaskInfo(cfg, state, roomId);
+    const bubbles = [];
+    for (const e of entries) {
+        if (!roomPeople.has(e.speaker)) continue;
+        let mode = detectSpeechMode(e._context || e.content, cfg, e.partyType);
+        if (!mode) continue;
+        const close = e.partyType === 'whisper' && e.whisperTarget && viewerName && e.whisperTarget === viewerName;
+        let clarity;
+        if (viewerName && e.speaker === viewerName) clarity = 1;
+        else if (e.partyType === 'whisper' && e.whisperTarget && viewerName && e.whisperTarget !== viewerName) {
+            clarity = clamp(speechBase(cfg, 'whisper', false) * (1 - maskInfo.mask), 0, 1);
+        } else {
+            clarity = sameRoomSpeechClarity(cfg, state, roomId, mode, { close });
+        }
+        const heard = clarity >= 0.03;
+        const maskedText = heard ? maskSound(e.content, clarity, missing) : '……';
+        bubbles.push({
+            speaker: e.speaker,
+            partyType: e.partyType,
+            mode,
+            expression: e.expression || '',
+            whisperTarget: e.whisperTarget || '',
+            content: e.content,
+            maskedText,
+            clarity: Math.round(clarity * 100) / 100,
+            heard,
+            audible: heard,
+            masked: maskedText !== e.content,
+            whisper: mode === 'whisper' || mode === 'soft',
+            tvMasked: maskInfo.mask > 0.005,
+        });
+    }
+    return bubbles;
+}
+
+// 同房情景舞台：返回房间 / 视角 / 角色可见性（含遮挡、模糊）/ 声源 / 台词气泡，供前端只读展示。
+function buildSceneView(state, mapCfgRaw, opts = {}) {
+    if (!state) return null;
+    const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
+    if (!cfg) return null;
+    const people = collectOccupants(state, cfg);
+    const roomById = new Map(cfg.rooms.map(r => [r.id, r]));
+    let viewerName = String(opts.viewer || '').trim();
+    const viewerOcc = viewerName ? people.find(p => p.name === viewerName && p.room) : null;
+    const narratorMode = !viewerOcc;
+    if (!viewerOcc) viewerName = '';
+    let roomId = viewerOcc ? viewerOcc.room : '';
+    if (!roomId) {
+        const activeRoom = matchRoom(cfg, (state.active && (state.active.location || state.active.whereYouAre)) || '');
+        roomId = activeRoom ? activeRoom.id : '';
+    }
+    if (!roomId) return null;
+    const room = roomById.get(roomId) || null;
+    if (!room) return null;
+    const maskInfo = roomMaskInfo(cfg, state, roomId);
+    const missing = cfg.hearMissingChar || '□';
+    const roomPeople = people.filter(p => p.room === roomId);
+    const chars = roomPeople.map(p => {
+        if (narratorMode) {
+            let level = 'full';
+            let visible = '全知预览：不受视角遮挡';
+            let visClarity = 1;
+            let partsVisible = [];
+            let partsHidden = [];
+            if (room.light === 'off') { level = 'silhouette'; visible = '屋里熄着灯，只能借着窗外微光看见一道轮廓'; visClarity = 0.15; }
+            else if (room.light === 'dim') { level = 'partial'; visible = '屋里光线很暗，只看得清轮廓和局部动作'; visClarity = 0.55; }
+            return {
+                name: p.name, isPlayer: !!p.isPlayer, room: roomId, roomName: room.name,
+                visibility: { level, via: '全知预览', visible, visClarity, partsVisible, partsHidden, blurred: level === 'silhouette', occluded: false, occluders: [], text: visible },
+            };
+        }
+        const res = observe(cfg, roomId, roomId, room, null, { state, targetName: p.name, sameRoom: true });
+        return {
+            name: p.name, isPlayer: !!p.isPlayer, room: roomId, roomName: room.name,
+            visibility: {
+                level: res.level, via: res.via, visible: res.visible, text: res.visible,
+                visClarity: res.visClarity != null ? res.visClarity : 1,
+                partsVisible: res.partsVisible || [], partsHidden: res.partsHidden || [],
+                blurred: !!res.blurred, occluded: !!res.occluded, occluders: res.occluders || [],
+            },
+        };
+    });
+    const occSeen = new Map();
+    for (const c of chars) {
+        for (const o of ((c.visibility && c.visibility.occluders) || [])) {
+            if (!occSeen.has(o.id)) occSeen.set(o.id, o);
+        }
+    }
+    // 全知预览也把当前房间的遮挡物作为布景层返回，方便舞台展示沙发 / 毛毯 / 磨砂玻璃。
+    if (narratorMode) {
+        for (const o of occludersForSameRoom(cfg, roomId)) {
+            if (!occSeen.has(o.id)) occSeen.set(o.id, { id: o.id, name: o.name, kind: o.kind, level: o.level, visClarity: o.visClarity, text: o.text || o.note || '' });
+        }
+    }
+    const messages = Array.isArray(opts.messages) ? opts.messages : [];
+    const stageText = String(opts.text != null ? opts.text : '');
+    let bubbles = [];
+    if (stageText) {
+        bubbles = extractBubblesFromMessage({ content: stageText, name: opts.messageName || '' }, cfg, state, people, roomId, viewerName, missing);
+    } else {
+        let msgCount = 0;
+        for (let i = messages.length - 1; i >= 0 && msgCount < 4; i--) {
+            const m = messages[i];
+            if (!m) continue;
+            const role = String(m.role || '').toLowerCase();
+            if (role === 'user' || role === 'system') continue;
+            if (role !== 'assistant') continue;
+            const content = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.map(x => x && x.text || '').join(' ') : '');
+            if (!String(content || '').trim()) continue;
+            const got = extractBubblesFromMessage({ content, name: m.name || '' }, cfg, state, people, roomId, viewerName, missing);
+            if (got.length) { bubbles = got.concat(bubbles); msgCount += 1; }
+        }
+    }
+    bubbles = bubbles.slice(-6);
+    return {
+        room: { id: room.id, name: room.name, light: room.light || 'on', privacy: room.privacy || 'open' },
+        viewer: viewerName,
+        narratorMode,
+        mask: Math.round(maskInfo.mask * 100) / 100,
+        maskPct: Math.round(maskInfo.mask * 100),
+        emitters: maskInfo.all.map(e => ({
+            id: e.id, room: e.room, name: e.name, kind: e.kind, on: e.on,
+            volume: Math.round(e.volume * 100) / 100, mask: e.mask,
+            effectiveMask: Math.round(e.effectiveMask * 100) / 100,
+        })),
+        characters: chars,
+        occluders: [...occSeen.values()],
+        bubbles,
+        speech: cfg.speech || DEFAULT_SPEECH,
+    };
+}
+
 function recordTurn(state, mapCfgRaw, opts = {}) {
-    if (!state || state.mode !== 'roleplay') return null;
+    if (!state || (state.mode !== 'roleplay' && state.mode !== 'game')) return null;
     const cfg = parseConfig(resolveMapRaw(state, mapCfgRaw));
     if (!cfg) return null;
     const text = String(opts.text || '').trim();
@@ -2076,17 +3235,23 @@ function recordTurn(state, mapCfgRaw, opts = {}) {
     if (sceneRoom) {
         for (const p of people) if (p.room && p.room === sceneRoom.id) participants.add(p.name);
     }
-    for (const n of Object.keys(charRooms)) {
-        if (n && text.includes(n)) participants.add(n);
+    // 主持模式群像长文会提到所有角色名，不能按「文本出现名字」算在场；在场只由地图上的实际位置决定。
+    if (state.mode !== 'game') {
+        for (const n of Object.keys(charRooms)) {
+            if (n && text.includes(n)) participants.add(n);
+        }
     }
     const input = String(opts.input || '').trim();
+    const sceneId = sceneRoom ? sceneRoom.id : '';
+    const soundSnap = sceneId ? buildRoomSoundSnapshot(cfg, state, sceneId, text) : { mode: detectSpeechMode(text, cfg) || 'normal', roomMask: 0, emitters: [] };
     const turn = {
         key: hashTurn(text),
         preview: normalizeForHash(text).slice(0, 180),
-        room: sceneRoom ? sceneRoom.id : '',
+        room: sceneId,
         roomName: sceneRoom ? sceneRoom.name : '',
         charRooms,
         participants: [...participants],
+        sound: soundSnap,
         ts: Date.now(),
     };
     if (!state.roleplayMemory || typeof state.roleplayMemory !== 'object') state.roleplayMemory = { turns: [] };
@@ -2105,6 +3270,11 @@ module.exports = {
     maskSound,
     filterRoleplayHistory,
     buildContextIsolationBlock,
+    buildSceneView,
+    emittersInRoom,
+    roomMaskInfo,
+    detectSpeechMode,
+    sameRoomSpeechClarity,
     recordTurn,
     detectTargetChar,
 };
@@ -2169,7 +3339,7 @@ const DEFAULTS = {
 - 像 [emote: …]、[widget: …]、[skill_check: …]、[choices: …] 这类场景 / 状态 / 追踪指令不算一拍：在发生变化的地方单独一行或行内写出即可（它们会从正文里被剥掉）。
 </output_format>`,
 
-    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…" location="所在房间"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法；location 可选，填角色当前所在的具体房间 / 地点（如「父母卧室」「浴室」「厨房」），离开或换房间时同步更新，HUD 户型图会把他标到对应房间。写它同时会把该角色标记为在场。角色登场、换位置或心情 / 衣着 / 外观 / 想法变化时使用。
+    trackerTagLinesBase: `- [char: who="角色名" mood="…" outfit="…" look="…" thinks="…" location="所在房间"] —— 角色追踪：更新在场角色的心情（简短）、衣着（穿着状态）、外观 / 身体状态、内心想法；location 可选，填角色当前所在的具体房间 / 地点（如「父母卧室」「浴室」「厨房」），离开或换房间时同步更新，HUD 户型图会把他标到对应房间。**角色在正文里每次跨房间（同回合内从客厅进厨房、又晃回客厅也算）都必须在那句话后紧跟写一条 [char: who="角色名" location="房间名"]，同一回合可写多条，不要只在回合结尾汇总最终位置**——HUD 地图按这些标签记录本回合移动路径。写它同时会把该角色标记为在场。角色登场、换位置或心情 / 衣着 / 外观 / 想法变化时使用。
 - [bond: who="角色名" affection="+5" desire="+8" stage="暧昧" note="…"] —— 关系追踪：好感（0-100）与欲望（0-100）既能写增减量（+5 / -3）也能写绝对值；stage 是关系标签；note 是留给后续回合的简短私密备注。亲密、信任或情欲真正变化时更新，幅度要小而合理（每回合 ±1 到 ±10）。
 - [presence: who="角色名" present="no"] —— 某人离开场景（present="yes" 表示回到场景）。
 - [time: advance="15" weather="小雨" location="客厅"] —— 世界状态：推进剧情内经过的分钟数，和 / 或更新天气、地点。本回合有实际时间流逝就写 advance。
@@ -2177,7 +3347,7 @@ const DEFAULTS = {
 - [emote: who="角色名" mood="happy"] —— 设置该角色的舞台立绘表情（happy 开心、sad 难过、angry 生气、shy 害羞、aroused 动情、surprised 惊讶、thinking 思考、smug 得意、love 倾心、fear 恐惧……）。
 - [whisper: character="角色名" text="…"] —— 只有该角色知道的私下交底。
 - [notes: content="…"] —— 只给叙述者自己看的备注。
-- [bg: …] [sfx: …] [ambient: …] —— 场景提示（背景 / 音效氛围）。`,
+- [bg: …] [sfx: …] [ambient: emitter="tv_living", on=true, volume=0.6] —— 场景提示（背景 / 音效氛围）。同房声源（电视 / 收音机等）打开、关闭或明显调整音量时写 [ambient: emitter="声源id", on=true|false, volume=0~1]；id 见 <perception_map> 的同房声源列表，不写标签程序不会记录声源，同房掩蔽 / 漏字不会生效。`,
 
     // HUD 控件更新标签：从追踪/场景标签里单独拆出来，设置页集中在「HUD 控件」分组里改。
     widgetTagLines: `- [widget: id, value: n] —— 更新某个进度条 / 仪表 / 关系条控件；[widget: id, stat: "名字", value: n] —— 更新数值块（stat_block）里的一项；[widget: id, add: "物品或条目"] / [widget: id, remove: "物品或条目"] —— 背包 / 清单控件增减条目（清单最多保留 5 条）；[widget: id, count: n] —— 计数器控件；[widget: id, running: true, seconds: 60] —— 开始 / 重置倒计时控件，running: false 暂停。
@@ -2626,6 +3796,89 @@ function speakerLinesBlock(state) {
     return custom || P('speakerLines');
 }
 
+function hostDirectorWidget(state) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    return widgets.find(w => w && w.type === 'host_director' && w.enabled !== false) || null;
+}
+
+function hostDirectorIsSupport(cfg, name) {
+    const n = String(name || '').trim();
+    if (!n) return false;
+    if (n === String(cfg.supportHostName || '配角主持').trim()) return true;
+    const list = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+    if (list.includes(n)) return true;
+    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
+    return camps[n] === 'support' || camps[n] === '配角阵营';
+}
+
+// 当前这一拍实际接话的主持人（用于写入消息署名 + 提示词）。
+function currentHostInfo(state) {
+    const widget = hostDirectorWidget(state);
+    if (!widget) return null;
+    const cfg = (widget.config && typeof widget.config === 'object') ? widget.config : {};
+    if (cfg.hostControl === false) return null;
+    const next = String((state.active && state.active.nextSpeaker) || '').trim();
+    const isSupport = hostDirectorIsSupport(cfg, next);
+    const name = String((isSupport ? cfg.supportHostName : cfg.mainHostName) || (isSupport ? '配角主持' : '主主持')).trim();
+    const prompt = String((isSupport ? cfg.supportHostPrompt : cfg.mainHostPrompt) || '').trim();
+    return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim() };
+}
+
+function ownerIsSupport(owner, cfg) {
+    const o = String(owner || '').trim();
+    const support = String(cfg.supportHostName || '配角主持').trim();
+    return o === support || o === '配角主持' || o === '副主持' || o.startsWith('配角');
+}
+
+// 按控件归属过滤：主主持只带自己名下的控件，配角主持只带配角名下的控件；没填归属默认算主主持。
+function hudWidgetsForHost(state) {
+    const widgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+    const info = currentHostInfo(state);
+    if (!info) return widgets;
+    return widgets.filter(w => {
+        if (!w || w.type === 'host_director') return false;
+        const owner = String(w.owner || '').trim();
+        if (!owner) return !info.isSupport;
+        const isSup = ownerIsSupport(owner, info.cfg);
+        return info.isSupport ? isSup : !isSup;
+    });
+}
+
+function hostDirectorBlock(state) {
+    const info = currentHostInfo(state);
+    if (!info) return '';
+    const cfg = info.cfg;
+    const lines = [];
+    lines.push('<host_director>');
+    lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + (info.scope || info.name) + '）' : '（主主持）'}`);
+    if (info.next) lines.push(`上一拍调度指定的下一拍接话 / 行动对象：${info.next}`);
+    if (info.prompt) lines.push(`主持人提示词：\n${info.prompt.slice(0, 3000)}`);
+    const main = String(cfg.mainHostName || '主主持').trim();
+    const support = String(cfg.supportHostName || '配角主持').trim();
+    lines.push(`主持人分工：主主持「${main}」负责主线与大部分剧情；配角主持「${support}」负责配角范围（${info.scope || '未配置'}），只在轮到这些角色接话时由本拍临时获得发言资格。`);
+    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
+    const mainCamp = Object.keys(camps).filter(n => camps[n] === 'main' || camps[n] === '主阵营');
+    const supportCamp = Object.keys(camps).filter(n => camps[n] === 'support' || camps[n] === '配角阵营');
+    if (mainCamp.length || supportCamp.length) {
+        lines.push(`阵营分开（不要混用两边的角色与信息）：主阵营「${main}」：${mainCamp.join('、') || '无'}；配角阵营「${support}」：${supportCamp.join('、') || '无'}。`);
+    }
+    const scopeNames = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+    const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp] : mainCamp)];
+    if (info.isSupport && allowed.length) {
+        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为背景动静或由主持人用旁白略提，不能让他们在本拍开口。`);
+    } else if (!info.isSupport && allowed.length) {
+        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营的角色不归主主持代笔：需要他们出场时只交代位置、动静或已经发生过的结果，不要替他们写大段台词或心理。`);
+    }
+    if (info.next) {
+        lines.push(`【本拍锁定】上一拍指定的接话 / 行动对象是「${info.next}」：本拍正文必须围绕这个角色的台词、动作与神态推进；不要切去写其他角色的台词或心理，更不要把他晾在一边只演别人。`);
+    }
+    lines.push('台词与动作约定：角色自己的台词、动作、神态打包写在同一个台词段里（如 `[角色名] [main] [表情]: 动作/神态 + “台词”`），程序会把这一段归到该角色名下；其余场景叙述、旁白与未归属角色的内容交给主持人。');
+    const nextPrompt = String(cfg.nextPrompt || '').trim() || '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动；回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）。';
+    lines.push(`下一拍调度：\n${nextPrompt.slice(0, 2000)}`);
+    lines.push('</host_director>');
+    return lines.join('\n');
+}
+
 function normalizeHeat(state) {
     const heat = String((state.world && state.world.heat) || '').toLowerCase();
     if (['plain', 'warm', 'adult', 'intense'].includes(heat)) return heat;
@@ -2732,12 +3985,13 @@ function questBlock(state) {
     }).join('\n');
 }
 
-function mapBlock(state) {
+function mapBlock(state, opts = {}) {
     const map = state.active && state.active.map;
     if (!map || !Array.isArray(map.nodes) || !map.nodes.length) return '';
+    const markCurrent = opts.markCurrent !== false;
     return map.nodes.map(n => {
         const links = (n.connections || []).length ? ` ↔ ${(n.connections || []).join('、')}` : '';
-        const cur = map.current && String(map.current).toLowerCase() === String(n.name).toLowerCase() ? ' [当前]' : '';
+        const cur = markCurrent && map.current && String(map.current).toLowerCase() === String(n.name).toLowerCase() ? ' [当前]' : '';
         return `- ${n.name}${cur}${n.type ? ` (${n.type})` : ''}${links}`;
     }).join('\n');
 }
@@ -2778,9 +4032,10 @@ function buildTurnPrompt(state, mode, opts = {}) {
     const w = state.world;
     const viewer = opts && opts.viewer ? String(opts.viewer) : '';
     const chars = charsBlock(state, opts);
-    const widgets = hud.widgetPromptLines(state).join('\n');
+    const hostWidgets = mode === 'game' ? hudWidgetsForHost(state) : ((state.hud && state.hud.widgets) || []);
+    const widgets = hud.widgetPromptLines(Object.assign({}, state, { hud: Object.assign({}, state.hud, { widgets: hostWidgets }) })).join('\n');
     const quests = questBlock(state);
-    const map = mapBlock(state);
+    const map = mapBlock(state, { markCurrent: !viewer });
 
     if (mode === 'roleplay') {
         const parts = [];
@@ -2823,25 +4078,37 @@ function buildTurnPrompt(state, mode, opts = {}) {
     const lines = [];
     lines.push(`<scene_state>`);
     lines.push(`第 ${a.sessionNumber} 场 · 第 ${a.turnNumber} 回合 · 状态：${a.state} · 时间：${stateUtil.formatTime(state)} · 天气：${a.weather}`);
-    lines.push(`地点：${a.location || '未知'}${a.whereYouAre ? ` —— ${a.whereYouAre}` : ''}`);
+    if (viewer) {
+        // 单角色视角：只给当前接话角色知道的场景信息；玩家所在房间、隐藏主线、其他角色私下经历都不能进提示词。
+        const vr = String((opts && opts.viewerRoom) || '').trim();
+        lines.push(`视角：${viewer}${vr ? `（所在：${vr}）` : ''}`);
+        lines.push(`地点：${vr || '未知（以视角角色实际感知为准）'}`);
+    } else {
+        lines.push(`地点：${a.location || '未知'}${a.whereYouAre ? ` —— ${a.whereYouAre}` : ''}`);
+    }
     lines.push(`世界：${w.name || '未命名'} | 类型：${w.genre} | 设定：${w.setting || '未设定'} | 基调：${w.tone} | 难度：${w.difficulty} | 尺度：${heatLabel(normalizeHeat(state))}（${w.rating}）`);
     lines.push(`玩家：${state.playerName}${state.playerIsParty ? '（统御整支队伍）' : ''} | 主持身份：${state.gmMode}${state.gmCharacterName ? `（${state.gmCharacterName}）` : ''}`);
     const roster = state.roster || {};
     if (roster.isGroup && Array.isArray(roster.members) && roster.members.length) {
         lines.push(`聊天类型：群聊（${roster.groupName || '未命名'}） | 登场角色：${roster.members.map(m => m.name).join('、')}`);
     }
-    if (w.overview) lines.push(`世界观总览（既定事实）：\n${w.overview.slice(0, 3000)}`);
-    if (w.storyArc) lines.push(`隐藏的故事主线（不要揭晓）：\n${w.storyArc.slice(0, 2000)}`);
-    if (w.plotTwists && w.plotTwists.length) lines.push(`隐藏的剧情转折（不要揭晓）：\n${w.plotTwists.join('；').slice(0, 1200)}`);
-    if (w.campaignPlan) lines.push(`战役规划：\n${w.campaignPlan.slice(0, 1500)}`);
-    if (w.openingSituation) lines.push(`开局情境：${String(w.openingSituation).slice(0, 500)}`);
-    if (w.encounterPrinciples && w.encounterPrinciples.length) lines.push(`遭遇原则：${w.encounterPrinciples.join('；').slice(0, 600)}`);
-    if (w.factions && w.factions.length) lines.push(`隐藏派系（不要揭晓秘密）：\n${w.factions.map(f => `- ${f.name}${f.description ? `：${f.description}` : ''}`).join('\n').slice(0, 1500)}`);
-    if (w.partyArcs && w.partyArcs.length) lines.push(`隐藏的队伍角色线（不要揭晓；让它们随剧情浮现）：\n${w.partyArcs.map(a2 => `- ${a2.name}：${a2.arc}${a2.goal ? `（目标：${a2.goal}）` : ''}`).join('\n').slice(0, 2000)}`);
-    if (w.characterCards && w.characterCards.length) lines.push(`队伍 / 玩家角色卡：\n${w.characterCards.map(c => `- ${c.name}${c.class ? ` [${c.class}]` : ''}${c.shortDescription ? `：${c.shortDescription}` : ''}${c.extra && c.extra.voice ? `｜口吻：${c.extra.voice}` : ''}${c.extra && c.extra.personalStake ? `｜牵挂：${c.extra.personalStake}` : ''}`).join('\n').slice(0, 2000)}`);
+    if (!viewer) {
+        if (w.overview) lines.push(`世界观总览（既定事实）：\n${w.overview.slice(0, 3000)}`);
+        if (w.storyArc) lines.push(`隐藏的故事主线（不要揭晓）：\n${w.storyArc.slice(0, 2000)}`);
+        if (w.plotTwists && w.plotTwists.length) lines.push(`隐藏的剧情转折（不要揭晓）：\n${w.plotTwists.join('；').slice(0, 1200)}`);
+        if (w.campaignPlan) lines.push(`战役规划：\n${w.campaignPlan.slice(0, 1500)}`);
+        if (w.openingSituation) lines.push(`开局情境：${String(w.openingSituation).slice(0, 500)}`);
+        if (w.encounterPrinciples && w.encounterPrinciples.length) lines.push(`遭遇原则：${w.encounterPrinciples.join('；').slice(0, 600)}`);
+        if (w.factions && w.factions.length) lines.push(`隐藏派系（不要揭晓秘密）：\n${w.factions.map(f => `- ${f.name}${f.description ? `：${f.description}` : ''}`).join('\n').slice(0, 1500)}`);
+        if (w.partyArcs && w.partyArcs.length) lines.push(`隐藏的队伍角色线（不要揭晓；让它们随剧情浮现）：\n${w.partyArcs.map(a2 => `- ${a2.name}：${a2.arc}${a2.goal ? `（目标：${a2.goal}）` : ''}`).join('\n').slice(0, 2000)}`);
+    }
+    if (w.characterCards && w.characterCards.length) {
+        const cards = viewer ? w.characterCards.filter(c => c && c.name === viewer) : w.characterCards;
+        if (cards.length) lines.push(`队伍 / 玩家角色卡：\n${cards.map(c => `- ${c.name}${c.class ? ` [${c.class}]` : ''}${c.shortDescription ? `：${c.shortDescription}` : ''}${c.extra && c.extra.voice ? `｜口吻：${c.extra.voice}` : ''}${c.extra && c.extra.personalStake ? `｜牵挂：${c.extra.personalStake}` : ''}`).join('\n').slice(0, 2000)}`);
+    }
     if (chars) lines.push(`在场角色（追踪）：\n${chars}`);
-    if (quests) lines.push(`任务：\n${quests}`);
-    if (map) lines.push(`地图（已标出当前位置）：\n${map}`);
+    if (quests && !viewer && !opts.hideQuests) lines.push(`任务：\n${quests}`);
+    if (map) lines.push(`地图${viewer ? '（户型布局）' : '（已标出当前位置）'}：\n${map}`);
     if (widgets) lines.push(`HUD 控件：\n${widgets}`);
     const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
     if (ruleEventsBlock) lines.push(ruleEventsBlock);
@@ -2857,18 +4124,26 @@ function buildTurnPrompt(state, mode, opts = {}) {
         if (Object.keys(state.coins || {}).length) lines.push(`钱币：${JSON.stringify(state.coins)}`);
     }
     if (state.clocks.length) lines.push(`进度时钟：${state.clocks.map(c => `${c.name} ${c.now}/${c.size}${c.failure ? `（失败：${c.failure}）` : ''}`).join('；')}`);
-    if (w.npcs.length) lines.push(`已知 NPC：${w.npcs.map(n => `${n.name}${n.reputation != null ? `（声望 ${n.reputation}）` : ''}${n.notes ? `：${n.notes}` : ''}`).join('；').slice(0, 2000)}`);
+    if (w.npcs.length) {
+        lines.push(`已知 NPC：${w.npcs.map(n => `${n.name}${n.reputation != null ? `（声望 ${n.reputation}）` : ''}${!viewer && n.notes ? `：${n.notes}` : ''}`).join('；').slice(0, 2000)}`);
+    }
     if (a.combat) lines.push(`战斗中：第 ${a.combat.round || 1} 轮${a.combat.enemies ? ` | 敌人：${a.combat.enemies.join('、')}` : ''}`);
-    if (a.perceptionHints) lines.push(`感知：${a.perceptionHints}`);
-    if (a.encounterHint) lines.push(`遭遇提示：${a.encounterHint}`);
-    const whispers2 = (state.journal && state.journal.whispers) || [];
+    if (!viewer && a.perceptionHints) lines.push(`感知：${a.perceptionHints}`);
+    if (!viewer && a.encounterHint) lines.push(`遭遇提示：${a.encounterHint}`);
+    const whispers2 = ((state.journal && state.journal.whispers) || []).filter(x => x && (!viewer || x.target === viewer || x.from === viewer));
     if (whispers2.length) lines.push(`私下低语（只有被点名的对象知道）：\n${whispers2.slice(-6).map(x => `- → ${x.target}: ${String(x.text || '').slice(0, 200)}`).join('\n')}`);
-    if (state.sessionSummaries.length) {
+    if (!viewer && state.sessionSummaries.length) {
         const last = state.sessionSummaries[state.sessionSummaries.length - 1];
         lines.push(`上一场摘要：\n${String(last.summary || '').slice(0, 2000)}`);
     }
+    const hostBlock = hostDirectorBlock(state);
+    if (hostBlock) lines.push(hostBlock);
     lines.push('</scene_state>');
-    if (a.openingPending) {
+    if (viewer) {
+        const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
+        if (perceptionBlock) lines.push(perceptionBlock);
+    }
+    if (a.openingPending && !viewer) {
         const openingSituation = w.openingSituation
             ? `从开局情境出发：${String(w.openingSituation).slice(0, 500)}\n`
             : '';
@@ -2886,17 +4161,21 @@ function heatLabel(heat) {
     return { plain: '清淡', warm: '暧昧', adult: '成人向', intense: '浓烈' }[heat] || heat;
 }
 
-function buildDirectorInjection(state) {
+function buildDirectorInjection(state, opts = {}) {
     const parts = [];
     const push = state.director.pushStory;
     if (push) parts.push(push.style === 'random' ? P('directorPushRandom') : P('directorPushNatural'));
+    // 单角色视角回合不再下发秘密主线，避免模型把主持层的隐藏真相当成角色已知信息。
     const plot = state.director.secretPlot;
-    if (plot.enabled && plot.arc) parts.push(`[导演 · 秘密主线 · 隐藏] ${plot.arc.slice(0, 1200)}`);
+    if (!opts.viewer && plot.enabled && plot.arc) parts.push(`[导演 · 秘密主线 · 隐藏] ${plot.arc.slice(0, 1200)}`);
     return parts.join('\n');
 }
 
 module.exports = {
     speakerLinesBlock,
+    currentHostInfo,
+    hudWidgetsForHost,
+    hostDirectorBlock,
     normalizeHeat,
     ratingBlock,
     trackerTagLines,
@@ -3092,6 +4371,16 @@ function readWidgetField(widget, field, state) {
         const name = f.slice(6);
         const st = (widget.stats || []).find(s => s && norm(s.name) === norm(name));
         return st ? finiteNum(st.value) : null;
+    }
+    // 自定义控件：数值字段可以在顶层（后端 normalize 会把 config 合并上来），也可以在 widget.config 里用点路径读
+    if (widget.custom) {
+        const direct = widget[f] != null ? widget[f] : (widget.config && typeof widget.config === 'object' ? widget.config[f] : null);
+        if (direct != null) return finiteNum(direct);
+        if (f.includes('.')) {
+            let cur = widget.config;
+            for (const part of f.split('.')) { cur = cur && typeof cur === 'object' ? cur[part] : null; }
+            if (cur != null) return finiteNum(cur);
+        }
     }
     return finiteNum(widget[f]);
 }
@@ -3476,6 +4765,8 @@ function thrOpLabel(op) {
 // - mapTriggers（地图事件）：条件满足只在地图上执行动作（移动 / 到门缝窥视 / 改控件），不调用模型
 // - sendTriggers（发送触发）：条件满足才生成发给模型的提示词事件（扮演模式可自动续写；主持模式下一轮注入）
 function thresholdField(widget, t) {
+    // 自定义控件：按规则里写的字段名（留空=value）读取，数值可在顶层或 config 里
+    if (widget && widget.custom) return String(t && t.field || 'value').trim() || 'value';
     // 行为类别来自控件规格（engine/widget-spec.js），不再手写控件类型清单
     const kind = widgetKind(widget && widget.type);
     if (kind === 'counter') return 'count';
@@ -4856,6 +6147,7 @@ function defaultState(chatId) {
             encounterHint: '',
             combat: null,
             openingPending: false,
+            nextSpeaker: '',
             map: { nodes: [], edges: [], current: '' },
             dungeonMap: null,
         },
@@ -4870,6 +6162,10 @@ function defaultState(chatId) {
         coins: {},
         journal: { quests: [], entries: [], playerNotes: [], whispers: [] },
         hud: { widgets: [], trackers: {}, chars: [], persona: { name: '', status: '', mood: '', outfit: '', note: '' } },
+        // 同房声源（电视等）运行时状态：{ emitters: { tv_living: { on, volume } } }；随存档保存 / 快照回退
+        soundState: { emitters: {} },
+        // 本回合角色移动轨迹（由正文 + [char] 位置推断，地图用来展示同回合内的进出路径）
+        turnMoves: [],
         // 主持模式默认轻量：不查属性面板，但主持人遇到有风险/不确定的行动时会主动叫骰（d20 对 DC，见 lightDice）。
         diceEnabled: false,
         // 轻量主持下的主动掷骰（无属性表，纯 d20 对 DC）——默认开；关了就是纯叙事不掷骰。
@@ -4946,6 +6242,10 @@ function loadState(chatId) {
         merged.director = Object.assign(base.director, raw.director || {});
         merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
         merged.stage = Object.assign(base.stage, raw.stage || {});
+        // NTR 情景插件并入主持 + 地图系统：旧存档里的 NTR 控件自动升级到 v2 配置（不再使用 localStorage 独立状态）
+        try {
+            if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
+        } catch (_) { /* ignore */ }
         merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
         if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
@@ -5323,6 +6623,7 @@ const dice = require('./dice');
 const hud = require('./hud');
 const rulesets = require('./rulesets');
 const stateUtil = require('./state');
+const ntr = require('./ntr');
 
 // 模型偶尔会把标签写成全角符号（例如 [choices: "A"|"B"］、【dice：1d20】），
 // 所以开括号兼容 [ 和【、冒号兼容 : 和 ：、闭括号兼容 ] ］ 和 】。标签名仍要求小写英文，不会误伤正文里的【注：…】。
@@ -5330,10 +6631,12 @@ const TAG_RE = /[[【]([a-z_]+)\s*[:：]\s*([^\]］】]*?)\s*[\]］】]/gi;
 const PLACEHOLDER_RE = /\[\[roll\s*[:：]\s*([^\]］]+)\s*[\]］]{2}/gi;
 const KNOWN_TAGS = new Set([
     'skill_check', 'dice', 'roll', 'sheet', 'inventory', 'state', 'reputation', 'party_change',
-    'map_update', 'map_move', 'clock', 'choices', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
+    'map_update', 'map_move', 'clock', 'choices', 'next', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
     'widget', 'whisper', 'notes', 'illustrate', 'html', 'interrupt', 'emote', 'combat', 'document',
     // 色色向追踪 / 世界状态（对齐 Marinara 的 World State / Character Tracker / Relationship Tracker / Quest Tracker）
     'char', 'bond', 'presence', 'time', 'quest',
+    // NTR 情景插件：只更新该 HUD 控件 config 里的阶段 / 数值（记录与位置统一走酒馆历史与 [char]）
+    'ntr',
 ]);
 
 function parseParams(raw) {
@@ -5740,6 +7043,19 @@ function executeTag(state, name, raw, execCtx, result) {
             }
             return {};
         }
+        case 'next': {
+            const who = String(raw || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/^(?:角色|next)\s*[:：]\s*/i, '').trim().slice(0, 60);
+            if (who) {
+                if (state.active) state.active.nextSpeaker = who;
+                const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+                const hw = widgets.find(w => w && w.type === 'host_director');
+                if (hw) { hw.config = Object.assign({}, hw.config || {}, { lastNext: who }); }
+                result.nextSpeaker = who;
+                result.cards.push(makeCard('next', '下一拍', who));
+                addLog(state, 'next', `下一拍接话：${who}`);
+            }
+            return {};
+        }
         case 'qte': {
             const parts = String(p._raw || raw).split(/,\s*timer\s*:/i);
             const actions = parseAlternatives(parts[0]);
@@ -5754,6 +7070,18 @@ function executeTag(state, name, raw, execCtx, result) {
         case 'session_end': {
             result.effects.push({ type: 'session_end', reason: String(p.reason || '').slice(0, 200) });
             result.cards.push(makeCard('session', '场次结束', p.reason || '本场结束'));
+            return {};
+        }
+        case 'ntr': {
+            const res = ntr.applyTag(state, raw);
+            if (!res.ok) {
+                result.errors.push(res.reason);
+                addLog(state, 'refused', `[ntr] ${res.reason}`);
+                return {};
+            }
+            result.cards.push(makeCard('ntr', 'NTR 情景', res.text, { id: res.widget.id }));
+            addLog(state, 'ntr', res.text);
+            result.effects.push({ type: 'widget', id: res.widget.id, widget: res.widget });
             return {};
         }
         case 'widget': {
@@ -5860,8 +7188,30 @@ function executeTag(state, name, raw, execCtx, result) {
         case 'bg':
         case 'sfx':
         case 'ambient': {
-            result.scene[tag] = String(p._raw || raw || '').slice(0, 300);
+            const rawText = String(p._raw != null ? p._raw : (raw || ''))
+                .replace(/(?:emitter|id|source)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,，]+)/gi, '')
+                .replace(/on\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,，]+)/gi, '')
+                .replace(/volume\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,，]+)/gi, '')
+                .replace(/^[\s,，]+|[\s,，]+$/g, '');
+            result.scene[tag] = String(rawText || raw || '').slice(0, 300);
             result.effects.push({ type: 'scene', channel: tag, value: result.scene[tag] });
+            // 同房声源开关：[ambient: emitter="tv_living", on=true, volume=0.7]（也兼容 id= / source=、不带引号）
+            const src = String(raw || '');
+            const idM = /(?:emitter|id|source)\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_\-]+))/i.exec(src);
+            const id = String((p.emitter || p.id || p.source || (idM && (idM[1] || idM[2] || idM[3])) || '')).trim();
+            if (id) {
+                const onM = /on\s*=\s*(true|false|on|off|开|关)/i.exec(src);
+                const volM = /volume\s*=\s*(?:"([0-9.]+)"|'([0-9.]+)'|([0-9.]+))/i.exec(src);
+                if (!state.soundState || typeof state.soundState !== 'object') state.soundState = {};
+                if (!state.soundState.emitters || typeof state.soundState.emitters !== 'object') state.soundState.emitters = {};
+                const cur = (state.soundState.emitters[id] && typeof state.soundState.emitters[id] === 'object') ? state.soundState.emitters[id] : {};
+                const onRaw = p.on || (onM && onM[1]);
+                if (onRaw != null) cur.on = /^(true|on|开|1)$/i.test(String(onRaw).trim());
+                const volRaw = p.volume != null ? p.volume : (volM && (volM[1] || volM[2] || volM[3]));
+                if (volRaw != null && Number.isFinite(Number(volRaw))) cur.volume = Math.max(0, Math.min(1, Number(volRaw)));
+                state.soundState.emitters[id] = cur;
+                result.effects.push({ type: 'sound', emitter: id, on: cur.on, volume: cur.volume });
+            }
             return {};
         }
         case 'whisper': {
@@ -5950,7 +7300,7 @@ function setSpriteExpression(state, who, mood, result) {
 // 这些整行必须原样保留（先换成占位符再处理指令标签），否则 [whisper: 林凡] 会被当成 [whisper: …] 指令吃掉。
 // 说话人名字也兼容不带方括号 / 包着 Markdown 粗体的写法（模型经常写成 `王秀兰 [main] [smug]: …`），
 // 否则这条台词会被当成普通旁白，[main] [smug] 就会裸露到聊天正文里。
-const SPEAKER_LINE_RE = /^\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]|([^\s\[\]［］【】:：]{1,24}))\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+const SPEAKER_LINE_RE = /^\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]|([^\s\[\]［］【】:：]{1,24}))\s*(?:[:：]\s*)?[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
 
 // 聊天正文里不显示英文表情名，翻成中文放在名字后的括号里
 const SPEAKER_EXPR_ZH = {
@@ -6117,6 +7467,8 @@ function processTurn(state, text, options = {}) {
     }
     state.active.turnNumber = (Number(state.active.turnNumber) || 0) + 1;
     state.active.playerMoved = false;
+    // [next:] 只授权下一拍：本回合回复没再指定就清空，下一拍回到主主持。
+    if (!result.nextSpeaker && state.active) state.active.nextSpeaker = '';
     if (state.director && state.director.pushStory) {
         state.director.pushStory = null;
         addLog(state, 'director', '已消耗一次「推动剧情」');
@@ -6222,6 +7574,7 @@ module.exports = {
             "label": "📊 数值块（一行行名字 + 数值，如 好感 50 / 欲望 30）",
             "prompt": "记录角色核心数值（好感 / 欲望 / 状态等）：剧情里关系或状态发生变化时，用控件的更新指令写回新值，并在叙事里表现出数值变化带来的态度差异。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "stats": [
                     {
@@ -6241,6 +7594,7 @@ module.exports = {
             "label": "▰ 进度条（当前值 / 上限）",
             "prompt": "核心进度条：剧情里的行动与后果会推进或拖慢它；接近上限 / 下限时在叙事里写出相应的机会或压力。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "value": 50,
                 "max": 100,
@@ -6257,6 +7611,7 @@ module.exports = {
             "label": "⚠️ 仪表（带危险线，如 风险值）",
             "prompt": "风险 / 状态仪表：每次冒险举动或环境变化后增减数值；接近或越过危险线时本回合必须写出迫近的危机或失控感。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "value": 10,
                 "max": 100,
@@ -6273,6 +7628,7 @@ module.exports = {
             "label": "💗 关系条（带阶段里程碑）",
             "prompt": "关系进度条：按互动增减数值；跨过里程碑阶段时让角色态度发生对应的变化，并在描写里体现出来。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "value": 50,
                 "max": 100,
@@ -6302,6 +7658,7 @@ module.exports = {
             "label": "🔢 计数器（单个数字）",
             "prompt": "计数器：记录某件可数的事（次数 / 剩余份额等）；每次发生就用控件指令加一或减一，并让剧情反映数量变化。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "count": 0
             },
@@ -6315,6 +7672,7 @@ module.exports = {
             "label": "⏳ 倒计时（可每秒自动走）",
             "prompt": "倒计时：用控件指令开始 / 重置倒计时；归零立刻演对应的后果并决定停下还是重新计时；未归零前用叙事维持紧迫感。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "seconds": 60,
                 "running": false
@@ -6329,6 +7687,7 @@ module.exports = {
             "label": "📝 清单（多行条目）",
             "prompt": "线索 / 条目清单：发现新内容时添加简短条目，失效或解决后删除；最多保留 5 条，优先换掉已经用完的旧条目。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "items": []
             },
@@ -6342,6 +7701,7 @@ module.exports = {
             "label": "🎒 背包（格子 + 分类 + 物品）",
             "prompt": "背包：角色获得、丢失或消耗物品时用控件指令增删；物品要在剧情里实际可用、可丢失。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "slots": 8,
                 "categories": [],
@@ -6356,6 +7716,7 @@ module.exports = {
             "label": "🏠 HUD 家庭户型图（半景：房间 / 遮挡 / 漏字听感 / 随时插入剧情）",
             "prompt": "用 [char: who=\"角色名\", location=\"房间名\"] 标出其他角色所在的房间；用 [time: location=\"房间名\"] 切换玩家当前所在地点（房间名用户型图里的名字，如 客厅 / 父母卧室 / 我的卧室 / 浴室 / 厕所 / 厨房 / 阳台 / 走廊）。每回合人物进出、躲藏、换房间时都要如实更新位置；半景房间（门缝 / 磨砂 / 半开 / 半帘）只写在场角色能听到或看到的细节，听不清的声音用省略和模糊感表现。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "HUD 家庭户型图",
                 "icon": "🏠",
@@ -6371,6 +7732,7 @@ module.exports = {
             "label": "🗺 节点地图（当前区域地点节点与连线，可拖到任意位置）",
             "prompt": "用 [map_update: new_location=\"地点名\", connected_to=\"相邻地点\", node_emoji=\"📍\", description=\"一句话\"] 更新/补全当前区域的节点地图（最多 6 个节点，名字尽量短）；玩家移动到新地点时在旁白里写清地点，并把新发现的地点连到已有节点上。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "节点地图",
                 "icon": "🗺",
@@ -6385,6 +7747,7 @@ module.exports = {
             "label": "⚡ 事件规则（阈值触发器：值到阈值 → 选目标 → 移动/窥视/改控件/旁白）",
             "prompt": "事件规则由程序按配置自动执行（值到阈值 → 选目标 → 做动作），不需要用 [widget] 更新这个控件。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "事件规则（阈值触发）",
                 "icon": "⚡",
@@ -6403,6 +7766,7 @@ module.exports = {
             "label": "🎎 双人姿势（简易 2D 小人舞台：本地 Canvas 绘制，不加载模型）",
             "prompt": "简易双人姿势舞台：只展示两人当前姿势，由玩家在控件里手动切换，不需要用提示词更新。",
             "pinned": true,
+            "custom": false,
             "defaults": {
                 "label": "双人姿势",
                 "icon": "🎎",
@@ -6422,6 +7786,7 @@ module.exports = {
             "label": "🕒 多角色作息 · 动静调度台（24h 时间轴 / 角色轨 / 房间·动作·动静·门状态 / 地图同步 / 阈值触发）",
             "prompt": "【多角色作息 · 动静调度台】\n以下内容由程序计算，是当前场景的硬事实，不要自行改时间、改位置或补写不存在的日程。\n\n当前时间：{{time}}\n回合推进：{{step}}\n当前动静：{{noise}}\n当前在场：{{present}}\n\n角色作息快照：\n{{char_schedules}}\n\n即将触发：\n{{upcoming_events}}\n\n当前位置 / 日程偏差：\n{{deviations}}\n\n写作要求：\n1. 当前时段正在发生的事必须体现在正文里：角色在应在的位置做对应的事；到了切换时间再出场、离场或换房间，不要无故瞬移。\n2. 角色可以临时改变计划，但必须写出原因；改动后的安排视为新的作息，不要嘴上说去厨房、下一段人还在卧室。\n3. 还没到时间的未来日程属于幕后安排，不要提前剧透；只有角色主动说出来或剧情明确揭示时才能让玩家知道。\n4. 动静值和门状态会影响角色听见什么：听不到的角色不能对相关内容作出反应，不能把隔壁的动静当成自己看见的。\n5. 实际位置和日程冲突时，按“偏差”里给出的原因演，不要当作没发生。\n6. 只写剧情正文和角色对话，不要输出时间轴 JSON、控件字段或系统说明。",
             "pinned": false,
+            "custom": false,
             "defaults": {
                 "label": "多角色作息 · 动静调度台",
                 "icon": "🕒",
@@ -6451,6 +7816,74 @@ module.exports = {
                         "prompt": "【作息调度台 · 动静阈值】{{widgetLabel}} 的当前动静峰值到了 {{value}}（阈值 {{threshold}}）。本轮必须让附近角色对这个动静做出与位置相符的反应：听见的人可以停下手里的动作、皱眉、朝声源看或问一句；隔着关门的角色只能觉得「隐约有声音」，不能知道具体发生了什么。"
                     }
                 ]
+            }
+        },
+        {
+            "type": "hub",
+            "kind": "custom",
+            "order": 140,
+            "icon": "💬",
+            "label": "💬 秘语 Hub（亲密档案 / 情景卡 / 意图短语 / 高光回顾）",
+            "prompt": "秘语 Hub 控件：维护角色亲密档案 / 情景卡 / 意图短语 / 高光回顾，并按可编辑的档案协议让模型在回复末尾回报阶段与数值变化。控件存在即启用；详细协议与开关在控件的编辑框里改。",
+            "pinned": false,
+            "custom": true,
+            "defaults": {
+                "label": "秘语 Hub",
+                "icon": "💬",
+                "position": "hud_right",
+                "accent": "#f472b6",
+                "prompt": "秘语 Hub 控件：维护角色亲密档案 / 情景卡 / 意图短语 / 高光回顾，并按可编辑的档案协议让模型在回复末尾回报阶段与数值变化。控件存在即启用；详细协议与开关在控件的编辑框里改。",
+                "custom": true,
+                "kind": "custom",
+                "config": {}
+            }
+        },
+        {
+            "type": "host_director",
+            "kind": "custom",
+            "order": 145,
+            "icon": "🎬",
+            "label": "🎬 下一拍调度（多主持人 / 谁接话）",
+            "prompt": "下一拍调度控件：记录主主持与配角主持，并让模型结合当前剧情与插件信息判断下一拍由谁接话 / 哪个角色行动。存在即启用，可在控件编辑框里开关主持控制与修改提示词。",
+            "pinned": false,
+            "custom": true,
+            "defaults": {
+                "label": "下一拍调度",
+                "icon": "🎬",
+                "position": "hud_left",
+                "accent": "#f59e0b",
+                "prompt": "下一拍调度控件：记录主主持与配角主持，并让模型结合当前剧情与插件信息判断下一拍由谁接话 / 哪个角色行动。存在即启用，可在控件编辑框里开关主持控制与修改提示词。",
+                "custom": true,
+                "kind": "custom",
+                "config": {
+                    "hostControl": true,
+                    "mainHostName": "主主持",
+                    "mainHostPrompt": "",
+                    "supportHostName": "配角主持",
+                    "supportHostPrompt": "",
+                    "supportScope": "",
+                    "nextPrompt": "结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。"
+                }
+            }
+        },
+        {
+            "type": "ntr_sim",
+            "kind": "custom",
+            "order": 150,
+            "icon": "👁",
+            "label": "👁 NTR 模拟（视角记录 / 声音传播 / 遮挡地图 / 上下文检查器）",
+            "prompt": "NTR 模拟控件：按当前视角过滤发给模型的历史（听清 / 漏字 / 只听到动静 / 完全没感知），注入可编辑的前置规则，并在模型回复后解析结构化标签更新记录、声音传播、忍耐 / 克制 / 起疑与遮挡地图舞台。控件存在即启用；详细规则与阈值在控件的编辑框里改。",
+            "pinned": false,
+            "custom": true,
+            "defaults": {
+                "label": "NTR 模拟",
+                "icon": "👁",
+                "position": "hud_right",
+                "accent": "#a855f7",
+                "prompt": "NTR 模拟控件：按当前视角过滤发给模型的历史（听清 / 漏字 / 只听到动静 / 完全没感知），注入可编辑的前置规则，并在模型回复后解析结构化标签更新记录、声音传播、忍耐 / 克制 / 起疑与遮挡地图舞台。控件存在即启用；详细规则与阈值在控件的编辑框里改。",
+                "custom": true,
+                "kind": "custom",
+                "config": {}
             }
         }
     ]
@@ -7431,6 +8864,28 @@ function registerSessionRoutes(router) {
         if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
         const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
         const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        // 旧页面缓存可能带着很久以前的控件列表回来保存（host_director 还是初始的空配置）。
+        // 如果它提交的主持人配置是「全空 + 关掉主持控制」而服务端已有有效配置，保留服务端配置，避免旧缓存把主/副主持覆盖没。
+        const oldHost = before.find(w => w && w.type === 'host_director');
+        const oldCfg = oldHost && oldHost.config && typeof oldHost.config === 'object' ? oldHost.config : {};
+        const oldHasHost = !!(oldCfg.mainHostName || oldCfg.supportHostName || oldCfg.mainHostPrompt || oldCfg.supportHostPrompt || (oldCfg.charCamps && Object.keys(oldCfg.charCamps).length));
+        const hostIdx = next.findIndex(w => w && w.type === 'host_director');
+        if (oldHost && hostIdx < 0) {
+            next.push(hud.normalizeWidget(Object.assign({}, oldHost), next.length));
+            stateUtil.addLog(state, 'widget', '旧页面提交的控件列表缺少主持人控件，已保留现有主持人配置');
+        } else if (oldHasHost && hostIdx >= 0) {
+            const inc = next[hostIdx];
+            const ic = inc.config && typeof inc.config === 'object' ? inc.config : {};
+            const incHasHost = !!(ic.mainHostName || ic.supportHostName || ic.mainHostPrompt || ic.supportHostPrompt || (ic.charCamps && Object.keys(ic.charCamps).length));
+            if (!incHasHost && ic.hostControl === false) {
+                const keep = Object.assign({}, inc, {
+                    config: JSON.parse(JSON.stringify(oldCfg)),
+                    owner: inc.owner || oldHost.owner || '',
+                });
+                next[hostIdx] = hud.normalizeWidget(keep, hostIdx);
+                stateUtil.addLog(state, 'widget', '已忽略旧页面提交的空主持人配置，保留现有主/副主持设置');
+            }
+        }
         const fired = hud.expiredTimersBetween(before, next);
         state.hud.widgets = next;
         if (fired.length) {
@@ -7585,6 +9040,7 @@ const rulesets = require('../engine/rulesets');
 const tags = require('../engine/tags');
 const prompts = require('../engine/prompts');
 const perception = require('../engine/perception');
+const movement = require('../engine/movement');
 const ruleEngine = require('../engine/ruleEngine');
 const scheduleEngine = require('../engine/schedule');
 const { settingsLine, modeLabel } = require('../engine/report');
@@ -7602,6 +9058,86 @@ function registerTurnRoutes(router) {
             turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode, { homeMapConfig: mapCfg }) : '',
             director: (part === 'both' || part === 'director') ? prompts.buildDirectorInjection(state) : '',
         });
+    }));
+
+    // 手动切换下一拍由谁主持 / 锁定哪个接话角色（下一拍调度控件上的下拉框调用）
+    router.post('/host/next', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+        const hw = widgets.find(w => w && w.type === 'host_director' && w.enabled !== false);
+        if (!hw) { res.json({ ok: false, error: '当前会话没有下一拍调度控件' }); return; }
+        const raw = String((req.body && req.body.nextSpeaker) || '').trim().slice(0, 60);
+        const cfg = (hw.config && typeof hw.config === 'object') ? hw.config : {};
+        const known = new Set();
+        for (const m of ((state.roster && state.roster.members) || [])) if (m && m.name) known.add(String(m.name));
+        for (const c of ((state.hud && state.hud.chars) || [])) if (c && c.name) known.add(String(c.name));
+        for (const n of String(cfg.supportScope || '').split(/[,，、\s]+/)) if (n.trim()) known.add(n.trim());
+        for (const n of Object.keys((cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {})) known.add(n);
+        if (raw && !known.has(raw)) { res.json({ ok: false, error: `下一拍角色「${raw}」不在当前登场角色里` }); return; }
+        if (!state.active || typeof state.active !== 'object') state.active = {};
+        state.active.nextSpeaker = raw;
+        if (raw) hw.config = Object.assign({}, cfg, { lastNext: raw });
+        const hostInfo = prompts.currentHostInfo(state);
+        const hostName = hostInfo ? hostInfo.name : '主主持';
+        stateUtil.addLog(state, 'host', raw ? `手动切换下一拍：${hostName}（接话 ${raw}）` : `手动切换下一拍：${hostName}（不锁定角色）`);
+        stateUtil.saveState(state);
+        logEvent(`下一拍主持手动切换 → ${hostName}${raw ? `（接话：${raw}）` : '（不锁定角色）'}`);
+        res.json({ ok: true, nextSpeaker: raw, hostName, state: publicSummary(state) });
+    }));
+
+    // NTR 情景面板的记录投影：直接复用地图感知 / 当前接话视角过滤酒馆历史（只读预览，不另存账本）
+    router.post('/ntr/view', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages.slice(-40) : [];
+        const requestedRaw = req.body && req.body.viewer;
+        const requested = typeof requestedRaw === 'string' ? requestedRaw.trim() : '';
+        const next = String((state.active && state.active.nextSpeaker) || '').trim();
+        const viewer = requested === '__all__' ? '' : ((requested && requested !== '__auto__') ? requested : next);
+        const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+        const mapW = widgets.find(w => w && w.type === 'homemap');
+        const mapCfg = (req.body && req.body.homeMapConfig) || (mapW && mapW.homeMapConfig) || '';
+        let filtered = { history: messages, meta: null, viewer };
+        try {
+            filtered = perception.filterRoleplayHistory(state, messages, mapCfg, {
+                allowGame: true,
+                viewer,
+                narratorMode: !viewer,
+                ignoreGroupNudge: true,
+            });
+        } catch (err) {
+            logEvent(`NTR 记录投影失败：${err && err.message ? err.message : err}`);
+        }
+        let scene = null;
+        try {
+            scene = perception.buildSceneView(state, mapCfg, {
+                viewer: filtered.viewer || viewer,
+                messages,
+            });
+        } catch (err) {
+            logEvent(`NTR 同房舞台计算失败：${err && err.message ? err.message : err}`);
+        }
+        res.json({ ok: true, viewer: filtered.viewer || viewer, history: filtered.history || messages, meta: filtered.meta || null, scene });
+    }));
+
+    // 同房声源（电视等）运行时开关 / 音量：写入 state.soundState，参与回合快照回退
+    router.post('/ntr/sound', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const id = String((req.body && req.body.emitter) || '').trim().slice(0, 40);
+        if (!id) { res.status(400).json({ ok: false, error: '缺少声源 id' }); return; }
+        if (!state.soundState || typeof state.soundState !== 'object') state.soundState = {};
+        if (!state.soundState.emitters || typeof state.soundState.emitters !== 'object') state.soundState.emitters = {};
+        const cur = state.soundState.emitters[id] && typeof state.soundState.emitters[id] === 'object' ? state.soundState.emitters[id] : {};
+        if (req.body && req.body.on !== undefined) cur.on = !!req.body.on;
+        if (req.body && req.body.volume !== undefined && Number.isFinite(Number(req.body.volume))) {
+            cur.volume = Math.max(0, Math.min(1, Number(req.body.volume)));
+        }
+        state.soundState.emitters[id] = cur;
+        stateUtil.saveState(state);
+        logEvent(`同房声源 → ${id} ${cur.on === false ? '关' : '开'}${cur.volume != null ? `（音量 ${Math.round(Number(cur.volume) * 100)}%）` : ''}`);
+        res.json({ ok: true, emitter: id, soundState: state.soundState });
     }));
 
     router.post('/turn/prepare', guard((req, res) => {
@@ -7624,16 +9160,32 @@ function registerTurnRoutes(router) {
         let historyOut;
         let ctxMeta = null;
         let viewer = '';
-        // 扮演模式：按「当前生成角色 / 在场角色能否听到」过滤历史对话（听不清漏字、听不到留空）。
-        if (mode === 'roleplay' && rawHistory) {
+        // 扮演模式，或主持模式且地图声音感知开启（mapSound）：按「当前生成角色 / 在场角色能否听到」处理历史对话（听不清漏字、听不到留空）。
+        const mapSound = !!(mode === 'game' && req.body && req.body.mapSound);
+        if ((mode === 'roleplay' || mapSound) && rawHistory) {
             try {
-                const quietMode = !!(req.body && req.body.quietMode);
-                // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
-                // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
-                const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
-                historyOut = filtered.history;
-                ctxMeta = filtered.meta;
-                viewer = filtered.viewer || '';
+                if (mapSound) {
+                    // 主持模式 + 地图声音：本拍由 active.nextSpeaker 决定按谁的听觉裁剪历史；
+                    // 若它不在角色名单里（例如纯旁白回合），则保留完整历史，只给在场角色算「没听清/没听到」例外。
+                    const nextSpeaker = String((state.active && state.active.nextSpeaker) || '').trim();
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, {
+                        allowGame: true,
+                        viewer: nextSpeaker,
+                        narratorMode: true,
+                        ignoreGroupNudge: true,
+                    });
+                    historyOut = filtered.history;
+                    ctxMeta = filtered.meta;
+                    viewer = filtered.viewer || '';
+                } else {
+                    // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
+                    // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
+                    const quietMode = !!(req.body && req.body.quietMode) || mapSound;
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
+                    historyOut = filtered.history;
+                    ctxMeta = filtered.meta;
+                    viewer = filtered.viewer || '';
+                }
             } catch (err) {
                 logEvent(`历史听觉过滤失败：${err && err.message ? err.message : err}`);
             }
@@ -7641,22 +9193,26 @@ function registerTurnRoutes(router) {
         const stable = prompts.buildStablePrompt(state, mode);
         const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
         const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
+        const viewerRoom = (ctxMeta && ctxMeta.viewerRoom) || '';
         const turnParts = [prompts.buildTurnPrompt(state, mode, {
             homeMapConfig: mapCfg,
             viewer,
+            viewerRoom,
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
         })];
-        if (mode === 'roleplay' && ctxMeta) {
+        if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
             if (iso) turnParts.push(iso);
         }
-        turnParts.push(prompts.buildDirectorInjection(state));
+        turnParts.push(prompts.buildDirectorInjection(state, { viewer }));
         const turn = turnParts.filter(Boolean).join('\n\n');
         // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
         if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
         logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
-        logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
+        const hostNow = mode === 'game' ? prompts.currentHostInfo(state) : null;
+        const hostLog = hostNow ? `｜本拍主持：${hostNow.isSupport ? '配角主持' : '主主持'}「${hostNow.name}」${hostNow.next ? `（下一拍：${hostNow.next}）` : ''}` : '';
+        logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式${hostLog}｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
         if (ctxMeta) {
             if (ctxMeta.mode === 'narrator' && ctxMeta.knowledge) {
                 logEvent(`听觉上下文隔离 → 旁白模式（完整历史保留不截断）｜在场 ${(ctxMeta.present || []).join('、') || '无'}｜已为 ${Object.keys(ctxMeta.knowledge).join('、') || '无'} 生成角色专属听觉历史（漏字「${ctxMeta.missingChar || '□'}」）`);
@@ -7722,6 +9278,16 @@ function registerTurnRoutes(router) {
             }
         } catch (err) {
             logEvent(`事件规则执行失败：${err && err.message ? err.message : err}`);
+        }
+        // 本回合移动轨迹：从原始正文识别「走进厨房 / 晃回客厅」等位移，再与最终 [char]/规则站位对账，
+        // 供 HUD 地图展示同回合内的进出路径（模型只在结尾写一条最终位置时也能看到中途移动）。
+        try {
+            const moves = movement.inferTurnMoves(state, (req.body && req.body.homeMapConfig) || '', text, preScene);
+            const moveText = movement.formatMoves(moves);
+            if (moveText) logEvent(`回合移动 → ${moveText}`);
+        } catch (err) {
+            state.turnMoves = [];
+            logEvent(`回合移动解析失败：${err && err.message ? err.message : err}`);
         }
         // 开场（第 0 回合）已由模型写出并解析完，清掉开场标记，之后按正常回合推进。
         if (state.active && state.active.openingPending) {

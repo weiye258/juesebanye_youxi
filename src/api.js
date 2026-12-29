@@ -36,8 +36,21 @@ export const api = {
     async mode(chatId, mode) {
         return request('POST', '/mode', { chatId, mode });
     },
+    async setHostNext(chatId, nextSpeaker) {
+        return request('POST', '/host/next', { chatId, nextSpeaker });
+    },
     async prepare(chatId, extra = {}) {
         return request('POST', '/turn/prepare', Object.assign({ chatId }, extra || {}));
+    },
+    async ntrView(chatId, messages = [], viewer = '', extra = {}) {
+        return request('POST', '/ntr/view', Object.assign({
+            chatId,
+            messages: Array.isArray(messages) ? messages : [],
+            viewer: String(viewer == null ? '' : viewer),
+        }, extra || {}));
+    },
+    async ntrSound(chatId, emitter, patch = {}) {
+        return request('POST', '/ntr/sound', Object.assign({ chatId, emitter: String(emitter || '') }, patch || {}));
     },
     async prompt(chatId, part = 'both', extra = {}) {
         return request('POST', '/prompt', Object.assign({ chatId, part }, extra || {}));

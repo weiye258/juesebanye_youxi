@@ -11,7 +11,7 @@
 // SETTINGS_SCHEMA_VERSION +1，不要修改或删除旧条目。
 import { defaultPresetWidgets } from '../widget-presets.js';
 
-export const SETTINGS_SCHEMA_VERSION = 2;
+export const SETTINGS_SCHEMA_VERSION = 3;
 
 // 往预置控件库里补一个默认控件（若同类型控件已存在则跳过；id 冲突时自动加 _2/_3 后缀）
 function seedDefaultWidget(settings, type) {
@@ -74,6 +74,15 @@ export const MIGRATIONS = [
         id: 'presetWidgetsScheduleSeeded',
         legacyFlag: 'presetWidgetsScheduleSeeded',
         run(settings) { seedDefaultWidget(settings, 'schedule'); },
+    },
+    {
+        // 秘语 Hub / NTR 模拟收进统一控件体系：补进预置控件库（只补一次；之后用户自己删了就不再塞回来）
+        id: 'presetWidgetsFeatureWidgetsSeeded',
+        legacyFlag: 'presetWidgetsFeatureWidgetsSeeded',
+        run(settings) {
+            seedDefaultWidget(settings, 'hub');
+            seedDefaultWidget(settings, 'ntr_sim');
+        },
     },
 ];
 

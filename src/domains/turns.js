@@ -12,7 +12,7 @@ import { createTurnsGameTurn } from './turns-game-turn.js';
 
 export function createTurns(deps = {}) {
     const {
-        addOneMessage, applyProcessedResult, ctx, currentChatId, getContext,
+        addOneMessage, applyProcessedResult, ctx, currentChatId, deleteLastMessage, getContext,
         llm, openPromptPresetsModal, preProcessGeneratedText, presetTpl, saveSettings,
         sendMessageAsUser, settings, showToast, stopGeneration, syncGameScreen,
     } = deps;
@@ -23,7 +23,7 @@ export function createTurns(deps = {}) {
     let flowRef = null;
     let gameTurn = null; // flow 的「回退上一轮」要复用 gameTurn 的 handleHistoryAction，gameTurn 在 flow 之后创建 → 延迟引用
     const start = createTurnsStart({
-        addOneMessage, applyProcessedResult, ctx, currentChatId, getContext, llm, openPromptPresetsModal,
+        addOneMessage, applyProcessedResult, ctx, currentChatId, deleteLastMessage, getContext, llm, openPromptPresetsModal,
         preProcessGeneratedText, presetTpl, settings, showToast, syncGameScreen,
         refreshNextBar: (...a) => flowRef.refreshNextBar(...a),
     });

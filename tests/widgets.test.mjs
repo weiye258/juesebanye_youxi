@@ -11,18 +11,22 @@ import {
 } from '../src/widgets/registry.js';
 import { registerBuiltinWidgetTypes } from '../src/widgets/builtin.js';
 
-test('内置 13 种控件类型按 order 注册，下拉选项与旧版一致', () => {
+test('内置 16 种控件类型按 order 注册，下拉选项与旧版一致', () => {
     __resetWidgetRegistry();
     registerBuiltinWidgetTypes();
     const types = listWidgetTypes().map(t => t.type);
     assert.deepEqual(types, [
         'stat_block', 'progress_bar', 'gauge', 'relationship_meter', 'counter', 'timer',
         'list', 'inventory_grid', 'homemap', 'nodemap', 'rules', 'pairstage', 'schedule',
+        'hub', 'host_director', 'ntr_sim',
     ]);
     const opts = widgetTypeOptions();
-    assert.equal(opts.length, 13);
+    assert.equal(opts.length, 16);
     assert.deepEqual(opts[0], ['stat_block', '📊 数值块（一行行名字 + 数值，如 好感 50 / 欲望 30）']);
-    assert.ok(opts.at(-1)[1].startsWith('🕒 多角色作息'));
+    assert.ok(opts[12][1].startsWith('🕒 多角色作息'));
+    assert.ok(opts[13][1].includes('秘语 Hub'));
+    assert.ok(opts[14][1].includes('下一拍调度'));
+    assert.ok(opts[15][1].includes('NTR 模拟'));
 });
 
 test('默认提示词与初始字段由类型定义提供', () => {

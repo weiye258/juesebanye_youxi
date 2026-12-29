@@ -19,8 +19,17 @@ export function createWidgetEditorCore(deps) {
     function blankWidget(type = 'stat_block') {
         const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [] };
         Object.assign(w, widgetTypeDefaults(type, { state: getLastState(), settings }));
+        const def = getWidgetType(type);
+        if (def && def.custom) {
+            w.custom = true;
+            w.kind = 'custom';
+            if (!w.config || typeof w.config !== 'object' || Array.isArray(w.config)) w.config = {};
+            if (def.icon) w.icon = def.icon;
+            if (def.label && !w.label) w.label = def.label;
+            if (def.prompt && !w.prompt) w.prompt = def.prompt;
+        }
         // 未注册的类型（历史数据或第三方卸载后残留）：退回「一个数值块」的兜底形态
-        if (!getWidgetType(type)) {
+        if (!def) {
             w.stats = [{ name: '数值', value: 50 }];
             w.valueHints = {};
         }
@@ -216,11 +225,18 @@ export function createWidgetEditorCore(deps) {
         if (!Array.isArray(settings.presetWidgets)) settings.presetWidgets = [];
         return settings.presetWidgets;
     }
-    function openWidgetEditor(id, scope = 'chat') {
+    async function openWidgetEditor(id, scope = 'chat') {
         if (!settings.enabled) return;
         const isPreset = scope === 'preset';
         if (!isPreset && !getLastState()) return;
-        const list = isPreset ? presetWidgetList() : ((getLastState().hud && getLastState().hud.widgets) || []);
+        let list = isPreset ? presetWidgetList() : ((getLastState().hud && getLastState().hud.widgets) || []);
+        // 打开编辑框前先拉一次服务端最新状态：避免浏览器缓存里的旧控件配置被显示出来，保存时又把新配置覆盖回去
+        if (!isPreset && handlers.getState) {
+            try {
+                const fresh = await handlers.getState();
+                if (fresh && fresh.hud && Array.isArray(fresh.hud.widgets)) list = fresh.hud.widgets;
+            } catch (_) { /* ignore */ }
+        }
         const w = list.find(x => x.id === id);
         if (!w) return;
         const ed = ensureEditor();

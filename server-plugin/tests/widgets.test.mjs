@@ -81,6 +81,35 @@ test('hud.normalizeWidget：全部 13 种类型保留，字段默认与未知类
     assert.equal(hud.normalizeWidget({ id: 'ps', type: 'pairstage' }).icon, '🎎');
 });
 
+test('hud.normalizeWidget：自定义控件（custom:true）保留 type / config / 自定义字段，不按未知类型回退', () => {
+    const w = hud.normalizeWidget({
+        id: 'mood_board_1', type: 'mood_board', custom: true, kind: 'custom', label: '心情板', icon: '😊',
+        prompt: '心情变化时更新', noted: '顶层自定义字段',
+        config: { mood: 60, tags: ['平静', '期待'], nested: { phase: 'chill' }, promptLine: '心情 60 / 平静' },
+        value: 60,
+        sendTriggers: [{ id: 't1', field: 'mood', op: '>=', value: 70, prompt: '心情高涨' }],
+    }, 0);
+    assert.equal(w.type, 'mood_board');
+    assert.equal(w.custom, true);
+    assert.equal(w.kind, 'custom');
+    assert.equal(w.config.mood, 60);
+    assert.deepEqual(w.config.tags, ['平静', '期待']);
+    assert.equal(w.config.nested.phase, 'chill');
+    assert.equal(w.mood, 60);
+    assert.equal(w.noted, '顶层自定义字段');
+    assert.equal(w.promptLine, '心情 60 / 平静');
+    assert.equal(w.sendTriggers.length, 1);
+
+    const lines = hud.widgetPromptLines({ hud: { widgets: [w] } });
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes('mood_board'));
+    assert.ok(lines[0].includes('提示词：心情变化时更新'));
+    assert.ok(lines[0].includes('控件摘要：心情 60 / 平静'));
+
+    // 旧行为保留：没有 custom 标记的未知类型仍按字段猜内置类型
+    assert.equal(hud.normalizeWidget({ type: 'weird', items: ['a'] }).type, 'list');
+});
+
 test('hud.widgetBrief：按 kind 生成摘要，覆盖全部类型', () => {
     assert.equal(hud.widgetBrief({ type: 'gauge', value: 30, max: 100, dangerBelow: 20 }), '30/100 (危险线 20)');
     assert.equal(hud.widgetBrief({ type: 'progress_bar', value: 10, max: 50 }), '10/50');

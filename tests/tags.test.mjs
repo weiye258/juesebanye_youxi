@@ -52,6 +52,9 @@ test('GROUP_NUDGE_RE + gmGroupNudge: 默认重写群推提示，支持自定义�
     const m = GROUP_NUDGE_RE.exec('[Write the next reply only as 小明].');
     assert.ok(m);
     assert.equal(m[1], '小明');
+    const zh = GROUP_NUDGE_RE.exec('[只以 王建国 的身份写下一段回复。]');
+    assert.ok(zh, '中文版群推提示也要识别');
+    assert.equal(zh[2], '王建国');
     const prev = rt.settings;
     try {
         rt.settings = { groupGmNudge: '' };

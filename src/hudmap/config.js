@@ -21,7 +21,19 @@ export const DEFAULT_HUD_HOME_MAP = {
         hear: true,                 // 显示漏音（漏字表现听清程度）
         hearMissingChar: '□',       // 听不清时补的漏字
         hearClarity: { open: 1, ajar: 0.62, frosted: 0.28, half: 0.5, curtain: 0.36, dark: 0.12 },
+        // 同房间说话方式的基础清晰度（只影响同房对话；跨房间门 / 墙 / 窥视点逻辑保持现状）
+        speech: { normal: 0.96, soft: 0.70, whisper: 0.45, closeWhisper: 0.78, shout: 1.0 },
+        // 同房说话方式关键词（可编辑；程序按台词内容 / 台词类型判断 normal / soft / whisper / shout）
+        speechKeywords: {
+            whisper: ['耳语', '气声', '贴耳', '咬着耳朵', '悄声'],
+            soft: ['低声', '小声', '轻声', '压低', '低语', '悄悄', '轻嗓'],
+            shout: ['大声', '喊', '吼', '尖叫', '嚷', '高喊', '嗓门', '高声'],
+        },
     },
+    // 同房间声音发射源：电视 / 收音机 / 风扇 / 淋浴等。on / volume 为运行时状态，可在舞台面板或标签里改。
+    emitters: [
+        { id: 'tv_living', room: 'living', name: '电视', kind: 'tv', on: false, volume: 0.6, mask: 0.5 },
+    ],
     // 阈值触发 / 窥视标记等由「事件规则插件」处理，不写死在户型图配置里；户型图只负责地图数据与显示。
     // 随时插入剧情：点户型图上的按钮（或直接点某个房间）→ 立刻让主持人在当前回合插入一件事，不消耗玩家回合。
     storyInject: {
@@ -92,13 +104,14 @@ export const DEFAULT_HUD_HOME_MAP = {
     ],
     // 家具遮挡：真正挡视线的地方（可由窥视点的 visible 文本引用，也可在提示词里看到）
     occluders: [
-        { id: 'occ_bed', room: 'parents', name: '床与被子', blocks: ['下半身', '床内侧'], note: '床上的人被床沿和被子挡住下半身，只露上半身或小腿' },
-        { id: 'occ_sofa', room: 'living', name: '沙发靠背', blocks: ['下半身'], note: '沙发上的人被靠背挡住下半身，只露头肩' },
-        { id: 'occ_desk', room: 'study', name: '书桌', blocks: ['桌下'], note: '书桌挡住桌下的腿和身体' },
-        { id: 'occ_counter', room: 'kitchen', name: '灶台台面', blocks: ['下半身'], note: '台面挡住灶台后的人下半身' },
-        { id: 'occ_rack', room: 'laundry', name: '晾衣架', blocks: ['头部以下'], note: '晾衣架和衣物挡住头部以下' },
-        { id: 'occ_car', room: 'garage', name: '车体', blocks: ['下半身'], note: '车体挡住车门旁的人下半身' },
-        { id: 'occ_wardrobe', room: 'cloak', name: '衣柜门', blocks: ['半个身子'], note: '衣柜门只留出半个身位' },
+        { id: 'occ_bed', room: 'parents', name: '毛毯与床沿', kind: 'blanket', effect: 'partial', level: 'partial', visClarity: 0.45, blocks: ['下半身', '床内侧'], partsVisible: ['头部', '肩膀'], partsHidden: ['胸部以下'], text: '床上的毛毯盖到胸口，只露出头和肩，身体以下被毛毯和床沿挡住', note: '床上的人被床沿和被子挡住下半身，只露上半身或小腿' },
+        { id: 'occ_sofa', room: 'living', name: '沙发靠背', kind: 'sofa', effect: 'partial', level: 'partial', visClarity: 0.5, blocks: ['下半身'], partsVisible: ['头部', '肩膀'], partsHidden: ['腰部以下', '手部'], text: '沙发靠背挡住腰部以下，只露出头和肩膀', note: '沙发上的人被靠背挡住下半身，只露头肩' },
+        { id: 'occ_bath_glass', room: 'bath', name: '磨砂玻璃', kind: 'glass', effect: 'blurred', level: 'blurred', visClarity: 0.25, blocks: ['五官', '表情', '细节'], partsVisible: ['轮廓', '姿态'], partsHidden: ['五官', '表情', '细节'], text: '隔着磨砂玻璃只能看到模糊的轮廓和移动的色块，看不清脸和具体动作', note: '磨砂玻璃后只有模糊轮廓' },
+        { id: 'occ_desk', room: 'study', name: '书桌', kind: 'furniture', effect: 'partial', level: 'partial', visClarity: 0.55, blocks: ['桌下'], partsVisible: ['头部', '上半身'], partsHidden: ['桌下', '腿部'], text: '书桌挡住桌下的腿和身体，只露出上半身', note: '书桌挡住桌下的腿和身体' },
+        { id: 'occ_counter', room: 'kitchen', name: '灶台台面', kind: 'furniture', effect: 'partial', level: 'partial', visClarity: 0.5, blocks: ['下半身'], partsVisible: ['头部', '肩膀'], partsHidden: ['腰部以下'], text: '灶台台面挡住腰部以下，只露出头和肩', note: '台面挡住灶台后的人下半身' },
+        { id: 'occ_rack', room: 'laundry', name: '晾衣架', kind: 'furniture', effect: 'partial', level: 'partial', visClarity: 0.35, blocks: ['头部以下'], partsVisible: ['头部'], partsHidden: ['头部以下'], text: '晾衣架和衣物挡住头部以下，只露出头', note: '晾衣架和衣物挡住头部以下' },
+        { id: 'occ_car', room: 'garage', name: '车体', kind: 'furniture', effect: 'partial', level: 'partial', visClarity: 0.5, blocks: ['下半身'], partsVisible: ['头部', '上半身'], partsHidden: ['腰部以下'], text: '车体挡住车门旁的人下半身', note: '车体挡住车门旁的人下半身' },
+        { id: 'occ_wardrobe', room: 'cloak', name: '衣柜门', kind: 'furniture', effect: 'partial', level: 'partial', visClarity: 0.45, blocks: ['半个身子'], partsVisible: ['半身'], partsHidden: ['另一半身体'], text: '衣柜门只留出半个身位，只看到半个身子', note: '衣柜门只留出半个身位' },
     ],
     rooms: [
         { id: 'parents', name: '主卧', x: 10, y: 14, w: 88, h: 62, scene: 'parents', privacy: 'ajar', privacyLabel: '门缝', keywords: ['主卧', '父母卧室', '父母', '爸妈', '爸爸', '妈妈'], peek: '门虚掩着，只露出床尾和半张床；被子挡着床上的人，只露上半身', sound: '轻点…别出声' },
@@ -186,7 +199,18 @@ export function parseHudHomeMapConfig(raw) {
             hear: inEff.hear !== false,
             hearMissingChar: String(inEff.hearMissingChar || defEff.hearMissingChar).slice(0, 1),
             hearClarity: clarity,
+            speech: {},
+            speechKeywords: {},
         };
+        const inSpeech = inEff.speech && typeof inEff.speech === 'object' ? inEff.speech : {};
+        for (const k of ['normal', 'soft', 'whisper', 'closeWhisper', 'shout']) {
+            base.effects.speech[k] = clampNum(inSpeech[k], defEff.speech[k], 0, 1);
+        }
+        const inKw = inEff.speechKeywords && typeof inEff.speechKeywords === 'object' ? inEff.speechKeywords : {};
+        for (const k of ['whisper', 'soft', 'shout']) {
+            const src = Array.isArray(inKw[k]) ? inKw[k] : defEff.speechKeywords[k];
+            base.effects.speechKeywords[k] = src.map(s => String(s || '').trim()).filter(Boolean).slice(0, 24);
+        }
         const defSI = base.storyInject;
         const inSI = obj.storyInject && typeof obj.storyInject === 'object' ? obj.storyInject : {};
         const presets = Array.isArray(inSI.presets) ? inSI.presets
@@ -250,13 +274,51 @@ export function parseHudHomeMapConfig(raw) {
             x: mapCoord(p.x, 0),
             y: mapCoord(p.y, 0),
         })).slice(0, 60) : [];
-        base.occluders = Array.isArray(obj.occluders) ? obj.occluders.filter(o => o && o.room).map((o, i) => ({
-            id: String(o.id || `occ_${i + 1}`).slice(0, 40),
-            room: String(o.room).slice(0, 40),
-            name: String(o.name || '遮挡物').slice(0, 30),
-            blocks: Array.isArray(o.blocks) ? o.blocks.map(String).filter(Boolean).slice(0, 6) : [],
-            note: String(o.note || '').slice(0, 160),
-        })).slice(0, 40) : [];
+        const defEmitters = base.emitters || [];
+        const srcEmitters = Array.isArray(obj.emitters) ? obj.emitters : defEmitters;
+        base.emitters = srcEmitters.filter(e => e && e.id && e.room).map((e, i) => {
+            const d = defEmitters.find(x => x.id === e.id) || {};
+            const kind = ['tv', 'radio', 'fan', 'shower', 'music', 'other'].includes(String(e.kind || '')) ? String(e.kind) : String(d.kind || 'other');
+            return {
+                id: String(e.id || `emitter_${i + 1}`).slice(0, 40),
+                room: String(e.room).slice(0, 40),
+                name: String(e.name || d.name || '声源').slice(0, 30),
+                kind,
+                on: e.on != null ? !!e.on : !!d.on,
+                volume: clampNum(e.volume, d.volume != null ? d.volume : 0.5, 0, 1),
+                mask: clampNum(e.mask, d.mask != null ? d.mask : 0.5, 0, 1),
+            };
+        }).slice(0, 24);
+        const defOccluders = base.occluders || [];
+        const srcOccluders = Array.isArray(obj.occluders) ? obj.occluders : defOccluders;
+        const OCC_LEVELS = ['partial', 'blurred', 'silhouette', 'none'];
+        base.occluders = srcOccluders.filter(o => o && o.room).map((o, i) => {
+            const d = defOccluders.find(x => x.id === o.id) || {};
+            const kind = String(o.kind || d.kind || 'furniture').slice(0, 20);
+            let level = String(o.level || d.level || '').toLowerCase();
+            if (!OCC_LEVELS.includes(level)) level = (kind === 'glass' || kind === 'curtain') ? 'blurred' : 'partial';
+            const blocks = Array.isArray(o.blocks) ? o.blocks : (Array.isArray(d.blocks) ? d.blocks : []);
+            const partsVisible = Array.isArray(o.partsVisible) ? o.partsVisible : (Array.isArray(d.partsVisible) ? d.partsVisible : []);
+            const partsHidden = Array.isArray(o.partsHidden) ? o.partsHidden : (Array.isArray(d.partsHidden) ? d.partsHidden : blocks);
+            const appliesFrom = Array.isArray(o.appliesFrom) ? o.appliesFrom : (Array.isArray(d.appliesFrom) ? d.appliesFrom : ['same']);
+            const targets = Array.isArray(o.targets) ? o.targets : (Array.isArray(d.targets) ? d.targets : []);
+            return {
+                id: String(o.id || `occ_${i + 1}`).slice(0, 40),
+                room: String(o.room).slice(0, 40),
+                name: String(o.name || d.name || '遮挡物').slice(0, 30),
+                kind: kind.slice(0, 20),
+                effect: String(o.effect || d.effect || level).slice(0, 20),
+                level,
+                visClarity: clampNum(o.visClarity, d.visClarity != null ? d.visClarity : (level === 'blurred' ? 0.25 : 0.45), 0, 1),
+                blocks: blocks.map(String).filter(Boolean).slice(0, 6),
+                partsVisible: partsVisible.map(String).filter(Boolean).slice(0, 8),
+                partsHidden: partsHidden.map(String).filter(Boolean).slice(0, 8),
+                appliesFrom: appliesFrom.map(String).filter(Boolean).slice(0, 8),
+                targets: targets.map(String).filter(Boolean).slice(0, 12),
+                text: String(o.text || d.text || o.note || '').slice(0, 240),
+                note: String(o.note || d.note || '').slice(0, 160),
+            };
+        }).slice(0, 40);
         return base;
     } catch (_) {
         return cloneDefault();

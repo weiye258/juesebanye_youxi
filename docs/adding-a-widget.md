@@ -10,7 +10,7 @@
 | 需求 | 走哪条 |
 |---|---|
 | 想给游戏加一种新玩法控件，随扩展一起发布 | **路线 A：内置控件**（改 3~4 个文件 + `npm run build`） |
-| 只是自己另一个扩展想临时加一种控件，不想动仓库 | **路线 B：第三方运行时注册**（只改前端，不参与后端/世界生成） |
+| 只是自己另一个扩展 / 用户脚本想临时加一种控件，不想动仓库 | **路线 B：第三方运行时注册（`custom` 控件）**（只改前端注册 + 后端 `custom` 持久化，不参与世界生成） |
 
 ---
 
@@ -106,7 +106,7 @@ export const editorFieldRenderers = {
 
 ```bash
 npm run build   # 同步 engine/widget-spec.js + 重建 vendor 本地引擎 + style.css
-npm test        # 78 条（新增类型本身不增加条数，但要把断言里的类型计数改掉）
+npm test        # 144 条（新增类型本身不增加条数，但要把断言里的类型计数改掉）
 ```
 
 必须同步更新的测试：
@@ -133,31 +133,41 @@ npm test        # 78 条（新增类型本身不增加条数，但要把断言�
 
 ---
 
-## 路线 B：第三方运行时注册（只前端）
+## 路线 B：第三方运行时注册（`custom` 控件）
 
-适用于不想改本仓库、只在运行时追加类型的小扩展：
+适用于不想改本仓库、只在运行时追加控件类型的扩展 / 用户脚本。关键是登记 `custom: true`（或 `kind: 'custom'`），后端才会按“原样保存自定义字段”的 `custom` 分支处理：
 
 ```js
 window.YanyuantaiWidgets.register({
-    type: 'my_meter',
-    label: '🧪 我的仪表',
+    type: 'mood_board',
+    kind: 'custom',
+    custom: true,
+    label: '🧪 心情板',
     icon: '🧪',
-    prompt: '……',
+    prompt: '用 mood 表示心情值，剧情变化时更新。',
     order: 200,                       // 内置 10~90，第三方默认 100+
-    defaults: () => ({ value: 0, max: 100 }),
-    renderBody: ({ widget, accent }) => `<b>${widget.value}/${widget.max}</b>`,
+    defaults: () => ({ config: { mood: 50, note: '平静' } }),
+    // 编辑弹窗专属字段：用 data-wg-field 标记；保存时会自动把非宿主字段收进 widget.config（数字 / 勾选 / 文本自动识别）
+    editorFields: (w) => `<label>心情值<input type="number" data-wg-field="mood" value="${w.mood ?? 50}"></label>`,
+    // 可选保存钩子（别名 save）：可校验 / 派生字段；return false 中止保存；helpers = { num, text, bool, val }
+    saveWidget: ({ next, helpers }) => { next.config.mood = helpers.num('mood', 50); },
+    // 可选：保存时生成摘要写入 config.promptLine，后端会把它作为「控件摘要：…」附进控件提示词
+    toPrompt: (w) => `当前心情：${w.mood}`,
+    // 正文渲染收到的是合并了 config 的视图（customWidgetView(w)：config 字段可直接 w.mood 读）
+    renderBody: ({ widget, accent }) => `<b>心情 ${widget.mood} · ${widget.note || ''}</b>`,
 });
 window.YanyuantaiWidgets.list();      // 已注册类型
-window.YanyuantaiWidgets.get('my_meter');
+window.YanyuantaiWidgets.get('mood_board');
 window.YanyuantaiWidgets.options();   // 下拉选项 [type, label]
 ```
 
-限制（与内置的区别）：
+行为说明与边界：
 
-- **只在前端生效**：服务端 `widgetRegistry.js` 与离线引擎的 `widget-spec.js` 不知道它，`kind` 缺省为空 → `hud.js` 不会按 meter/stat_block 处理 `[widget]` 更新，阈值触发也不认；世界生成提示词不会列它。要这些能力请走路线 A。
-- 编辑弹窗只有外壳字段（没有 `editorFields`）。
-- 保存时 `widget-save.js` 没有对应字段分支，值来自 `blankWidget` 的 `defaults`，宿主扩展可自行在保存 hook 里补。
-- 刷新后需重新注册（由宿主扩展的 `init` 负责）。
+- **数据存储**：自定义字段统一存进 `widget.config`（同时后端会把 `config` 合并到顶层方便读取）；`renderBody` / `editorFields` 拿到的 `widget` 已经合并视图。
+- **后端持久化**：`hud.js` 的 `normalizeWidget` 识别 `custom:true` 或 `kind:'custom'`，保留 `type`、`config` 与顶层自定义字段（白名单保护 + 过滤原型污染键；JSON 超 60000 字符时只保留 `promptLine`）；`widgetPromptLines` 追加 `控件摘要：…`。
+- **阈值触发**：`isThresholdWidgetType` 对 `custom` 默认返回 true（除非注册时传 `thresholds: false`）；`thresholdFieldKey` 默认 `value`，规则里的 `field` 可写顶层字段或 `config.<字段>` / 点路径；后端 `ruleEngine.js` 的 `readWidgetField` 同样支持这几种读法。
+- **不参与世界生成清单**：服务端 `widgetRegistry.js` / 离线引擎 `widget-spec.js` 仍以内置 `definitions.js` 为准，运行时的 custom 类型不会自动列进世界生成提示词；需要世界生成请走路线 A 或在宿主扩展里自行拼装提示词。
+- **刷新后需重新注册**：custom 类型定义只在运行时存在，宿主扩展应在每次页面加载初始化时调用 `register`（控件实例本身的 `type/config/自定义字段` 已由后端存档保留，不会丢）。
 
 ---
 

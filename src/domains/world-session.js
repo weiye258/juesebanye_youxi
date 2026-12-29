@@ -86,6 +86,34 @@ async function createMarinaraSession(payload) {
     const worldSrc = Object.assign({}, payload.world || {});
     if (payload.playerName) worldSrc.playerName = payload.playerName;
     if (payload.mode === 'game') worldSrc.party = sel.map(ch => ch.name);
+    // 创建向导里的多主持人 / 阵营配置 → 写成会话里的「下一拍调度」控件（主持控制与提示词都从这里生效）。
+    if (payload.mode === 'game' && payload.hosts && payload.hosts.main && payload.hosts.support) {
+        const h = payload.hosts;
+        const charCamps = {};
+        const campMap = (h.camps && typeof h.camps === 'object') ? h.camps : {};
+        for (const c of (payload.characters || [])) {
+            const camp = campMap[c.name] === 'support' ? '配角阵营' : '主阵营';
+            charCamps[c.name] = camp;
+        }
+        const hostWidget = {
+            id: 'host_director', type: 'host_director', label: '下一拍调度', icon: '🎬',
+            position: 'hud_left', accent: '#f59e0b', owner: String(h.main.name || '主主持'),
+            custom: true, kind: 'custom',
+            prompt: '下一拍调度控件：记录主主持与配角主持，并让模型结合当前剧情与插件信息判断下一拍由谁接话 / 哪个角色行动。',
+            config: {
+                hostControl: true,
+                mainHostName: String(h.main.name || '主主持'),
+                mainHostPrompt: String(h.main.prompt || ''),
+                supportHostName: String(h.support.name || '配角主持'),
+                supportHostPrompt: String(h.support.prompt || ''),
+                supportScope: (h.support.chars || []).join('、'),
+                charCamps,
+                nextPrompt: '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。',
+            },
+        };
+        const old = Array.isArray(worldSrc.hudWidgets) ? worldSrc.hudWidgets.filter(w => w && w.type !== 'host_director') : [];
+        worldSrc.hudWidgets = old.concat([hostWidget]);
+    }
     if (payload.mode !== 'conversation') await api.initWorld(chatId, worldSrc);
     if (payload.mode === 'game') {
         if (payload.diceEnabled) await api.editWorld(chatId, 'gm', { diceEnabled: true });

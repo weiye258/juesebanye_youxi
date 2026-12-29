@@ -85,6 +85,7 @@ test('editorFieldRenderers：各类型的专属字段内容正确', () => {
 
     const schedNew = editorFieldRenderers.schedule({ type: 'schedule', scheduleConfig: '' }, { scope: 'chat', isNew: true });
     assert.ok(schedNew.includes('data-wg-field="scheduleConfig"'));
+    assert.ok(schedNew.includes('data-schedule-gen-prompt'), '作息调度台控件编辑框里应包含 AI 生成作息提示词');
     assert.ok(!schedNew.includes('data-wg-ed-openschedule'));
     const schedOld = editorFieldRenderers.schedule({ type: 'schedule', scheduleConfig: '{"characters":[]}' }, { scope: 'chat', isNew: false });
     assert.ok(schedOld.includes('data-wg-ed-openschedule'));

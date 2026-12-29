@@ -12,7 +12,7 @@
 import { esc } from '../core/dom.js';
 import { defaultHudHomeMapJson } from '../hudmap.js';
 import { defaultRuleConfigJson, hostRuleExampleJson } from '../rules.js';
-import { scheduleDefaultConfigJson } from '../schedule.js';
+import { scheduleDefaultConfigJson, SCHEDULE_GEN_DEFAULT_PROMPT } from '../schedule.js';
 import { PAIR_POSES, pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
 
 /** 数值块编辑器里的一行（名称 + 值 + 删除按钮） */
@@ -180,7 +180,7 @@ function homemapFields(w, ctx) {
     const settings = (ctx && ctx.settings) || {};
     const cfgRaw = w.homeMapConfig != null ? w.homeMapConfig : (settings.hudHomeMapConfig || '');
     const cfgShown = String(cfgRaw || '').trim() ? cfgRaw : defaultHudHomeMapJson();
-    return `<div class="mari-hint">HUD 家庭户型图会显示在左上角地图区：墙上半景房间（门缝 / 磨砂 / 半开 / 半帘）、漏字听感、沙发/床/台面遮挡、同屋多人动作抖动，并支持随时点房间「插入剧情」。下面框里显示的就是当前生效的户型 JSON：没改过时直接显示内置默认配置，可以在它上面改房间名 / 坐标 / 关键词 / 漏音 sound / effects / storyInject，改完点保存即可；想恢复默认点「填入默认户型 JSON」。</div>
+    return `<div class="mari-hint">HUD 家庭户型图会显示在左上角地图区：墙上半景房间（门缝 / 磨砂 / 半开 / 半帘）、漏字听感、沙发/床/台面遮挡、同屋多人动作抖动，并支持随时点房间「插入剧情」。下面框里显示的就是当前生效的户型 JSON：没改过时直接显示内置默认配置，可以在它上面改房间名 / 坐标 / 关键词 / 漏音 sound / effects / storyInject，改完点保存即可；想恢复默认点「填入默认户型 JSON」。同房声学与遮挡也在同一份 JSON 里配置：<code>emitters</code>（电视等声源：房间 / 开关 / 音量 / 掩蔽系数）、<code>effects.speech</code>（普通 / 轻声 / 耳语 / 贴耳 / 大声的基础清晰度）、<code>effects.speechKeywords</code>（识别小声 / 耳语 / 喊的触发词）、<code>occluders</code>（沙发 / 毛毯 / 磨砂玻璃等的遮挡部位、等级 visClarity 与文案）。</div>
                 <label>户型 JSON 配置（当前生效内容；可直接改）
                     <textarea data-wg-field="homeMapConfig" rows="14" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre">${esc(cfgShown)}</textarea></label>
                 <div><button type="button" data-wg-ed-fillmap="1">填入默认户型 JSON</button></div>
@@ -245,13 +245,17 @@ function scheduleFields(w, ctx) {
     const isNew = !!(ctx && ctx.isNew);
     const scRaw = w.scheduleConfig != null ? w.scheduleConfig : ((w.config && w.config.scheduleConfig) || '');
     const scShown = String(scRaw || '').trim() ? scRaw : scheduleDefaultConfigJson();
+    const genRaw = String((ctx && ctx.settings && ctx.settings.scheduleGenPrompt) || '');
+    const genShown = genRaw.trim() ? genRaw : SCHEDULE_GEN_DEFAULT_PROMPT;
     return `<div class="mari-hint">多角色作息 · 动静调度台：24 小时时间轴上每个角色一条彩色作息轨，每个时间块设置房间 / 动作 / 动静值（0~100）/ 门状态 / 是否反锁 / 备注。程序按当前游戏时间算出每个角色应在位置、当前动静与下一段事件，并自动注入提示词；角色位置会按日程跟随（只在上—时段也在日程位置时自动换房），剧情把人带到别处则记为「位置偏差」而不是瞬移。点下面「打开图形时间轴」可拖拽时间块、拉伸时长、双击空白轨道新增时段；展开面板里还能实时预览最终提示词。</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                     ${scope === 'preset' || isNew ? '' : `<button type="button" data-wg-ed-openschedule="1">🕒 打开图形时间轴（先保存本页修改）</button>`}
                     <button type="button" data-wg-ed-fillschedule="1">填入默认作息 JSON（角色自动对应当前会话）</button>
                 </div>
                 <label>作息 JSON 配置（角色轨 / 时间块 / 推进设置；也可在图形时间轴里改）
-                    <textarea data-wg-field="scheduleConfig" rows="14" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre">${esc(scShown)}</textarea></label>`;
+                    <textarea data-wg-field="scheduleConfig" rows="14" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre">${esc(scShown)}</textarea></label>
+                <label>🕒 作息调度台 · AI 生成作息提示词（已填入当前生效模板，可直接在这里改并随控件保存落盘；清空则回退内置默认。可用占位符：<code>{{world}}</code> <code>{{player}}</code> <code>{{characters}}</code> <code>{{map_label}}</code> <code>{{rooms}}</code> <code>{{current_time}}</code> <code>{{existing_schedule}}</code> <code>{{extra}}</code> <code>{{language}}</code>）
+                    <textarea data-schedule-gen-prompt rows="10" spellcheck="false">${esc(genShown)}</textarea></label>`;
 }
 
 /** 类型 → editorFields(w, ctx) 渲染函数；builtin.js 里逐个挂到类型定义上 */

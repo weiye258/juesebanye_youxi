@@ -4,6 +4,7 @@ import { esc } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { trapDialog } from '../ui/a11y.js';
 import { parseGameSegments } from '../segments.js';
+import { groupRounds } from '../domains/turn-round.js';
 import { nl2br } from './util.js';
 
 export function createModals(gs, deps = {}) {
@@ -30,34 +31,24 @@ export function createModals(gs, deps = {}) {
                 }
             }
             const chat = getChat();
-            // 按「一轮」整理：玩家消息（可选）+ 主持人的旁白 = 一轮
-            const rounds = [];
-            let pendingUser = null;
-            chat.forEach((m, i) => {
-                if (!m || m.is_system) return;
-                const text = String(m.mes || '').trim();
-                if (!text) return;
-                if (m.is_user) {
-                    if (pendingUser) rounds.push({ user: pendingUser, aiIndex: -1, startIndex: pendingUser.index });
-                    pendingUser = { index: i, content: text };
-                    return;
-                }
-                rounds.push({ user: pendingUser, aiIndex: i, startIndex: pendingUser ? pendingUser.index : i });
-                pendingUser = null;
-            });
-            if (pendingUser) rounds.push({ user: pendingUser, aiIndex: -1, startIndex: pendingUser.index });
+            // 按「一轮」整理：玩家消息（可选）+ 这一轮主持人 / 各角色拆出来的全部消息 = 一轮
+            const rounds = groupRounds(chat);
             html = `<div class="mari-hist-tip">「${icon('refresh-cw')} 重新生成这一轮」= 删掉这一轮及之后、把好感 / 欲望 / 时间 / 地图等数值退回这一轮之前，再用同样的输入让主持人重写；「${icon('trash-2')} 删除这一轮及之后」只删不写。两个按钮都要再点一次确认。旧记录（没存过数值快照的）只删文字、不回退数值。</div>`;
             html += rounds.length ? rounds.map((r, ri) => {
                 const num = ri + 1;
                 const chatMsg = r.aiIndex >= 0 ? chat[r.aiIndex] : null;
-                const segs = chatMsg ? parseGameSegments(String(chatMsg.mes || '')) : [];
                 let body = '';
                 if (r.user) {
                     const ch = /^\[choice\s*[:：]\s*([\s\S]*?)\]\s*$/i.exec(r.user.content);
                     body += `<div class="mari-hist user"><b>${ch ? '你的选择' : '你的行动'}</b><p>${nl2br(ch ? ch[1].trim() : r.user.content)}</p></div>`;
                 }
-                if (chatMsg) body += `<div class="mari-hist ai"><b>旁白 / 主持人</b>${segs.length ? segs.map(s => segHtml(s, null)).join('') : `<p>${nl2br(String(chatMsg.mes || ''))}</p>`}</div>`;
-                const snapKey = r.aiIndex >= 0 ? r.aiIndex : r.startIndex;
+                (r.parts || []).forEach(part => {
+                    const segs = parseGameSegments(String(part.text || ''));
+                    const label = esc(part.name || '旁白 / 主持人');
+                    body += `<div class="mari-hist ai"><b>${label}</b>${segs.length ? segs.map(s => segHtml(s, null)).join('') : `<p>${nl2br(String(part.text || ''))}</p>`}</div>`;
+                });
+                const snapRaw = chatMsg && chatMsg.extra && chatMsg.extra.mariSnapKey;
+                const snapKey = Number.isFinite(Number(snapRaw)) ? Number(snapRaw) : (r.aiIndex >= 0 ? r.aiIndex : r.startIndex);
                 const hasSnap = Array.isArray(gs.histSnapKeys) && gs.histSnapKeys.indexOf(snapKey) >= 0;
                 const badge = hasSnap ? '' : '<span class="mari-hist-nosnap" title="这一轮是在加数值快照之前玩的：删除 / 重新生成只改聊天记录，好感、欲望、时间、地图等数值不会回退">旧记录·无快照</span>';
                 const regen = r.aiIndex >= 0

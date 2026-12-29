@@ -43,9 +43,9 @@ function stripQuotes(s) {
 
 // 标准台词行：[Name] [type] [expression]: content
 // 兼容模型常见的没写名字方括号 / 用 Markdown 粗体包名字：`王秀兰 [main] [smug]: …`
-const PARTY_LINE_RE = /^\s*(?:\[([^\[\]]+?)\]|([^\s\[\]:：]{1,24}))\s*\[(main|side|extra|action|thought|whisper(?:\s*:\s*([^\[\]]*))?)\]\s*(?:\[([^\[\]]+?)\]\s*)?:\s*(\S[\s\S]*)$/i;
+const PARTY_LINE_RE = /^\s*(?:\[([^\[\]]+?)\]|([^\s\[\]:：]{1,24}))\s*(?::\s*)?\[(main|side|extra|action|thought|whisper(?:\s*:\s*([^\[\]]*))?)\]\s*(?:\[([^\[\]]+?)\]\s*)?:\s*(\S[\s\S]*)$/i;
 // 兼容紧凑写法：[Name] [expression]: content（第二个括号不是类型时当表情）
-const COMPACT_LINE_RE = /^\s*(?:\[([^\[\]]+?)\]|([^\s\[\]:：]{1,24}))\s*\[([^\[\]]+?)\]\s*:\s*(\S[\s\S]*)$/;
+const COMPACT_LINE_RE = /^\s*(?:\[([^\[\]]+?)\]|([^\s\[\]:：]{1,24}))\s*(?::\s*)?\[([^\[\]]+?)\]\s*:\s*(\S[\s\S]*)$/;
 
 function normalizeSpeakerLine(line) {
     return normalizeLine(line).replace(/^\s*\*{1,2}\s*([^*\n]{1,24}?)\s*\*{1,2}\s*/, '$1 ');
@@ -180,15 +180,17 @@ export function parseGameSegments(text) {
             continue;
         }
         flushDice();
-        const sp = parseSpeakerLine(raw);
+        // 兼容旧格式残留的双冒号：`王秀兰: : 动作/台词` → `王秀兰：动作/台词`
+        const cleanLine = line.replace(/^([\u4e00-\u9fa5A-Za-z·]{2,24})\s*[:：]\s*[:：]\s*/, '$1：');
+        const sp = parseSpeakerLine(cleanLine);
         if (sp) {
             flushNarr();
             out.push(sp);
             continue;
         }
         // 旧格式 Narration: … 前缀
-        const legacy = /^(?:Narration|旁白)\s*[:：]\s*(.+)$/i.exec(line);
-        narrBuf.push(legacy ? legacy[1] : line);
+        const legacy = /^(?:Narration|旁白)\s*[:：]\s*(.+)$/i.exec(cleanLine);
+        narrBuf.push(legacy ? legacy[1] : cleanLine);
     }
     flushNarr();
     flushDice();

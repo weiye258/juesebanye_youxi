@@ -28,6 +28,20 @@ test('llmLogKind: 按静默生成名称归类', () => {
     assert.equal(llm.llmLogKind('别的什么'), '语言模型调用');
 });
 
+test('hostLabelFromMessages: 日志主持人以真实发给模型的提示词为准，不跟着过期状态跑', () => {
+    const llm = createLlmLog(makeDeps());
+    const main = llm.hostLabelFromMessages([
+        { role: 'system', content: '其它内容' },
+        { role: 'system', content: '<host_director>\n本拍主持人：主主持（主主持）\n上一拍调度指定的下一拍接话 / 行动对象：王秀兰\n' },
+    ]);
+    assert.deepEqual(main, { role: 'main', roleLabel: '主主持', name: '主主持', next: '王秀兰' });
+    const sup = llm.hostLabelFromMessages([
+        { role: 'system', content: '本拍主持人：配角主持（配角主持，仅本次有发言资格，范围为：王建国）\n上一拍调度指定的下一拍接话 / 行动对象：王建国\n' },
+    ]);
+    assert.deepEqual(sup, { role: 'support', roleLabel: '配角主持', name: '配角主持', next: '王建国' });
+    assert.equal(llm.hostLabelFromMessages([{ role: 'user', content: '普通输入' }]), null);
+});
+
 test('estimateTokens: 空串 0；分词器返回非数字给 null；抛错给 null', async () => {
     const llm = createLlmLog(makeDeps({ getTokenCountAsync: async s => (s === 'bad' ? NaN : s.length) }));
     assert.equal(await llm.estimateTokens(''), 0);
@@ -49,6 +63,29 @@ test('quietGenerate: 嵌套深度正确回落，异常照常抛出且深度不�
     const llmErr = createLlmLog(makeDeps({ getSettings: () => ({ llmLogEnabled: false }), runQuiet: async () => { throw new Error('boom'); } }));
     await assert.rejects(() => llmErr.quietGenerate({ quietPrompt: 'p' }), /boom/);
     assert.equal(rt.quietDepth, 0, '异常路径也要回落');
+});
+
+test('streamGenerate: 走普通生成时也维护 quietDepth / 流式预览开关并回落', async () => {
+    resetRuntimeForTests();
+    const llm = createLlmLog(makeDeps({
+        getSettings: () => ({ llmLogEnabled: false }),
+        runNormal: async () => {
+            assert.equal(rt.quietDepth, 1);
+            assert.equal(rt.streamPreviewActive, true);
+            return '流式输出';
+        },
+    }));
+    assert.equal(await llm.streamGenerate({ quietPrompt: 'p', quietName: 'Marinara 玩家回合' }), '流式输出');
+    assert.equal(rt.quietDepth, 0);
+    assert.equal(rt.streamPreviewActive, false);
+    const llmErr = createLlmLog(makeDeps({
+        getSettings: () => ({ llmLogEnabled: false }),
+        runNormal: async () => { throw new Error('stream boom'); },
+    }));
+    await assert.rejects(() => llmErr.streamGenerate({ quietPrompt: 'p' }), /stream boom/);
+    assert.equal(rt.quietDepth, 0);
+    assert.equal(rt.streamPreviewActive, false);
+    resetRuntimeForTests();
 });
 
 test('captureFinalRequest: 只在静默生成期间记录；chat 拍 messages，prompt 拍整段文本', () => {

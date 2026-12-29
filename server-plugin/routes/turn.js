@@ -8,6 +8,7 @@ const rulesets = require('../engine/rulesets');
 const tags = require('../engine/tags');
 const prompts = require('../engine/prompts');
 const perception = require('../engine/perception');
+const movement = require('../engine/movement');
 const ruleEngine = require('../engine/ruleEngine');
 const scheduleEngine = require('../engine/schedule');
 const { settingsLine, modeLabel } = require('../engine/report');
@@ -25,6 +26,86 @@ function registerTurnRoutes(router) {
             turn: (part === 'both' || part === 'turn') ? prompts.buildTurnPrompt(state, mode, { homeMapConfig: mapCfg }) : '',
             director: (part === 'both' || part === 'director') ? prompts.buildDirectorInjection(state) : '',
         });
+    }));
+
+    // 手动切换下一拍由谁主持 / 锁定哪个接话角色（下一拍调度控件上的下拉框调用）
+    router.post('/host/next', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+        const hw = widgets.find(w => w && w.type === 'host_director' && w.enabled !== false);
+        if (!hw) { res.json({ ok: false, error: '当前会话没有下一拍调度控件' }); return; }
+        const raw = String((req.body && req.body.nextSpeaker) || '').trim().slice(0, 60);
+        const cfg = (hw.config && typeof hw.config === 'object') ? hw.config : {};
+        const known = new Set();
+        for (const m of ((state.roster && state.roster.members) || [])) if (m && m.name) known.add(String(m.name));
+        for (const c of ((state.hud && state.hud.chars) || [])) if (c && c.name) known.add(String(c.name));
+        for (const n of String(cfg.supportScope || '').split(/[,，、\s]+/)) if (n.trim()) known.add(n.trim());
+        for (const n of Object.keys((cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {})) known.add(n);
+        if (raw && !known.has(raw)) { res.json({ ok: false, error: `下一拍角色「${raw}」不在当前登场角色里` }); return; }
+        if (!state.active || typeof state.active !== 'object') state.active = {};
+        state.active.nextSpeaker = raw;
+        if (raw) hw.config = Object.assign({}, cfg, { lastNext: raw });
+        const hostInfo = prompts.currentHostInfo(state);
+        const hostName = hostInfo ? hostInfo.name : '主主持';
+        stateUtil.addLog(state, 'host', raw ? `手动切换下一拍：${hostName}（接话 ${raw}）` : `手动切换下一拍：${hostName}（不锁定角色）`);
+        stateUtil.saveState(state);
+        logEvent(`下一拍主持手动切换 → ${hostName}${raw ? `（接话：${raw}）` : '（不锁定角色）'}`);
+        res.json({ ok: true, nextSpeaker: raw, hostName, state: publicSummary(state) });
+    }));
+
+    // NTR 情景面板的记录投影：直接复用地图感知 / 当前接话视角过滤酒馆历史（只读预览，不另存账本）
+    router.post('/ntr/view', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages.slice(-40) : [];
+        const requestedRaw = req.body && req.body.viewer;
+        const requested = typeof requestedRaw === 'string' ? requestedRaw.trim() : '';
+        const next = String((state.active && state.active.nextSpeaker) || '').trim();
+        const viewer = requested === '__all__' ? '' : ((requested && requested !== '__auto__') ? requested : next);
+        const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+        const mapW = widgets.find(w => w && w.type === 'homemap');
+        const mapCfg = (req.body && req.body.homeMapConfig) || (mapW && mapW.homeMapConfig) || '';
+        let filtered = { history: messages, meta: null, viewer };
+        try {
+            filtered = perception.filterRoleplayHistory(state, messages, mapCfg, {
+                allowGame: true,
+                viewer,
+                narratorMode: !viewer,
+                ignoreGroupNudge: true,
+            });
+        } catch (err) {
+            logEvent(`NTR 记录投影失败：${err && err.message ? err.message : err}`);
+        }
+        let scene = null;
+        try {
+            scene = perception.buildSceneView(state, mapCfg, {
+                viewer: filtered.viewer || viewer,
+                messages,
+            });
+        } catch (err) {
+            logEvent(`NTR 同房舞台计算失败：${err && err.message ? err.message : err}`);
+        }
+        res.json({ ok: true, viewer: filtered.viewer || viewer, history: filtered.history || messages, meta: filtered.meta || null, scene });
+    }));
+
+    // 同房声源（电视等）运行时开关 / 音量：写入 state.soundState，参与回合快照回退
+    router.post('/ntr/sound', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const id = String((req.body && req.body.emitter) || '').trim().slice(0, 40);
+        if (!id) { res.status(400).json({ ok: false, error: '缺少声源 id' }); return; }
+        if (!state.soundState || typeof state.soundState !== 'object') state.soundState = {};
+        if (!state.soundState.emitters || typeof state.soundState.emitters !== 'object') state.soundState.emitters = {};
+        const cur = state.soundState.emitters[id] && typeof state.soundState.emitters[id] === 'object' ? state.soundState.emitters[id] : {};
+        if (req.body && req.body.on !== undefined) cur.on = !!req.body.on;
+        if (req.body && req.body.volume !== undefined && Number.isFinite(Number(req.body.volume))) {
+            cur.volume = Math.max(0, Math.min(1, Number(req.body.volume)));
+        }
+        state.soundState.emitters[id] = cur;
+        stateUtil.saveState(state);
+        logEvent(`同房声源 → ${id} ${cur.on === false ? '关' : '开'}${cur.volume != null ? `（音量 ${Math.round(Number(cur.volume) * 100)}%）` : ''}`);
+        res.json({ ok: true, emitter: id, soundState: state.soundState });
     }));
 
     router.post('/turn/prepare', guard((req, res) => {
@@ -47,16 +128,32 @@ function registerTurnRoutes(router) {
         let historyOut;
         let ctxMeta = null;
         let viewer = '';
-        // 扮演模式：按「当前生成角色 / 在场角色能否听到」过滤历史对话（听不清漏字、听不到留空）。
-        if (mode === 'roleplay' && rawHistory) {
+        // 扮演模式，或主持模式且地图声音感知开启（mapSound）：按「当前生成角色 / 在场角色能否听到」处理历史对话（听不清漏字、听不到留空）。
+        const mapSound = !!(mode === 'game' && req.body && req.body.mapSound);
+        if ((mode === 'roleplay' || mapSound) && rawHistory) {
             try {
-                const quietMode = !!(req.body && req.body.quietMode);
-                // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
-                // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
-                const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
-                historyOut = filtered.history;
-                ctxMeta = filtered.meta;
-                viewer = filtered.viewer || '';
+                if (mapSound) {
+                    // 主持模式 + 地图声音：本拍由 active.nextSpeaker 决定按谁的听觉裁剪历史；
+                    // 若它不在角色名单里（例如纯旁白回合），则保留完整历史，只给在场角色算「没听清/没听到」例外。
+                    const nextSpeaker = String((state.active && state.active.nextSpeaker) || '').trim();
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, {
+                        allowGame: true,
+                        viewer: nextSpeaker,
+                        narratorMode: true,
+                        ignoreGroupNudge: true,
+                    });
+                    historyOut = filtered.history;
+                    ctxMeta = filtered.meta;
+                    viewer = filtered.viewer || '';
+                } else {
+                    // 插件自己的静默生成 = 旁白 / 主持人在写整个场景：历史原文完整保留给旁白，另给在场角色各算一份「实际听到的历史」。
+                    // 只有真正的单角色回复（酒馆群聊直接抽某个角色卡回复）才按该角色听觉裁剪历史。
+                    const quietMode = !!(req.body && req.body.quietMode) || mapSound;
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, { narratorMode: quietMode, ignoreGroupNudge: quietMode });
+                    historyOut = filtered.history;
+                    ctxMeta = filtered.meta;
+                    viewer = filtered.viewer || '';
+                }
             } catch (err) {
                 logEvent(`历史听觉过滤失败：${err && err.message ? err.message : err}`);
             }
@@ -64,22 +161,26 @@ function registerTurnRoutes(router) {
         const stable = prompts.buildStablePrompt(state, mode);
         const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
         const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
+        const viewerRoom = (ctxMeta && ctxMeta.viewerRoom) || '';
         const turnParts = [prompts.buildTurnPrompt(state, mode, {
             homeMapConfig: mapCfg,
             viewer,
+            viewerRoom,
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
         })];
-        if (mode === 'roleplay' && ctxMeta) {
+        if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
             if (iso) turnParts.push(iso);
         }
-        turnParts.push(prompts.buildDirectorInjection(state));
+        turnParts.push(prompts.buildDirectorInjection(state, { viewer }));
         const turn = turnParts.filter(Boolean).join('\n\n');
         // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
         if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
         logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
-        logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
+        const hostNow = mode === 'game' ? prompts.currentHostInfo(state) : null;
+        const hostLog = hostNow ? `｜本拍主持：${hostNow.isSupport ? '配角主持' : '主主持'}「${hostNow.name}」${hostNow.next ? `（下一拍：${hostNow.next}）` : ''}` : '';
+        logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式${hostLog}｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
         if (ctxMeta) {
             if (ctxMeta.mode === 'narrator' && ctxMeta.knowledge) {
                 logEvent(`听觉上下文隔离 → 旁白模式（完整历史保留不截断）｜在场 ${(ctxMeta.present || []).join('、') || '无'}｜已为 ${Object.keys(ctxMeta.knowledge).join('、') || '无'} 生成角色专属听觉历史（漏字「${ctxMeta.missingChar || '□'}」）`);
@@ -145,6 +246,16 @@ function registerTurnRoutes(router) {
             }
         } catch (err) {
             logEvent(`事件规则执行失败：${err && err.message ? err.message : err}`);
+        }
+        // 本回合移动轨迹：从原始正文识别「走进厨房 / 晃回客厅」等位移，再与最终 [char]/规则站位对账，
+        // 供 HUD 地图展示同回合内的进出路径（模型只在结尾写一条最终位置时也能看到中途移动）。
+        try {
+            const moves = movement.inferTurnMoves(state, (req.body && req.body.homeMapConfig) || '', text, preScene);
+            const moveText = movement.formatMoves(moves);
+            if (moveText) logEvent(`回合移动 → ${moveText}`);
+        } catch (err) {
+            state.turnMoves = [];
+            logEvent(`回合移动解析失败：${err && err.message ? err.message : err}`);
         }
         // 开场（第 0 回合）已由模型写出并解析完，清掉开场标记，之后按正常回合推进。
         if (state.active && state.active.openingPending) {

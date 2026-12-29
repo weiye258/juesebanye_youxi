@@ -15,6 +15,8 @@ export function createWidgetPresetAdd({ getLastState, settings, handlers, showTo
         if (def.type === 'nodemap' && widgets.some(w => w.type === 'nodemap')) { showToast('已经有节点地图控件了，点编辑按钮改它的提示词就行'); return; }
         if (def.type === 'rules' && widgets.some(w => w.type === 'rules')) { showToast('已经有事件规则控件了，点编辑按钮改它的规则 JSON 就行'); return; }
         if (def.type === 'schedule' && widgets.some(w => w.type === 'schedule')) { showToast('已经有作息调度台控件了，点「展开调度台」编辑时间轴就行'); return; }
+        if (def.type === 'hub' && widgets.some(w => w.type === 'hub')) { showToast('已经有秘语 Hub 控件了，点编辑按钮改协议与开关就行'); return; }
+        if (def.type === 'ntr_sim' && widgets.some(w => w.type === 'ntr_sim')) { showToast('已经有 NTR 模拟控件了，点编辑按钮改阈值、提示词与视角记录规则就行'); return; }
         if (def.type === 'rules') {
             const mapW = widgets.find(w => w && w.type === 'homemap');
             if (!mapW && getLastState().mode !== 'game') { showToast('扮演模式的事件规则依赖家庭户型图：请先添加 / 勾选 HUD 家庭户型图控件再添加事件规则（主持模式可不用地图）'); return; }
@@ -39,7 +41,11 @@ export function createWidgetPresetAdd({ getLastState, settings, handlers, showTo
         }
         try {
             if (handlers.saveWidgets) await handlers.saveWidgets(widgets.concat(w));
-            showToast(w.type === 'schedule' ? '已添加作息调度台：已自动套用当前会话角色与默认作息，点卡片「展开调度台」可改时间轴（不配也能直接用）' : `已添加控件：${w.label}`);
+            const addedMsg = w.type === 'schedule' ? '已添加作息调度台：已自动套用当前会话角色与默认作息，点卡片「展开调度台」可改时间轴（不配也能直接用）'
+                : w.type === 'hub' ? '已添加控件：秘语 Hub（点卡片或 ✎ 编辑可改开关与档案协议提示词；右下角出现「秘」悬浮按钮）'
+                : w.type === 'ntr_sim' ? '已添加控件：NTR 模拟（点卡片或 ✎ 编辑可改阈值、提示词与视角记录规则；右下角出现 NTR 悬浮按钮）'
+                : `已添加控件：${w.label}`;
+            showToast(addedMsg);
         } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
     }
 

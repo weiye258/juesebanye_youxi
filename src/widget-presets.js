@@ -53,6 +53,16 @@ export const BUILTIN_PRESET_WIDGETS = [
         id: 'preset_rules', type: 'rules', label: '事件规则（阈值触发）', icon: '⚡', position: 'hud_right', accent: '#fbbf24',
         mapWidgetId: '', ruleConfig: '', prompt: '事件规则由程序按配置自动执行（值到阈值 → 选目标 → 做动作），不需要用 [widget] 更新这个控件。支持地图动作（move_to_peep / move_to_room）、改控件（set_widget）、注入事件（narrate）和让绑定角色主动回复（character_reply；角色来自被监控控件的「绑定角色」或 who.names）。',
     },
+    {
+        id: 'preset_hub', type: 'hub', custom: true, kind: 'custom', label: '秘语 Hub', icon: '💬', position: 'hud_right', accent: '#f472b6',
+        prompt: '秘语 Hub 控件：维护角色亲密档案 / 情景卡 / 意图短语 / 高光回顾，并按可编辑的档案协议让模型在回复末尾回报阶段与数值变化。控件存在即启用；详细协议与开关在控件的编辑框里改。',
+        config: {},
+    },
+    {
+        id: 'preset_ntr', type: 'ntr_sim', custom: true, kind: 'custom', label: 'NTR 模拟', icon: '👁', position: 'hud_right', accent: '#a855f7',
+        prompt: 'NTR 情景插件：围绕「观察者被蒙在鼓里」的隐秘关系线来演。观察者只知道自己在场看见 / 听见的部分；隐秘双方的互动、位置与漏音按户型声学自动处理，不要替任何角色补全他不知道的真相。重点写隐秘方的紧张、克制、试探，以及观察者的怀疑、察觉与逼近；用 [ntr: stat / stage] 同步数值与阶段变化，不要把这些标签写进正文。角色位置 / 视角 / 漏字 / 历史记录全部复用主持调度、户型感知与酒馆历史；详细阈值、观察者 / 隐秘双方、标签说明在控件的编辑框里改。',
+        config: {},
+    },
 ];
 
 export function defaultPresetWidgets() {

@@ -12,7 +12,7 @@
 import { esc } from '../core/dom.js';
 import { ruleWidgetStatus } from '../rules.js';
 import { scheduleBodyHtml } from '../schedule.js';
-import { getWidgetType } from './registry.js';
+import { getWidgetType, customWidgetView } from './registry.js';
 import { deltaFor, fmtDelta } from './delta.js';
 
 export const clamp100 = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
@@ -162,7 +162,8 @@ export function renderWidgetBodyFromRegistry(w, accent, icon, state) {
     const typeDef = w ? getWidgetType(w.type) : null;
     if (typeDef && typeof typeDef.renderBody === 'function') {
         try {
-            const html = typeDef.renderBody({ widget: w, accent, icon, state });
+            const view = typeDef.custom ? customWidgetView(w) : w;
+            const html = typeDef.renderBody({ widget: view, accent, icon, state });
             if (typeof html === 'string') return html;
         } catch (err) {
             console.warn('[yanyuantai] 控件正文渲染失败:', w && w.type, err && err.message ? err.message : err);

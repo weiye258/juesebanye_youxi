@@ -107,6 +107,28 @@ function registerSessionRoutes(router) {
         if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
         const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
         const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        // 旧页面缓存可能带着很久以前的控件列表回来保存（host_director 还是初始的空配置）。
+        // 如果它提交的主持人配置是「全空 + 关掉主持控制」而服务端已有有效配置，保留服务端配置，避免旧缓存把主/副主持覆盖没。
+        const oldHost = before.find(w => w && w.type === 'host_director');
+        const oldCfg = oldHost && oldHost.config && typeof oldHost.config === 'object' ? oldHost.config : {};
+        const oldHasHost = !!(oldCfg.mainHostName || oldCfg.supportHostName || oldCfg.mainHostPrompt || oldCfg.supportHostPrompt || (oldCfg.charCamps && Object.keys(oldCfg.charCamps).length));
+        const hostIdx = next.findIndex(w => w && w.type === 'host_director');
+        if (oldHost && hostIdx < 0) {
+            next.push(hud.normalizeWidget(Object.assign({}, oldHost), next.length));
+            stateUtil.addLog(state, 'widget', '旧页面提交的控件列表缺少主持人控件，已保留现有主持人配置');
+        } else if (oldHasHost && hostIdx >= 0) {
+            const inc = next[hostIdx];
+            const ic = inc.config && typeof inc.config === 'object' ? inc.config : {};
+            const incHasHost = !!(ic.mainHostName || ic.supportHostName || ic.mainHostPrompt || ic.supportHostPrompt || (ic.charCamps && Object.keys(ic.charCamps).length));
+            if (!incHasHost && ic.hostControl === false) {
+                const keep = Object.assign({}, inc, {
+                    config: JSON.parse(JSON.stringify(oldCfg)),
+                    owner: inc.owner || oldHost.owner || '',
+                });
+                next[hostIdx] = hud.normalizeWidget(keep, hostIdx);
+                stateUtil.addLog(state, 'widget', '已忽略旧页面提交的空主持人配置，保留现有主/副主持设置');
+            }
+        }
         const fired = hud.expiredTimersBetween(before, next);
         state.hud.widgets = next;
         if (fired.length) {

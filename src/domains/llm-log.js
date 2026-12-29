@@ -21,6 +21,7 @@ export function createLlmLog(deps = {}) {
     const getUi = typeof deps.getUi === 'function' ? deps.getUi : () => null;
     const getTokenCountAsync = typeof deps.getTokenCountAsync === 'function' ? deps.getTokenCountAsync : null;
     const runQuiet = typeof deps.runQuiet === 'function' ? deps.runQuiet : async () => { throw new Error('quietGenerate: runQuiet 未注入'); };
+    const runNormal = typeof deps.runNormal === 'function' ? deps.runNormal : null;
 
     // chatId -> 上一次请求的 messages[]（用于估算缓存命中前缀）
     const lastLlmRequest = new Map();
@@ -41,6 +42,46 @@ export function createLlmLog(deps = {}) {
     }
 
     // 给「日志」页里的一次模型调用起个中文名
+    // 当前这一拍实际接话的主持人（与 turns-start 的署名规则保持一致）
+    function currentHostLabel(st) {
+        const widgets = (st && st.hud && Array.isArray(st.hud.widgets)) ? st.hud.widgets : [];
+        const w = widgets.find(x => x && x.type === 'host_director' && x.enabled !== false);
+        if (!w) return null;
+        const cfg = (w.config && typeof w.config === 'object') ? w.config : {};
+        if (cfg.hostControl === false) return null;
+        const next = String((st.active && st.active.nextSpeaker) || '').trim();
+        const support = String(cfg.supportHostName || '配角主持').trim();
+        const scope = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+        const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
+        const campSupport = next && (camps[next] === 'support' || camps[next] === '配角阵营');
+        const isSupport = !!next && (next === support || scope.includes(next) || campSupport);
+        const name = String((isSupport ? support : (cfg.mainHostName || '主主持')) || (isSupport ? '配角主持' : '主主持')).trim();
+        return { role: isSupport ? 'support' : 'main', roleLabel: isSupport ? '配角主持' : '主主持', name, next };
+    }
+
+    // 从真正发给模型的请求里读取本拍主持人标记，避免用前端可能过期的 rt.state 把主/配主持标反。
+    function hostLabelFromMessages(messages) {
+        if (!Array.isArray(messages)) return null;
+        let text = '';
+        for (const m of messages) {
+            if (!m) continue;
+            const c = typeof m.content === 'string'
+                ? m.content
+                : (Array.isArray(m.content) ? m.content.map(x => (x && x.text) || '').join('\n') : '');
+            if (c && c.includes('本拍主持人：')) { text = c; break; }
+        }
+        if (!text) return null;
+        const hm = /本拍主持人：\s*([^\n（(]+?)\s*[（(]([^\n）)]*)[）)]/.exec(text);
+        if (!hm) return null;
+        const role = /配角/.test(hm[2] || '') ? 'support' : 'main';
+        const roleLabel = role === 'support' ? '配角主持' : '主主持';
+        const name = String(hm[1] || '').trim();
+        const nm = /上一拍调度指定的下一拍接话\s*\/\s*行动对象：\s*([^\n]+)/.exec(text);
+        const next = nm ? String(nm[1] || '').trim().replace(/^[「“"']+|[」”"']+$/g, '') : '';
+        if (!name) return null;
+        return { role, roleLabel, name, next };
+    }
+
     function llmLogKind(quietName) {
         const n = String(quietName || '');
         if (n.includes('开场')) return '开场场景';
@@ -137,8 +178,16 @@ export function createLlmLog(deps = {}) {
         } catch (_) { cachedTokens = null; }
         const completionTokens = await estimateTokens(text);
         const totalTokens = (promptTokens != null && completionTokens != null) ? promptTokens + completionTokens : null;
+        const promptHost = hostLabelFromMessages(messages);
+        const hostLabel = (rt.state && rt.state.mode === 'game')
+            ? (promptHost || currentHostLabel(rt.state))
+            : (promptHost || null);
         const entry = {
             kind: llmLogKind(opts.quietName),
+            hostRole: hostLabel ? hostLabel.role : '',
+            hostRoleLabel: hostLabel ? hostLabel.roleLabel : '',
+            hostName: hostLabel ? hostLabel.name : '',
+            hostNext: hostLabel ? hostLabel.next : '',
             name: String(opts.quietName || '静默生成'),
             ts: new Date().toISOString(),
             durationMs: Number(durationMs) || 0,
@@ -165,14 +214,14 @@ export function createLlmLog(deps = {}) {
         try { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); } catch (_) { return Date.now(); }
     }
 
-    async function quietGenerate(opts) {
+    async function loggedGenerate(opts, runner) {
         rt.quietDepth += 1;
         rt.quietCaptured = null;
         const t0 = nowMs();
         let out = '';
         let failure = null;
         try {
-            out = await runQuiet(opts);
+            out = await runner();
             return out;
         } catch (err) {
             failure = err;
@@ -186,5 +235,22 @@ export function createLlmLog(deps = {}) {
         }
     }
 
-    return { quietGenerate, captureFinalRequest, recordLlmLog, estimateTokens, estimateCachedTokens, llmLogKind, nowMs };
+    async function quietGenerate(opts) {
+        return loggedGenerate(opts, () => runQuiet(opts));
+    }
+
+    // 主持回合流式生成：走酒馆普通生成链路（边生成边写入聊天 / 触发 STREAM_TOKEN_RECEIVED），
+    // 但仍按插件自己的生成处理（quietDepth 防止酒馆事件把流式草稿当正式回复再次解析）。
+    async function streamGenerate(opts) {
+        if (typeof runNormal !== 'function') return quietGenerate(opts);
+        const prevPreview = rt.streamPreviewActive;
+        rt.streamPreviewActive = true;
+        try {
+            return await loggedGenerate(opts, () => runNormal(opts));
+        } finally {
+            rt.streamPreviewActive = prevPreview;
+        }
+    }
+
+    return { quietGenerate, streamGenerate, captureFinalRequest, recordLlmLog, estimateTokens, estimateCachedTokens, llmLogKind, nowMs, hostLabelFromMessages };
 }

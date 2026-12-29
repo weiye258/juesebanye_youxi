@@ -5,6 +5,7 @@
 // 数据由世界生成写入、由 AI 回复里的 [widget: ...] 指令更新、玩家也可以在面板里手改。
 
 const scheduleEngine = require('./schedule');
+const ntr = require('./ntr');
 
 const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
@@ -16,14 +17,67 @@ function num(v, fallback = null) {
 
 function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
 
+// ---- 第三方 / 运行时自定义控件（P6） ----
+// 约定：widget.custom === true（kind: 'custom'）时，后端不再把未知 type 猜成内置类型；
+// type / config 与自定义顶层字段原样（做了 JSON 安全清洗和大小限制）保留，便于前端插件 reload 后继续渲染。
+const CUSTOM_RESERVED_KEYS = new Set([
+    'id', 'type', 'kind', 'custom', 'label', 'icon', 'position', 'accent', 'config',
+    'value', 'max', 'startingValue', 'dangerBelow', 'milestones', 'count', 'stats',
+    'items', 'seconds', 'running', 'slots', 'categories', 'contents', 'valueHints',
+    'prompt', 'boundChar', 'thresholds', 'sendTriggers', 'mapTriggers', 'owner',
+    'homeMapConfig', 'ruleConfig', 'mapWidgetId', 'scheduleConfig', 'scheduleRuntime',
+    'actorA', 'actorB', 'pose', 'poseLabel',
+]);
+const CUSTOM_DROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function sanitizeCustomValue(v, depth = 0) {
+    if (v == null) return null;
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string') return v.slice(0, 4000);
+    if (depth >= 6) return undefined;
+    if (Array.isArray(v)) {
+        return v.slice(0, 200).map(x => sanitizeCustomValue(x, depth + 1)).filter(x => x !== undefined);
+    }
+    if (typeof v === 'object') {
+        const out = {};
+        let n = 0;
+        for (const [k, val] of Object.entries(v)) {
+            if (n >= 100) break;
+            if (CUSTOM_DROP_KEYS.has(k)) continue;
+            const sv = sanitizeCustomValue(val, depth + 1);
+            if (sv === undefined) continue;
+            out[String(k).slice(0, 60)] = sv;
+            n++;
+        }
+        return out;
+    }
+    return undefined;
+}
+function sanitizeCustomConfig(rawCfg) {
+    if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) return {};
+    const cfg = sanitizeCustomValue(rawCfg, 0);
+    if (!cfg || typeof cfg !== 'object') return {};
+    try {
+        if (JSON.stringify(cfg).length > 60000) {
+            const out = {};
+            if (cfg.promptLine != null) out.promptLine = String(cfg.promptLine).slice(0, 1000);
+            return out;
+        }
+    } catch (_) { return {}; }
+    return cfg;
+}
+
 function normalizeWidget(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
-    const cfg = (raw.config && typeof raw.config === 'object') ? raw.config : {};
+    const cfg = (raw.config && typeof raw.config === 'object' && !Array.isArray(raw.config)) ? raw.config : {};
     const pick = key => (raw[key] !== undefined ? raw[key] : cfg[key]);
     const label = String(raw.label || raw.name || raw.id || `控件${idx + 1}`).slice(0, 80);
     const id = String(raw.id || label).trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || `widget_${idx + 1}`;
+    const isCustom = raw.custom === true || raw.kind === 'custom' || cfg.custom === true || cfg.kind === 'custom';
     let type = String(raw.type || '').toLowerCase();
-    if (!WIDGET_TYPES.has(type)) {
+    if (isCustom) {
+        type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
+    } else if (!WIDGET_TYPES.has(type)) {
         if (cfg.items || raw.items) type = 'list';
         else if (cfg.stats || raw.stats) type = 'stat_block';
         else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
@@ -56,6 +110,8 @@ function normalizeWidget(raw, idx = 0) {
         prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
         // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
         boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
+        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持）
+        owner: String(raw.owner != null ? raw.owner : (cfg.owner != null ? cfg.owner : '')).slice(0, 60),
         // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
         thresholds: [],
     };
@@ -164,6 +220,24 @@ function normalizeWidget(raw, idx = 0) {
     if (type === 'timer') {
         if (w.seconds == null) w.seconds = 0;
     }
+    if (isCustom) {
+        const cfgObj = sanitizeCustomConfig(cfg);
+        const extra = {};
+        for (const [k, v] of Object.entries(raw)) {
+            if (k === 'config' || CUSTOM_RESERVED_KEYS.has(k) || CUSTOM_DROP_KEYS.has(k)) continue;
+            const sv = sanitizeCustomValue(v, 0);
+            if (sv !== undefined) extra[String(k).slice(0, 60)] = sv;
+        }
+        const merged = Object.assign({}, extra, cfgObj);
+        for (const [k, v] of Object.entries(merged)) {
+            if (CUSTOM_DROP_KEYS.has(k) || CUSTOM_RESERVED_KEYS.has(k)) continue;
+            if (w[k] === undefined) w[k] = v;
+        }
+        w.custom = true;
+        w.kind = 'custom';
+        w.config = cfgObj;
+        if (cfgObj.promptLine != null) w.promptLine = String(cfgObj.promptLine).slice(0, 1000);
+    }
     return w;
 }
 
@@ -176,6 +250,12 @@ function findWidget(state, key) {
 }
 
 function widgetBrief(w) {
+    if (w && w.custom) {
+        const brief = w.brief != null ? w.brief : (w.config && w.config.brief);
+        if (brief != null) return String(brief);
+        if (w.promptLine) return String(w.promptLine);
+        return w.value != null ? String(w.value) : '自定义控件';
+    }
     const kind = widgetKind(w.type);
     if (kind === 'meter') return `${w.value}/${w.max}${w.dangerBelow != null ? ` (危险线 ${w.dangerBelow})` : ''}`;
     if (kind === 'stat_block') return (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ') || '（空）';
@@ -200,6 +280,8 @@ function widgetPromptLines(state) {
         if (kind === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
         // 作息调度台：整块替换为按当前游戏时间计算出的硬事实 + 可编辑提示词模板
         if (kind === 'schedule') return scheduleEngine.renderPrompt(w, state);
+        // NTR 情景插件：只随归属主持人下发，动态块由当前游戏状态 + 控件配置实时拼出（不维护独立账本/视角）
+        if (w.type === 'ntr_sim') return ntr.renderPrompt(w, state);
         if (kind === 'pairstage') {
             const line = `- [${w.id}] ${w.icon || '🎎'}${w.label} (pairstage) = 双人姿势舞台（展示中：${w.actorA || 'A'} × ${w.actorB || 'B'} · ${w.poseLabel || w.pose || '站立'}，由玩家在控件里手动切换，不需要更新这个控件）`;
             const customPrompt = String(w.prompt || '').trim();
@@ -243,6 +325,7 @@ function widgetPromptLines(state) {
         if (kind === 'counter') desc += ` | 用 [widget: ${w.id}, count: n] 更新`;
         if (kind === 'meter') desc += ` | 用 [widget: ${w.id}, value: n] 更新（0~${w.max}）`;
         if (customPrompt) desc += ` | 提示词：${customPrompt}`;
+        if (w.custom && w.promptLine) desc += ` | 控件摘要：${String(w.promptLine).slice(0, 1000)}`;
         return desc;
     }).filter(Boolean);
     return lines;

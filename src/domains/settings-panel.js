@@ -3,6 +3,7 @@
 //   · applyEnabledState：按总开关启停挂载的 UI/按钮（不删存档）
 //   · setupSettingsBlock：往酒馆扩展设置块注入 UI 并绑定事件（幂等）
 import { rt } from '../state/store.js';
+import { syncFeatureWidgets } from '../widgets/feature-widgets.js';
 import { hasGameScreenMode } from '../core/mode.js';
 import { hideNextBar } from '../nextbar.js';
 import { hideStartScreen } from '../start.js';
@@ -37,6 +38,8 @@ function updateMasterSwitchUI() {
 function applyEnabledState() {
     const on = !!settings.enabled;
     try { if (rt.ui && typeof rt.ui.setEnabled === 'function') rt.ui.setEnabled(on); } catch (err) { console.warn('[yanyuantai] ui.setEnabled', err); }
+    // 功能型控件（秘语 Hub / NTR 模拟）随总开关与当前会话控件存在性启停
+    try { syncFeatureWidgets(on, rt.state); } catch (err) { console.warn('[yanyuantai] feature widgets sync', err); }
     try { const gt = document.getElementById('mari-game-toggle'); if (gt) gt.style.display = (on && rt.state && hasGameScreenMode(rt.state)) ? '' : 'none'; } catch (_) { /* ignore */ }
     if (!on) {
         try { hideStartScreen(); } catch (_) { /* ignore */ }

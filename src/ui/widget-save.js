@@ -4,11 +4,37 @@ import { pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
 import { hmApplyPeepRows } from '../widgets/editor-fields.js';
 import { widgetKindOf } from '../widgets/definitions.js';
+import { getWidgetType } from '../widgets/registry.js';
 import { wes } from './widget-editor-state.js';
+
+// 自定义控件自动收集字段时跳过的宿主字段（这些由保存流程统一处理）
+const HOST_WIDGET_FIELDS = new Set([
+    'label', 'icon', 'position', 'accent', 'owner', 'prompt', 'boundChar',
+    'value', 'max', 'dangerBelow', 'milestones', 'count', 'seconds', 'running',
+    'items', 'stats', 'valueHints', 'slots', 'categories', 'contents',
+    'homeMapConfig', 'ruleConfig', 'scheduleConfig', 'mapWidgetId', 'actorA', 'actorB', 'pose', 'poseLabel',
+]);
+
+function collectCustomFields(body) {
+    const out = {};
+    body.querySelectorAll('[data-wg-field]').forEach(el => {
+        const key = String(el.dataset.wgField || '').trim();
+        if (!key || HOST_WIDGET_FIELDS.has(key)) return;
+        if (el.type === 'checkbox') { out[key] = !!el.checked; return; }
+        if (el.type === 'number' || el.type === 'range') {
+            const raw = String(el.value == null ? '' : el.value).trim();
+            const n = Number(raw);
+            out[key] = raw !== '' && Number.isFinite(n) ? n : null;
+            return;
+        }
+        out[key] = String(el.value == null ? '' : el.value).trim();
+    });
+    return out;
+}
 
 export function createWidgetSave(deps) {
     const {
-        getLastState, handlers, showToast, blankWidget, newWidgetId, closeWidgetEditor, presetWidgetList,
+        getLastState, settings, handlers, showToast, blankWidget, newWidgetId, closeWidgetEditor, presetWidgetList,
         readMapTriggerRows, readSendTriggerRows, refreshWidgetListModal,
     } = deps;
 
@@ -17,11 +43,26 @@ export function createWidgetSave(deps) {
         const scope = ed && ed.dataset.scope === 'preset' ? 'preset' : 'chat';
         if (!ed || (scope !== 'preset' && !getLastState())) return;
         const id = ed.dataset.wid;
-        const widgets = scope === 'preset' ? presetWidgetList() : ((getLastState().hud && getLastState().hud.widgets) || []);
+        let widgets = scope === 'preset' ? presetWidgetList() : ((getLastState().hud && getLastState().hud.widgets) || []);
+        if (scope !== 'preset' && handlers.getState) {
+            try {
+                const fresh = await handlers.getState();
+                if (fresh && fresh.hud && Array.isArray(fresh.hud.widgets)) widgets = fresh.hud.widgets;
+            } catch (_) { /* ignore */ }
+        }
         const isNew = ed.dataset.isNew === '1';
         const idx = isNew ? -1 : widgets.findIndex(x => x.id === id);
         if (!isNew && idx < 0) { closeWidgetEditor(); return; }
         const body = ed.querySelector('#mari-wg-editor-body');
+        // 作息调度台控件里附带的「AI 生成作息提示词」：存在全局设置里，随调度台控件一起保存
+        const schedGenEl = body.querySelector('[data-schedule-gen-prompt]');
+        if (schedGenEl && settings) {
+            const nextGen = String(schedGenEl.value || '').trim();
+            if (String(settings.scheduleGenPrompt || '').trim() !== nextGen) {
+                settings.scheduleGenPrompt = nextGen;
+                try { if (handlers.saveSettings) await handlers.saveSettings(); } catch (err) { console.warn('[yanyuantai] save scheduleGenPrompt failed:', err && err.message ? err.message : err); }
+            }
+        }
         const bodyType = body.querySelector('[data-wg-type]');
         const orig = isNew ? blankWidget(bodyType ? bodyType.value : (ed.dataset.wtype || 'counter')) : widgets[idx];
         const val = k => {
@@ -40,6 +81,7 @@ export function createWidgetSave(deps) {
         }
         next.position = val('position') === 'hud_right' ? 'hud_right' : 'hud_left';
         next.accent = val('accent');
+        next.owner = val('owner').slice(0, 40);
         next.prompt = body.querySelector('[data-wg-field="prompt"]') ? val('prompt').slice(0, 2000) : String(next.prompt || '');
         next.config = Object.assign({}, next.config || {});
         if (isThresholdWidgetType(next.type)) {
@@ -60,8 +102,42 @@ export function createWidgetSave(deps) {
             next.boundChar = '';
             delete next.config.boundChar;
         }
-        if (next.type === 'rules') {
-            next.mapTriggers = [];
+        const typeDef = getWidgetType(next.type);
+        if (typeDef && typeDef.custom) {
+            // 自定义 / 第三方运行时控件：数据统一存进 next.config（后端 custom 类型原样保存）
+            next.custom = true;
+            next.kind = 'custom';
+            if (!next.config || typeof next.config !== 'object' || Array.isArray(next.config)) next.config = {};
+            Object.assign(next.config, collectCustomFields(body));
+            if (typeof typeDef.saveWidget === 'function') {
+                let ok = true;
+                try {
+                    ok = typeDef.saveWidget({
+                        next, body, val, orig, isNew, scope, showToast, settings,
+                        state: getLastState(), handlers,
+                        helpers: {
+                            num: (k, d = 0) => { const n = Number(val(k)); return Number.isFinite(n) ? n : d; },
+                            text: (k, d = '') => val(k) || d,
+                            bool: (k) => { const el = body.querySelector(`[data-wg-field="${k}"]`); return !!(el && el.checked); },
+                        },
+                    });
+                } catch (err) {
+                    showToast('自定义控件保存失败：' + (err && err.message ? err.message : err));
+                    return;
+                }
+                if (ok === false) return;
+            }
+            if (!next.config || typeof next.config !== 'object' || Array.isArray(next.config)) next.config = {};
+            if (typeof typeDef.toPrompt === 'function') {
+                try {
+                    const promptLine = typeDef.toPrompt(Object.assign({}, next.config, next, { config: next.config }), { state: getLastState(), settings: handlers.settings, scope });
+                    if (promptLine != null && String(promptLine).trim()) next.config.promptLine = String(promptLine).trim().slice(0, 1000);
+                } catch (err) {
+                    console.warn('[yanyuantai] 自定义控件 toPrompt 失败:', err && err.message ? err.message : err);
+                }
+            }
+            next.position = next.position === 'hud_right' ? 'hud_right' : 'hud_left';
+        } else if (next.type === 'rules') {            next.mapTriggers = [];
             next.sendTriggers = [];
             next.thresholds = [];
             if (next.config) { delete next.config.mapTriggers; delete next.config.sendTriggers; delete next.config.thresholds; }

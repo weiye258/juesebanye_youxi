@@ -102,6 +102,16 @@ function readWidgetField(widget, field, state) {
         const st = (widget.stats || []).find(s => s && norm(s.name) === norm(name));
         return st ? finiteNum(st.value) : null;
     }
+    // 自定义控件：数值字段可以在顶层（后端 normalize 会把 config 合并上来），也可以在 widget.config 里用点路径读
+    if (widget.custom) {
+        const direct = widget[f] != null ? widget[f] : (widget.config && typeof widget.config === 'object' ? widget.config[f] : null);
+        if (direct != null) return finiteNum(direct);
+        if (f.includes('.')) {
+            let cur = widget.config;
+            for (const part of f.split('.')) { cur = cur && typeof cur === 'object' ? cur[part] : null; }
+            if (cur != null) return finiteNum(cur);
+        }
+    }
     return finiteNum(widget[f]);
 }
 
@@ -485,6 +495,8 @@ function thrOpLabel(op) {
 // - mapTriggers（地图事件）：条件满足只在地图上执行动作（移动 / 到门缝窥视 / 改控件），不调用模型
 // - sendTriggers（发送触发）：条件满足才生成发给模型的提示词事件（扮演模式可自动续写；主持模式下一轮注入）
 function thresholdField(widget, t) {
+    // 自定义控件：按规则里写的字段名（留空=value）读取，数值可在顶层或 config 里
+    if (widget && widget.custom) return String(t && t.field || 'value').trim() || 'value';
     // 行为类别来自控件规格（engine/widget-spec.js），不再手写控件类型清单
     const kind = widgetKind(widget && widget.type);
     if (kind === 'counter') return 'count';

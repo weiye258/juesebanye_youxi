@@ -3,6 +3,7 @@
 
 import { readScheduleField } from './schedule.js';
 import { widgetKindOf } from './widgets/definitions.js';
+import { getWidgetType } from './widgets/registry.js';
 
 export const DEFAULT_RULE_CONFIG = {
     version: 1,
@@ -173,6 +174,16 @@ function readSourceField(widget, field, state) {
         const st = (widget.stats || []).find(s => s && normText(s.name) === normText(name));
         return st ? numOrNull(st.value) : null;
     }
+    if (widget.custom && widget.config && typeof widget.config === 'object') {
+        const direct = widget[f] != null ? widget[f] : widget.config[f];
+        if (direct != null) return numOrNull(direct);
+        if (f.includes('.')) {
+            let cur = widget.config;
+            for (const part of f.split('.')) { cur = cur && typeof cur === 'object' ? cur[part] : null; }
+            if (cur != null) return numOrNull(cur);
+        }
+        return null;
+    }
     return numOrNull(widget[f]);
 }
 function ruleProgressPct(val, threshold, op) {
@@ -255,7 +266,11 @@ export function ruleWidgetStatus(state, widget) {
 // ---------- 数值控件自带的阈值触发（与 ruleEngine.collectWidgetTriggerRules 对应） ----------
 // 可阈值触发的类型不再手写清单：按控件规格（src/widgets/definitions.js）的 kind 判定
 const THRESHOLD_KINDS = ['meter', 'counter', 'timer', 'stat_block', 'schedule'];
-export function isThresholdWidgetType(type) { return THRESHOLD_KINDS.includes(widgetKindOf(type)); }
+export function isThresholdWidgetType(type) {
+    const def = getWidgetType(type);
+    if (def && def.custom) return def.thresholds !== false;
+    return THRESHOLD_KINDS.includes(widgetKindOf(type));
+}
 function normThrOp(raw) {
     const s = String(raw == null ? '>=' : raw).trim();
     if (s === '=' || s === '==' || s === 'eq') return '==';
@@ -270,6 +285,8 @@ function thrOpLabel(op) {
     return ({ '>': '>', '>=': '≥', '<': '<', '<=': '≤', '==': '=', '!=': '≠' })[op] || op;
 }
 export function thresholdFieldKey(widget, t) {
+    const def = widget ? getWidgetType(widget.type) : null;
+    if (def && def.custom) return String(t && t.field || 'value').trim() || 'value';
     const kind = widgetKindOf(widget && widget.type);
     if (kind === 'counter') return 'count';
     if (kind === 'timer') return 'seconds';

@@ -3,7 +3,20 @@ import { icon } from './ui/icons.js';
 import { zhTone, zhDifficulty, zhAttr, zhPool, zhSide, zhStyle, zhCheckpointLabel, zhLogType } from './zh.js';
 
 const attrs = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'];
-const fmtDate = v => String(v || '').replace('T', ' ').slice(0, 16);
+const fmtDate = v => {
+    const s = String(v || '').trim();
+    if (!s) return '';
+    let d = null;
+    // 不带时区的字符串按本地时间解析；带 Z / 偏移的 ISO 时间交给 Date 后按本地时区展示，避免 UTC 时间直接切片。
+    if (/^\d{4}[\/-]\d{1,2}[\/-]\d{1,2}[ T]/.test(s) && !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s)) {
+        const m = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})[ T](\d{1,2}):(\d{2})/.exec(s);
+        if (m) d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    }
+    if (!d) d = new Date(s);
+    if (Number.isNaN(d.getTime())) return s.replace('T', ' ').slice(0, 16);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 const HEATS = [
     { id: 'plain', label: '清汤（不涉及）' },
@@ -198,9 +211,13 @@ export function renderLlmLogEntries(entries, opts = {}) {
         const respHtml = e.ok === false
             ? `<div class="mari-llm-err">${icon('alert-triangle')} 这次生成失败：${esc(e.error || '未知错误')}</div>`
             : `<details class="mari-llm-msg"><summary><b>${icon('download')} 模型返回的内容</b> · ${resp.length.toLocaleString('en-US')} 字</summary><pre class="mari-llm-pre">${esc(resp || '（空）')}</pre></details>`;
+        const hostBadge = e.hostName
+            ? `<span class="mari-llm-host ${e.hostRole === 'support' ? 'support' : 'main'}" title="${e.hostRole === 'support' ? '这一拍由配角主持临时接手（仅本次资格）' : '这一拍由主主持接话'}">🎭 ${esc(e.hostRoleLabel || (e.hostRole === 'support' ? '配角主持' : '主主持'))} · ${esc(e.hostName)}${e.hostNext ? `（下一拍：${esc(e.hostNext)}）` : ''}</span>`
+            : '';
         return `<div class="mari-llm-card${i === 0 ? ' latest' : ''}">
             <div class="mari-llm-head">
                 <span class="mari-llm-kind">${esc(e.kind || '模型调用')}</span>
+                ${hostBadge}
                 <span class="mari-llm-time">${esc(fmtDate(e.ts))}${e.durationMs ? ` · 耗时 ${(Number(e.durationMs) / 1000).toFixed(1)} 秒` : ''}</span>
                 ${e.ok === false ? '<span class="mari-llm-badge err">失败</span>' : ''}
             </div>

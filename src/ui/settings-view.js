@@ -1,87 +1,98 @@
-// 面板「设置」页渲染（P3 从 ui.js 拆出）：renderSettings + 分组展开状态 openSettingsGroups
+// 面板「设置」/「控件」页渲染：renderSettings（设置分组）+ renderWidgetControls（舞台右边的独立「控件」标签页）
 import { esc } from '../core/dom.js';
 import { icon } from './icons.js';
 import { themeOptionsHtml } from './theme.js';
-import { SCHEDULE_GEN_DEFAULT_PROMPT } from '../schedule.js';
+import { DEFAULT_PLUGIN_INTEGRATION_PROMPT } from '../core/plugin-prompt.js';
+import { widgetTypeShortName } from '../widgets/registry.js';
 export const openSettingsGroups = new Set(['basic']);
 
-export function renderSettings(s, rulesets, state) {
-    const gmPromptValue = (state && state.gmPrompt) || '';
-    const diceOn = !!(state && state.diceEnabled === true);
-    const options = rulesets.map(r => `<option value="${esc(r.id)}" ${s.rulesetId === r.id ? 'selected' : ''}>${esc(r.name)}${r.builtin ? '（内置）' : ''}</option>`).join('');
+// 「控件」标签页：原设置页里的 HUD 控件设置单独摘出来，放在「舞台」右边
+export function renderWidgetControls(s, state) {
     const allWidgets = (state && state.hud && state.hud.widgets) || [];
     const hiddenSet = new Set();
     if (state && state.chatId) {
         try { JSON.parse(localStorage.getItem(`mari.hiddenWidgets.${state.chatId}`) || '[]').forEach(id => hiddenSet.add(String(id))); } catch (_) { /* ignore */ }
     }
-    const widgetTypeZh = { progress_bar: '进度条', gauge: '仪表', relationship_meter: '关系条', counter: '计数器', stat_block: '数值块', list: '清单', inventory_grid: '背包', timer: '倒计时', homemap: '家庭户型图', nodemap: '节点地图', rules: '事件规则', pairstage: '双人姿势', schedule: '作息调度台' };
-    const widgetRows = allWidgets.map(w => {
-        const posText = w.type === 'homemap' ? '左上地图区·可拖' : w.type === 'nodemap' ? '左上地图区·可拖' : w.type === 'rules' ? '右侧·可拖（显示触发状态）' : (w.position === 'hud_right' ? '右侧·可拖' : '左下·可拖');
-        const promptHint = String(w.prompt || '').trim();
-        return `
-        <div class="mari-hud-item">
-            <label class="mari-hud-item-main">
-                <input type="checkbox" data-hud-widget="${esc(w.id)}" ${hiddenSet.has(String(w.id)) ? '' : 'checked'}>
-                <span>${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
-                <em>${esc(widgetTypeZh[w.type] || w.type || '')} · ${esc(posText)}${promptHint ? ' · 有提示词' : ''}</em>
+        const hw = allWidgets.find(w => w && w.type === 'host_director');
+        const hcfg = (hw && hw.config && typeof hw.config === 'object') ? hw.config : {};
+        const mainHostName = String(hcfg.mainHostName || '主主持').trim() || '主主持';
+        const supportHostName = String(hcfg.supportHostName || '配角主持').trim() || '配角主持';
+        const isSupportOwner = owner => {
+            const o = String(owner || '').trim();
+            return o === supportHostName || o === '配角主持' || o === '副主持' || o.startsWith('配角');
+        };
+        const rowHtml = w => {
+            const posText = w.type === 'homemap' ? '左上地图区·可拖' : w.type === 'nodemap' ? '左上地图区·可拖' : w.type === 'rules' ? '右侧·可拖（显示触发状态）' : (w.position === 'hud_right' ? '右侧·可拖' : '左下·可拖');
+            const promptHint = String(w.prompt || '').trim();
+            return `
+            <div class="mari-hud-item" draggable="true" data-hud-drag="${esc(w.id)}" title="按住拖到上方主持人分组，可改由该主持人携带这个控件">
+                <label class="mari-hud-item-main">
+                    <input type="checkbox" data-hud-widget="${esc(w.id)}" ${hiddenSet.has(String(w.id)) ? '' : 'checked'}>
+                    <span>${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
+                    <em>${esc(widgetTypeShortName(w.type))} · ${esc(posText)}${promptHint ? ' · 有提示词' : ''}</em>
+                </label>
+                <button type="button" class="mari-hud-edit-btn" data-hud-edit="${esc(w.id)}" title="编辑这个控件（含提示词${w.type === 'homemap' ? '和户型 JSON' : w.type === 'rules' ? '和事件规则 JSON' : ''}）">${icon('pencil')}</button>
+            </div>`;
+        };
+        const mainWidgets = allWidgets.filter(w => w && !isSupportOwner(w.owner));
+        mainWidgets.sort((a, b) => (b.type === 'host_director' ? 1 : 0) - (a.type === 'host_director' ? 1 : 0));
+        const supportWidgets = allWidgets.filter(w => w && isSupportOwner(w.owner));
+        const hostCfgBtn = (key) => (key === 'main' && hw)
+            ? `<button type="button" class="mari-host-cfg-btn" data-hud-edit="${esc(hw.id)}" title="打开「🎬 下一拍调度」控件，填写主主持 / 配角主持名称、负责角色、阵营和提示词">${icon('settings')} 配置主持人</button>`
+            : '';
+        const hostGroupHtml = (key, title, name, list, hint) => `
+            <div class="mari-host-group" data-host-group="${key}" data-host-name="${esc(name)}">
+                <div class="mari-host-group-head"><b>${title} · ${esc(name)}</b><span class="mari-host-group-tools">${hostCfgBtn(key)}<em>${list.length} 个控件</em></span></div>
+                <div class="mari-hud-list">${list.length ? list.map(rowHtml).join('') : `<div class="mari-hint">${hint}</div>`}</div>
+                <div class="mari-host-resize" data-host-resize="1" title="按住拖动调整这个分组的大小" aria-label="拖动调整分组大小"></div>
+            </div>`;
+        const widgetRows = [mainWidgets, supportWidgets].some(x => x.length);
+    return `
+        <div class="mari-settings mari-widget-controls">
+            <label><input type="checkbox" data-setting="showHud" ${s.showHud !== false ? 'checked' : ''}> 显示游戏 HUD（地图 / 数值 / 任务 / 角色卡片）</label>
+            <div class="mari-hud-manager">
+                <div class="mari-presets-head">
+                    <b>当前会话的 HUD 控件（拖动归属主持人 / 选显示哪些 / 新增 / 编辑 / 删除）</b>
+                    <button type="button" data-mari-action="add-widget">＋ 新增控件</button>
+                </div>
+                <div class="mari-hint">主持人名称、负责角色和提示词在「${icon('settings')} 配置主持人」按钮里改（就是 🎬 下一拍调度控件）。把控件卡片拖到对应主持人分组：主持人发消息生成时只带上自己名下的控件（没分组的默认归主主持）。每个控件都能点 ${icon('pencil')} 编辑自己的标题、配置和「提示词」；勾选 = 显示，取消勾选 = 只是隐藏（数据和存档保留）。全部控件都能按住标题栏拖到任意位置（位置按当前会话记住）。秘语 Hub / NTR 模拟也可以在这里快捷添加和编辑。</div>
+                <div class="mari-host-groups">
+                    ${hostGroupHtml('main', '🎭 主主持', mainHostName, mainWidgets, '把主主持要带的控件拖到这里。')}
+                    ${hostGroupHtml('support', '🎭 配角主持', supportHostName, supportWidgets, '把配角主持要带的控件拖到这里。')}
+                </div>
+                <div class="mari-hint">${widgetRows ? '' : (state ? '当前会话还没有 HUD 控件。点「＋ 新增控件」自己做一个，或在向导里让 AI 生成一套。进入已有主持会话时，旧版家庭户型图 / 节点地图会自动迁移成这里的控件。' : '还没有进入 Marinara 会话。打开一个会话后可以在这里管理它的 HUD 控件。')}</div>
+                <div class="mari-hud-presets">
+                    <span>快捷添加：</span>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="homemap">${icon('home')} 家庭户型图</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="nodemap">${icon('map')} 节点地图</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="rules">${icon('zap')} 事件规则</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="bond">${icon('heart')} 好感 / 欲望</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="risk">${icon('alert-triangle')} 风险值</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="timer">${icon('clock')} 倒计时</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="notes">${icon('square-pen')} 线索清单</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="bag">${icon('backpack')} 背包</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="schedule">${icon('clock')} 作息调度台</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="hub">💬 秘语 Hub</button>
+                    <button type="button" data-mari-action="add-widget-preset" data-preset="ntr">👁 NTR 模拟</button>
+                </div>
+            </div>
+            <label>${icon('puzzle')} 控件融入提示词（所有控件共用，自动加在每个控件规则最前面；清空 = 不加）
+                <textarea data-setting="pluginIntegrationPrompt" rows="4" spellcheck="false" placeholder="这是插件融入，结合历史记录和插件信息，让故事自然而然地发展。当插件的信息和当前剧情不符时，可能是用户修改了聊天记录或者增删了插件。本回合请根据历史记录合理更新数值。">${esc(s.pluginIntegrationPrompt != null ? s.pluginIntegrationPrompt : DEFAULT_PLUGIN_INTEGRATION_PROMPT)}</textarea>
             </label>
-            <button type="button" class="mari-hud-edit-btn" data-hud-edit="${esc(w.id)}" title="编辑这个控件（含提示词${w.type === 'homemap' ? '和户型 JSON' : w.type === 'rules' ? '和事件规则 JSON' : ''}）">${icon('pencil')}</button>
-        </div>`;
-    }).join('');
+            <div class="mari-hint">修改后自动保存。秘语 Hub、NTR 模拟以及以后新增的控件在拼自己的规则块（协议 / 场景 / 标签）之前都会先拼上这段，让模型在聊天记录被改过或控件增删后，也能结合历史记录把控件状态合理更新，不生硬照抄过期信息。</div>
+                    </div>`;
+}
+
+export function renderSettings(s, rulesets, state) {
+    const gmPromptValue = (state && state.gmPrompt) || '';
+    const diceOn = !!(state && state.diceEnabled === true);
+    const options = rulesets.map(r => `<option value="${esc(r.id)}" ${s.rulesetId === r.id ? 'selected' : ''}>${esc(r.name)}${r.builtin ? '（内置）' : ''}</option>`).join('');
     const group = (id, title, body, hint = '') => `<details class="mari-set-group" data-set-group="${id}" ${openSettingsGroups.has(id) ? 'open' : ''}><summary>${title}</summary><div class="mari-set-body">${hint ? `<div class="mari-hint">${hint}</div>` : ''}${body}</div></details>`;
 
     const basicBody = `
         <label><input type="checkbox" data-setting="enabled" ${s.enabled ? 'checked' : ''}> ${icon('plug')} 总开关：启用 Marinara 全部功能（取消勾选 = 一键停用插件的一切界面与自动行为）</label>
         <label><input type="checkbox" data-setting="autoInject" ${s.autoInject ? 'checked' : ''}> 自动注入分层提示词（把当前世界 / 角色 / HUD 控件提示词等发给模型）</label>
         <label><input type="checkbox" data-setting="autoProcess" ${s.autoProcess ? 'checked' : ''}> 自动解析并执行回包标签（把模型回复里的标签执行并把正文清理干净）</label>`;
-
-    const presetWidgets = Array.isArray(s.presetWidgets) ? s.presetWidgets : [];
-    const presetRows = presetWidgets.map(w => {
-        const pv = String(w.prompt || '').trim();
-        return `<div class="mari-hud-item mari-preset-widget-item">
-            <div class="mari-preset-widget-row">
-                <span class="mari-preset-widget-title"><b>${esc((w.icon || '') + ' ' + (w.label || w.id))}</b><em>${esc(widgetTypeZh[w.type] || w.type || '')} · 点右侧编辑按钮查看 / 修改</em></span>
-                <button type="button" class="mari-hud-edit-btn" data-preset-widget-edit="${esc(w.id)}" title="查看 / 修改这个预置控件的标题、数值和生成逻辑（prompt）">${icon('pencil')}</button>
-            </div>
-            <div class="mari-preset-widget-prompt">${esc(pv || '（还没有填写生成逻辑）')}</div>
-        </div>`;
-    }).join('');
-    const presetWidgetsBody = `
-        <div class="mari-hud-manager mari-preset-widgets-box">
-            <div class="mari-presets-head">
-                <b>${icon('puzzle')} 预置 HUD 控件库（展示 / 查看 / 修改；创建世界时在向导里选择加入哪些）</b>
-                <span style="display:flex;gap:6px;flex-wrap:wrap">
-                    <button type="button" data-mari-action="preset-widgets">管理 / 新增 / 修改预置控件</button>
-                </span>
-            </div>
-            <div class="mari-hint">这里只是控件库：展示每个预置控件的内容和它自己的运行逻辑（prompt），点 ${icon('pencil')} 查看 / 修改，或点右上角「管理 / 新增 / 修改预置控件」新增 / 删除。创建世界时在向导「世界」步骤勾选要加入哪些控件；勾选的会整份拼进生成提示词并原样加入新世界，没勾选或删除的不会出现。每个控件的「提示词」只决定这一个控件怎么运行。所有 HUD 控件共用的规则（每回合 [widget] 更新标签、建世界时怎么设计控件、怎么保留勾选的控件）已经集中放在「${icon('sliders-horizontal')} 提示词预设 → HUD 控件」一处，不在这里重复。 <button type="button" data-mari-action="open-hud-presets">${icon('sliders-horizontal')} 打开 HUD 控件相关提示词预设</button></div>
-            <div class="mari-hud-list">${presetRows || '<div class="mari-hint">预置控件库现在是空的（被删光了）。可以点右上角「管理 / 新增 / 修改预置控件」重新添加，或打开已有 Marinara 聊天后用「从当前会话导入」把旧控件找回来；创建世界时在向导里勾选要加入的控件。</div>'}</div>
-        </div>`;
-    const hudBody = `
-        <label><input type="checkbox" data-setting="showHud" ${s.showHud !== false ? 'checked' : ''}> 显示游戏 HUD（地图 / 数值 / 任务 / 角色卡片）</label>
-        ${presetWidgetsBody}
-        <div class="mari-hud-manager">
-            <div class="mari-presets-head">
-                <b>当前会话的 HUD 控件（选显示哪些 / 新增 / 编辑 / 删除 / 拖动位置）</b>
-                <button type="button" data-mari-action="add-widget">＋ 新增控件</button>
-            </div>
-            <div class="mari-hint">点「＋ 新增控件」后可选择的控件类型里包含「${icon('home')} HUD 家庭户型图」和「${icon('map')} 节点地图」。每个控件都能点 ${icon('pencil')} 编辑自己的标题、配置和「提示词」：提示词就是这个控件的生成 / 运行逻辑（代表什么、何时更新、归零 / 危险时怎么演），模型设计控件时会写在这里，开局前可在开始画面「${icon('puzzle')} HUD 控件提示词」里看和改，开局和之后每回合都会随控件发给主持人；新增控件会自动加上，删除控件时一起移除。所有控件都能按住标题栏拖到任意位置（位置按当前会话记住）。勾选 = 显示，取消勾选 = 只是隐藏（数据和存档保留）。</div>
-            <div class="mari-hud-list">${widgetRows || '<div class="mari-hint">当前会话还没有 HUD 控件。点「＋ 新增控件」自己做一个，或在向导里让 AI 生成一套。进入已有主持会话时，旧版家庭户型图 / 节点地图会自动迁移成这里的控件。</div>'}</div>
-            <div class="mari-hud-presets">
-                <span>快捷添加：</span>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="homemap">${icon('home')} 家庭户型图</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="nodemap">${icon('map')} 节点地图</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="rules">${icon('zap')} 事件规则</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="bond">${icon('heart')} 好感 / 欲望</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="risk">${icon('alert-triangle')} 风险值</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="timer">${icon('clock')} 倒计时</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="notes">${icon('square-pen')} 线索清单</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="bag">${icon('backpack')} 背包</button>
-                <button type="button" data-mari-action="add-widget-preset" data-preset="schedule">${icon('clock')} 作息调度台</button>
-            </div>
-        </div>
-        <label>${icon('clock')} 作息调度台 · AI 生成作息提示词（已填入当前生效模板，可直接在这里改并保存落盘；清空则回退内置默认。可用占位符：<code>{{world}}</code> <code>{{player}}</code> <code>{{characters}}</code> <code>{{map_label}}</code> <code>{{rooms}}</code> <code>{{current_time}}</code> <code>{{existing_schedule}}</code> <code>{{extra}}</code> <code>{{language}}</code>）
-            <textarea data-setting="scheduleGenPrompt" rows="10" spellcheck="false">${esc(s.scheduleGenPrompt || SCHEDULE_GEN_DEFAULT_PROMPT)}</textarea></label>`;
 
     const uiBody = `
         <label>界面主题（言渊台皮肤：只换配色与光效，不影响功能；三套皮肤共用同一套控件）
@@ -152,7 +163,7 @@ export function renderSettings(s, rulesets, state) {
                 <b>提示词预设（发给模型的大段说明，全部可改、自动保存、默认中文）</b>
                 <button data-mari-action="reset-all-presets" type="button">全部恢复默认</button>
             </div>
-            <div class="mari-hint">改完点每项的「保存」立即生效（不用重启）；「恢复默认」只恢复这一项。带 {{占位符}} 的预设请保留占位符。和 HUD 控件有关的提示词全部集中在「HUD 控件」分组：每回合 [widget] 更新标签、建世界控件设计规则、控件 JSON 模板、勾选预置控件的保留规则；每个控件自己的运行逻辑仍在「${icon('puzzle')} HUD 控件与家庭户型图 → 预置控件库」里点 ${icon('pencil')} 改。</div>
+            <div class="mari-hint">改完点每项的「保存」立即生效（不用重启）；「恢复默认」只恢复这一项。带 {{占位符}} 的预设请保留占位符。和 HUD 控件有关的提示词全部集中在「${icon('sliders-horizontal')} 提示词预设 → HUD 控件」分组：每回合 [widget] 更新标签、建世界控件设计规则、控件 JSON 模板、勾选预置控件的保留规则；每个控件自己的运行逻辑在「${icon('puzzle')} 控件」标签页里点 ${icon('pencil')} 改，预置控件在创建世界向导里勾选和管理。</div>
             <div id="mari-prompt-presets"><div class="mari-hint">正在读取预设…</div></div>
         </div>`;
 
@@ -166,7 +177,6 @@ export function renderSettings(s, rulesets, state) {
         <div class="mari-settings">
             <div class="mari-hint">设置已按功能收起：点下面任意一栏展开；每栏只显示相关选项，不用再翻长页面找功能。</div>
             ${group('basic', `${icon('plug')} 基础开关`, basicBody)}
-            ${group('hud', `${icon('puzzle')} HUD 控件与家庭户型图`, hudBody, '家庭户型图、事件规则等现在都是 HUD 控件体系里的插件：新增 / 编辑 / 删除都在这里，配置与提示词跟着控件走；创建世界时选哪个才加哪个。')}
             ${group('ui', `${icon('monitor')} 界面与显示`, uiBody)}
             ${group('gm', `${icon('gamepad-2')} 主持、回合与提示词`, gmBody)}
             ${group('prompts', `${icon('sliders-horizontal')} 提示词预设`, presetsBody)}

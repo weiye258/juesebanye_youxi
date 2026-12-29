@@ -3,7 +3,7 @@
 SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后端插件运行，缺后端时自动降级到浏览器本地引擎）。
 本目录是原版 `marinara-engine` 扩展的**独立重构副本**：命名空间、设置键、样式与构建均已分离，可与原版并存，但请勿同时启用两个（会挂两套界面）。
 
-## 当前状态（P0 + P1 + P2 + P3 + P4 + P5）
+## 当前状态（P0 + P1 + P2 + P3 + P4 + P5 + P6）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -13,6 +13,9 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 | P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 拆目录 + barrel；`ui.js` 2397→410 行（子模块在 `src/ui/`）；`gameui.js` 1044→343 行（子模块在 `src/gameui/`，运行态集中在 `gs`） | ✅ |
 | P4 | 视觉组件化：Lucide 内联 SVG 图标系统 `src/ui/icons.js`（界面 emoji 全替换，控件数据自身的 `icon` 字段保持任意字符兼容）；a11y 统一 `src/ui/a11y.js`（弹窗焦点陷阱 / Esc 弹窗栈 / 焦点归还）；z-index 阶梯 token（`--yy-z-*`）；面板 8 个 tab 并 3 组（状态 / 剧情 / 系统）；移动端（≤768px）底部抽屉 + 遮罩 + HUD 横向胶囊条；`:focus-visible` 统一焦点环；危险操作统一走 ConfirmDialog；Toast 右上角堆叠 | ✅ |
 | P5 | 后端与收尾：`plugins/marinara-engine` 路由按域拆到 `routes/*.js`（41 个路由，`index.js` 只剩 34 行注册）+ `routes/kit.js` 的 `guard` 统一 500 JSON 契约；`engine/storage.js` 原子写（临时文件 + rename）+ `.bak` 备份 + 损坏隔离；`engine/migrations.js` 状态迁移链（`v1 → v2` 自动升级）；`build/build-local-engine.mjs` 把后端 `index.js + engine/ + routes/` 同源打进 `vendor/marinara-engine.local.js`（垫片补 `copyFileSync` / `renameSync`）；后端 `tests/` 37 条（含规则引擎阈值触发）、扩展单测 67 条（含作息时间 / 偏差）；`shot10` 离线端到端回归 | ✅ |
+| P6 | 真正可扩展化：① 控件注册接口补齐 `editorFields` / `saveWidget`(别名 `save`) / `toPrompt` / 阈值字段约定；保存时自动把非宿主 `data-wg-field` 收进 `widget.config`，`renderBody` / `editorFields` 拿到合并后的视图，阈值触发器支持自定义字段（含 `config.<字段>` 点路径）；② 后端 `hud.js` / `ruleEngine.js` 对 `custom:true`（或 `kind:'custom'`）控件原样保留 `type` / `config` / 顶层自定义字段并支持阈值读取，`widgetPromptLines` 自动追加 `控件摘要：config.promptLine`；③ 新增功能插件注册表 `src/core/features.js`：`registerFeature / getFeature / initFeatures / setFeaturesHostEnabled / featureSettingsGroups / bindFeatureSettings`，支持 `init(ctx)` 返回 controller（`boot/destroy/setHostEnabled`）与设置页折叠分组（`settings.html(ctx) + bind(root, ctx)`），晚注册自动初始化；④ 秘语 Hub 迁入 `src/hub/feature.js` 注册为 `id:'hub'` 功能插件，核心删除所有 Hub 硬编码接线；全局暴露 `window.YanyuantaiFeatures`；新增 `tests/features.test.mjs`、`tests/widget-custom.test.mjs`，后端新增 custom normalize / 阈值测试；`shot16`、`shot17` 端到端验收 | ✅ |
+| NTR 情景 | 已并入主持 + 地图系统（2026-12-29 重做）：① NTR 不再是独立小引擎——删除独立场景 / 独立记录账本 / 独立 viewer / 历史二次过滤 / localStorage 状态，角色位置、下一拍视角、漏字与历史裁剪全部复用主持调度 + 户型感知 + 酒馆历史；② 只保留控件 `config`（观察者 / 隐秘双方 / 起疑阈值 / 阶段 / 三组数值 / 标签说明）与通用提示词，随游戏存档落盘并参与快照回退；默认观察者自动取反派（《秀儿的欲望》= 王建国），隐秘双方默认玩家 + 其余登场角色（峰儿 / 王秀兰）；③ 提示词走标准 HUD 控件通道（`hud.widgetPromptLines`），动态拼入当前阶段、角色位置、下一拍视角与数值，只随控件归属的主持人下发；模型回复里的 `[ntr: stat / stage]` 由服务端 `engine/tags.js` 解析并写回控件 `config`（标签自动剥离，起疑达阈值自动进 `suspected`）；④ 前端面板展示当前情景 / 数值 ±5 / 阶段切换，并用 `/ntr/view` 复用 `perception.filterRoleplayHistory` 投影酒馆历史（只读预览，不改写历史）；⑤ `tests/ntr.test.mjs` 6 条 + 真实存档提示词验证（主主持带 NTR 块、配角主持不带） | ✅ |
+| 统一控件 | 言渊台只有一套控件体系：秘语 Hub 与 NTR 模拟已作为内置控件类型收进 `src/widgets/definitions.js`（`hub` / `ntr_sim`，`kind:'custom'`），可在「设置 → HUD 控件」快捷添加、与普通控件一样勾选隐藏 / 编辑 / 删除，并补进预置控件库；设置表单在各自控件编辑框里（`src/hub/settings-html.js`、`ntrSettingsHtml`），不再是独立「插件管理」分组；引擎仍由 `src/core/features.js` 启动，但只有当前会话 `state.hud.widgets` 里存在且未隐藏对应控件时才运行（`src/widgets/feature-widgets.js` 同步 hostEnabled，删控件即停用并隐藏悬浮按钮）；全局可编辑「控件融入提示词」挪到 HUD 控件分组（`data-setting="pluginIntegrationPrompt"`，清空即不注入），`src/core/plugin-prompt.js` 自动拼在 Hub 协议 / NTR 规则最前面；窗口拖动缩放沿用 `src/floating-panel.js`；`tests/plugin-manager.test.mjs` + `shot22-widget-unify-e2e.mjs` 端到端验收（当前测试 147 条） | ✅ |
 | 体验 | 游玩反馈（v2.0.0 之后）：数值差值气泡（本回合 `+N/-N` 短暂显示在控件 / 角色卡数值旁）+ 面板状态页「近期变化」；规则触发「剧情事件」列表（规则名 / 动作类型 / 注入文本 / 待注入或已注入，`state.ruleEvents` + 后端事件补 `type`）；「↶ 回退上一轮」（下一步条 + 全屏游戏界面，确认弹窗后回退数值与聊天，复用记录弹窗同一套逻辑）；`tests/delta.test.mjs` + `tests/turn-experience.test.mjs`；`shot13` 体验端到端 | ✅ |
 
 ## GitHub 发布仓库
@@ -42,6 +45,8 @@ src/
                            老标记位（roleplayReplyUnlimitedMigrated / presetWidgetsSeeded…）仍识别，
                            迁移只追加不改旧条目，执行完写 settings.schemaVersion
     mode.js                hasGameScreenMode(st)（主持/扮演才启用游戏界面）
+    plugin-prompt.js       ★ 全局插件融入提示词：默认值 / 读取 / 包在功能插件规则最前面
+  floating-panel.js        ★ 通用浮窗：拖动位置 + 八向缩放 + 几何落盘（功能插件窗口共用）
   domains/                 ★ 业务域（统一风格：createXxx(deps) 注入依赖 → 返回方法对象；不反向 import index）
     llm-log.js             createLlmLog({getChatId,getSettings,getUi,getTokenCountAsync,runQuiet})
                            → quietGenerate / captureFinalRequest / recordLlmLog / estimateTokens / llmLogKind
@@ -108,6 +113,8 @@ src/
     stagefx.js             舞台窥视特效
     render.js              主渲染 renderHudHomeMap
   schedule/                ★ schedule.js 拆出的子模块（P3；schedule.js 为 barrel，对外 API 不变）
+  hub/                     ★ 秘语 Hub（言渊台内置功能模块：角色亲密档案 / 情景卡 / 意图短语 / 高光回顾；独立浮动按钮 + 侧滑抽屉，不依赖言渊台皮肤组件；数据在 localStorage `yyhub_v1`，设置入口在面板「设置 → 秘语 Hub」）
+    controller.js          装配：数据引擎 + 酒馆桥接 + 独立抽屉 UI + AI 回复 `[秘语｜…]` 标签处理（随言渊台启动，不再作为独立酒馆扩展）
     model.js               默认配置 / normalize / 时间换算 / 角色匹配
     gen.js                 AI 生成作息（提示词 + 解析校验 + 修复报告）
     runtime.js             scheduleSnapshot / readScheduleField / 提示词渲染 / HUD 卡片
@@ -126,8 +133,17 @@ src/
     render.js              步骤条、各步骤表单、HUD 控件清单 / 预置勾选、确认页摘要
     worldgen.js            一键生成完整世界 / AI 润色世界观
     flow.js                open / close / toggleChar / next / buildPayload
+  ntr/                     ★ NTR 情景插件（已并入主持 + 地图系统：配置随控件 config、提示词走标准 HUD 通道、[ntr] 服务端解析）
+    model.js               前端纯函数：默认角色推断 / config 归一化 / 数值与摘要（无独立账本 / 无 localStorage）
+    controller.js          轻量控制器：读写当前控件 config、手动 ±5 / 切阶段、调用 /ntr/view 投影酒馆历史、控件编辑表单 HTML
+    ui.js                  浮动按钮 + 可拖动缩放抽屉：当前情景 / 阶段与数值 / 视角过滤记录投影（只读）
+    feature.js             注册到功能插件注册表（仅负责面板启停）
+  server-plugin/engine/ntr.js  后端 NTR 情景纯函数：renderPrompt（随归属主持人下发）、applyTag（stat / stage 写回控件 config）、旧控件迁移
   styles/tokens.css        ★ 设计变量（三层：基础 / 语义 / 主题；含 --yy-z-* 层级阶梯与 --yy-dur-* 动效 token）
-  styles/legacy.css       旧样式（组件样式逐步迁出；根级浮层的 z-index 已统一引用 --yy-z-*）
+  styles/hub.css           ★ 秘语 Hub 独立界面样式（#yyhub- / .yyhub- 前缀，只取酒馆主题变量 --SmartTheme*，不依赖言渊台皮肤）
+  styles/ntr.css           ★ NTR 模拟独立界面样式（#yy-ntr- / .yy-ntr- 前缀：悬浮按钮、抽屉、地图舞台与泄露/剪影动效）
+  styles/floating.css      ★ 通用浮窗拉伸手柄样式（.yy-float-rs-*，供 floating-panel.js 使用）
+  styles/legacy.css       旧样式（组件样式逐步迁出；根级浮层的 z-index 已统一引用 --yy-z-*；含插件管理嵌套分组样式）
   styles/skin.css          ★ 幻夜皮肤层（只覆盖外观属性，不改布局）
   api.js commands.js segments.js rules.js hudmap.js schedule.js pairstage.js
   ui.js gameui.js wizard.js panels.js start.js nextbar.js draggable.js
@@ -137,7 +153,7 @@ build/build-widget-spec.mjs   ★ 控件规格同源（P2）：src/widgets/defin
 build/build-local-engine.mjs  ★ 同源构建（P5）：后端 index.js + engine/ + routes/ → vendor/marinara-engine.local.js
 build/local-engine-shim.js    ★ 本地引擎运行时垫片源（fs / path / crypto / express / Buffer 的浏览器实现；含 copyFileSync / renameSync）
 build/local-engine-boot.js    ★ 本地引擎启动器（模块加载器 + 假 express router + __call 请求分发）
-tests/                     单元测试（node --test，78 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发、数值差值、剧情事件行 / 回退轮次）
+tests/                     单元测试（node --test，144 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发、数值差值、剧情事件行 / 回退轮次、秘语 Hub 标签协议 / 档案 / 存储 / 引擎、功能插件注册表、插件管理 / 全局插件融入提示词、自定义控件注册/保存/阈值、NTR 模拟场景/声音传播/遮挡/视角上下文/功能钩子、NTR 真实游戏适配/自动换角/跨房间物理）
 docs/ARCHITECTURE.md       架构与数据流（请求链路 / 同源构建 / 持久化与迁移 / 约定速查 / 测试矩阵）
 docs/adding-a-widget.md    ★ 新增 HUD 控件教程（内置路线 + 第三方运行时注册 + 常见坑）
 dev/skin-preview.html      皮肤静态预览页（开发验色用）
@@ -161,7 +177,7 @@ style.css                  ★ 构建产物，请勿直接编辑
 ```bash
 npm run build     # 样式 → style.css，并同源重建 vendor 本地引擎（纯 node 内置模块，无需依赖；--no-engine 只建样式）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 78 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差 + 数值差值 + 剧情事件行 / 回退轮次）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 144 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差 + 数值差值 + 剧情事件行 / 回退轮次 + 秘语 Hub + 功能注册表 / 自定义控件 + NTR 模拟）
 npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
@@ -216,7 +232,7 @@ plugins/marinara-engine/
 
 ```bash
 cd D:/SillyTavern/plugins/marinara-engine && npm test && npm run lint   # 37 条后端单测 + lint（0 error / 11 warning 基线）
-# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 78 条
+# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 144 条
 ```
 
 ### P5 约定（后端 / 持久化 / 本地引擎）
@@ -253,25 +269,30 @@ cd D:/SillyTavern/plugins/marinara-engine && npm test && npm run lint   # 37 条
 
 现有 13 种内置控件都走这条路；`kind` 取值与后端行为对应见教程表格与 `src/widgets/definitions.js` 顶部注释。
 
-### 第三方运行时注册（只前端，不改仓库）
+### 第三方运行时注册（自定义 `custom` 控件，不改仓库）
 
 ```js
 window.YanyuantaiWidgets.register({
-    type: 'my_meter',            // 类型键（必填，唯一）
-    label: '🧪 我的仪表',         // 编辑器下拉文案
-    icon: '🧪',                  // 新建时的默认图标
-    prompt: '……',               // 新建时的默认提示词
+    type: 'mood_board',          // 类型键（必填，唯一）
+    kind: 'custom',              // 建议显式写 custom:true / kind:'custom'
+    custom: true,
+    label: '😊 心情板',           // 编辑器下拉文案
+    icon: '😊',                  // 新建时的默认图标
+    prompt: '心情板：用 mood 表示心情值，剧情变化时更新。', // 新建时的默认提示词
     pinned: false,               // true = 常驻左上角地图区（编辑器不显示「位置」）
     order: 200,                  // 下拉排序（内置 10~90，第三方默认 100）
-    defaults: () => ({ value: 0, max: 100 }),   // 新建时的初始字段
-    renderBody: ({ widget, accent }) => `<b>${widget.value}/${widget.max}</b>`,  // HUD 正文 HTML（可选，缺省显示 widget.value）
-    editorFields: (w, ctx) => `<label>当前值<input type="number" data-wg-field="value" value="${w.value ?? 0}"></label>`, // 编辑弹窗专属字段（可选）
+    defaults: () => ({ config: { mood: 50, note: '平静' } }),
+    renderBody: ({ widget }) => `<b>心情 ${widget.mood}</b>`, // 收到的是合并了 config 的视图
+    editorFields: (w) => `<label>心情值<input type="number" data-wg-field="mood" value="${w.mood ?? 50}"></label>`,
+    saveWidget: ({ next, helpers }) => { next.config.mood = helpers.num('mood', 50); }, // 可选；返回 false 可中止保存
+    toPrompt: (w) => `当前心情：${w.mood}`, // 可选；保存时写入 config.promptLine 并随控件发给模型
 });
 ```
 
-- 编辑器外壳字段（标题 / 图标 / 位置 / 主题色 / 绑定角色 / 阈值触发 / 提示词）由 `widgetEditorHtml` 统一提供；`ctx` 是水合上下文 `{ settings, state, scope, isNew }`。
-- **第三方类型只在前端生效**：服务端与本地引擎的 `widget-spec.js` 不知道它，`[widget]` 字段语义 / 阈值字段 / 世界生成清单都不认；要这些能力请走内置路线。
-- `window.YanyuantaiWidgets` 另外暴露 `get(type)` / `list()` / `options()`（`registerWidgetType` 的别名），注册按 `order` 排序。
+- 编辑器外壳字段（标题 / 图标 / 位置 / 主题色 / 绑定角色 / 阈值触发 / 提示词）由 `widgetEditorHtml` 统一提供；`editorFields` 里的 `data-wg-field` 字段会自动收进 `widget.config`（数字/勾选/文本自动识别类型），`saveWidget` 可再校验或派生字段，`toPrompt` 生成摘要写入 `config.promptLine`。
+- **后端会原样保存 custom 控件**：`hud.js` 的 `normalizeWidget` 对 `custom:true` / `kind:'custom'` 保留 `type`、`config` 与顶层自定义字段（超长时只保留 `promptLine`），`widgetPromptLines` 自动追加 `控件摘要：…`；`ruleEngine.js` 阈值字段可读顶层、`config[field]` 或点路径；`thresholdFieldKey` 对 custom 默认字段为 `value`，可用地图 / 发送触发器。未标 custom 的未知类型仍走旧的兜底推断以兼容历史数据。
+- **仍属前端运行时类型**：世界生成提示词不会自动列它（世界生成清单来自内置 `definitions.js` 规格）；刷新后需由宿主扩展重新 `register`（建议在扩展初始化时注册）。
+- `window.YanyuantaiWidgets` 暴露 `register / get / list / options`；`window.YanyuantaiFeatures` 暴露 `register / get / list / destroy` 供功能插件注册（详见 `src/core/features.js` 与 `src/hub/feature.js` 示例）；功能插件流水线可注册发送前 / 生成后钩子（`registerFeatureHook('beforePrompt' | 'afterEngineProcess', fn)`，由 `src/domains/postprocess.js` 调用）；NTR 情景已并入主持 + 地图系统，不再注册独立钩子 / 不暴露独立 `window.YanyuantaiNTR` 引擎，面板与设置全部在控件体系内。
 - `src/widgets/*` 为纯数据 + 纯函数（不碰 DOM 事件），`tests/widgets*.test.mjs` 直接覆盖；`tests/imports.test.mjs` 静态校验所有本地 import 的命名导出存在（防「漏 export 导致整页不加载」）。
 
 ## 数据与兼容

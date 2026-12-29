@@ -120,6 +120,12 @@ export function createWizardBuild(deps) {
         };
         wz.overlay.addEventListener('input', onInput);
         wz.overlay.addEventListener('change', async e => {
+            const campSel = e.target && e.target.closest ? e.target.closest('[data-wiz-camp]') : null;
+            if (campSel && wz.state) {
+                if (!wz.state.camps || typeof wz.state.camps !== 'object') wz.state.camps = {};
+                wz.state.camps[campSel.dataset.wizCamp] = campSel.value === 'support' ? 'support' : 'main';
+                return;
+            }
             const pt = e.target && e.target.dataset && e.target.dataset.wizPresetToggle;
             if (pt != null && wz.state) {
                 const list = wz.state.presetWidgets || [];

@@ -14,6 +14,9 @@ export function createTurnsGameTurn(deps) {
 function gameTurnInterceptActive() {
     if (!settings.enabled || settings.gameAutoNarrate === false) return false;
     if (!rt.state || !hasGameScreenMode(rt.state)) return false;
+    // 主持控制归「下一拍调度」控件：控件不存在、或关掉主持控制，就回到酒馆原生发言逻辑。
+    const hw = ((rt.state.hud && rt.state.hud.widgets) || []).find(w => w && w.type === 'host_director' && w.enabled !== false);
+    if (!hw || (hw.config && hw.config.hostControl === false)) return false;
     if (rt.nextBusy || rt.stGenerating || rt.openingBusy) return false;
     return currentChatId() === rt.state.chatId;
 }
@@ -78,7 +81,9 @@ async function handleHistoryAction(info) {
     // ① 回退状态（没有该序号的快照 → 不改数值，下面会提示）
     let rolledBack = false;
     try {
-        const rb = await api.turnRollback(chatId, aiIndex >= 0 ? aiIndex : startIndex);
+        const snapRaw = aiMsg && aiMsg.extra && aiMsg.extra.mariSnapKey;
+        const snapKey = Number.isFinite(Number(snapRaw)) ? Number(snapRaw) : (aiIndex >= 0 ? aiIndex : startIndex);
+        const rb = await api.turnRollback(chatId, snapKey);
         if (rb && rb.rolledBack && rb.state) { rt.state = rb.state; rolledBack = true; }
     } catch (err) { console.warn('[yanyuantai] turn rollback', err); }
 

@@ -11,6 +11,7 @@ import { registerWidgetType } from './registry.js';
 import { WIDGET_SPEC } from './definitions.js';
 import { builtinRenderBodies } from './render-body.js';
 import { editorFieldRenderers } from './editor-fields.js';
+import { featureTypeHooks } from './feature-types.js';
 
 let registered = false;
 
@@ -35,16 +36,20 @@ export function registerBuiltinWidgetTypes() {
     if (registered) return;
     registered = true;
     for (const def of WIDGET_SPEC.types) {
+        const hooks = featureTypeHooks[def.type] || {};
         registerWidgetType({
             type: def.type,
+            kind: def.kind,
+            custom: !!def.custom,
             order: def.order,
             icon: def.icon,
             label: def.label,
             prompt: def.prompt,
             pinned: def.pinned,
             defaults: defaultsFor(def),
-            renderBody: builtinRenderBodies[def.type],
-            editorFields: editorFieldRenderers[def.type],
+            renderBody: builtinRenderBodies[def.type] || hooks.renderBody,
+            editorFields: editorFieldRenderers[def.type] || hooks.editorFields,
+            saveWidget: hooks.saveWidget,
         });
     }
 }

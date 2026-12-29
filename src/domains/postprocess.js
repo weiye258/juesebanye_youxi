@@ -7,8 +7,9 @@ import { rt } from '../state/store.js';
 import { hasGameScreenMode } from '../core/mode.js';
 import { GROUP_NUDGE_RE, extractFallbackChoices, gmGroupNudge, hasRawExecTags, messageText, stripInjected, stripKnownTagsFallback } from './tags.js';
 import { stripSpeakerTagsFromText } from '../segments.js';
-import { resolveHudHomeMapConfig } from '../hudmap.js';
+import { resolveHudHomeMapConfig, homemapWidget } from '../hudmap.js';
 import { resolveHudRuleConfig } from '../rules.js';
+import { runFeatureHooks } from '../core/features.js';
 
 export function createPostprocess(deps = {}) {
     const {
@@ -19,23 +20,41 @@ export function createPostprocess(deps = {}) {
 async function injectPrompt(chat) {
     const chatId = currentChatId();
     if (!chatId || !settings.enabled || !settings.autoInject) return chat;
-    if (!rt.state || rt.state.chatId !== chatId) await refresh();
-    if (!rt.state || rt.state.mode === 'conversation') return chat;
     if (!Array.isArray(chat)) return chat;
+    if (!rt.state || rt.state.chatId !== chatId) await refresh();
+    if (!rt.state || rt.state.mode === 'conversation') {
+        // 对话模式也允许功能插件（如 NTR 模拟）在发送前接管上下文
+        const plain = stripInjected(chat);
+        try {
+            const h = await runFeatureHooks('beforePrompt', { chat: plain, chatId });
+            if (h && Array.isArray(h.chat)) return h.chat;
+        } catch (_) { /* ignore */ }
+        return plain;
+    }
     let clean = stripInjected(chat);
     let mapCfg = '';
     try { mapCfg = JSON.stringify(resolveHudHomeMapConfig(rt.state, settings)); } catch (_) { /* ignore */ }
     const extra = {};
     if (mapCfg) extra.homeMapConfig = mapCfg;
     try { extra.ruleConfig = resolveHudRuleConfig(rt.state); } catch (_) { /* ignore */ }
-    // 扮演模式：把要发给模型的历史消息交给服务端按「当前角色能否听到」过滤（听不清漏字 □、听不到留空）。
-    if (rt.state.mode === 'roleplay' && Array.isArray(clean)) {
+    // 声音感知归地图：只要会话里加载了家庭户型图且 effects.hear 开启，任何模式都把群聊记录交给地图声学处理后再发模型。
+    const mapWidget = homemapWidget(rt.state);
+    let mapSound = false;
+    if (mapWidget) {
+        try {
+            const cfg = resolveHudHomeMapConfig(rt.state, settings, mapWidget);
+            mapSound = !!(cfg && cfg.effects && cfg.effects.hear !== false);
+        } catch (_) { mapSound = false; }
+    }
+    if (rt.state.mode === 'game' && mapSound) extra.mapSound = true;
+    // 扮演模式，或主持模式且地图声音开启：把要发给模型的历史消息交给服务端按「当前角色能否听到」处理。
+    if ((rt.state.mode === 'roleplay' || mapSound) && Array.isArray(clean)) {
         extra.history = clean;
         // 插件自己的静默生成（旁白推进 / 导演指令）没有「只以某个角色回复」的群推，不能让残留的旧群推把视角锁成某个 NPC。
         if (rt.quietDepth > 0) extra.quietMode = true;
     }
     const prep = await api.prepare(chatId, extra);
-    if (rt.state.mode === 'roleplay' && prep && Array.isArray(prep.history)) {
+    if ((rt.state.mode === 'roleplay' || mapSound) && prep && Array.isArray(prep.history)) {
         // 服务端返回过滤后的历史（保留原消息里的系统提示 / 角色卡 / 指令，只改写剧情对白）。
         clean = prep.history.slice();
     }
@@ -47,7 +66,7 @@ async function injectPrompt(chat) {
             const content = messageText(m);
             if (!content.trim()) continue;
             const hit = GROUP_NUDGE_RE.exec(content);
-            if (hit) m.content = gmGroupNudge(hit[1], rt.state);
+            if (hit) m.content = gmGroupNudge(hit[1] || hit[2], rt.state);
             break;
         }
     }
@@ -61,6 +80,11 @@ async function injectPrompt(chat) {
     const insertAt = lastUser >= 0 ? lastUser : clean.length;
     clean.splice(insertAt, 0, turnMsg);
     clean.unshift(stableMsg);
+    // 通用功能插件发送前钩子（第三方 / 其他插件用；NTR 情景已并入主持 + 地图感知，不再在这里二次过滤历史）
+    try {
+        const h = await runFeatureHooks('beforePrompt', { chat: clean, chatId });
+        if (h && Array.isArray(h.chat)) clean = h.chat;
+    } catch (_) { /* ignore */ }
     return clean;
 }
 
@@ -88,16 +112,24 @@ async function preProcessGeneratedText(chatId, text, opts = {}) {
         const fc = extractFallbackChoices(text);
         if (fc.length) res.choices = fc;
     }
+    // 通用功能插件生成后钩子（NTR 情景的 [ntr: stat / stage] 已由服务端 tags.js 统一解析并写回控件 config）
+    try {
+        const h = await runFeatureHooks('afterEngineProcess', { res, rawText: text, chatId, messageId: opts && opts.messageId });
+        if (h && h.res && h.res !== res) {
+            if (typeof h.res.text === 'string') res.text = h.res.text;
+        }
+    } catch (_) { /* ignore */ }
     return res;
 }
 
 // 把一次成功的标签解析结果应用到「聊天里已经存在的这条消息」以及全局状态 / HUD / 全屏界面
-async function applyProcessedResult(chatId, messageId, originalText, res) {
+async function applyProcessedResult(chatId, messageId, originalText, res, opts = {}) {
     const msgObj = ctx.chat && ctx.chat[messageId];
     const cleaned = typeof res.text === 'string' ? res.text : originalText;
     if (msgObj) {
         const now = String(msgObj.mes || '');
-        if (cleaned !== now) {
+        // 主持回复被拆成多条角色消息时，最后一条只保留自己的片段，不覆写回整段原文（完整原文在 stageText 里）。
+        if (!opts.skipTextOverwrite && cleaned !== now) {
             msgObj.mes = cleaned;
             if (Array.isArray(msgObj.swipes) && msgObj.swipes.length) {
                 const sid = Math.max(0, Math.min(msgObj.swipes.length - 1, Number(msgObj.swipe_id) || 0));
@@ -236,7 +268,7 @@ async function processReply(messageId, opts = {}) {
     if (!(opts && opts.retry) && processedReply.get(dedupeKey) === text) return;
     rt.busy = true;
     try {
-        const res = await preProcessGeneratedText(chatId, text);
+        const res = await preProcessGeneratedText(chatId, text, { messageId });
         await applyProcessedResult(chatId, messageId, text, res);
         processedReply.set(dedupeKey, String((ctx.chat[messageId] && ctx.chat[messageId].mes) || res.text));
         if (processedReply.size > 300) processedReply.delete(processedReply.keys().next().value);

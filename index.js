@@ -25,6 +25,8 @@ let saveSettingsNow = null;
 let updateMessageBlock = null;
 let doNewChat = null;
 let generateQuietPrompt = null;
+let Generate = null;
+let deleteLastMessage = null;
 let addOneMessage = null;
 let sendMessageAsUser = null;
 let stopGeneration = null;
@@ -49,6 +51,8 @@ try {
         updateMessageBlock = m.updateMessageBlock || null;
         doNewChat = m.doNewChat || null;
         generateQuietPrompt = m.generateQuietPrompt || null;
+        Generate = m.Generate || null;
+        deleteLastMessage = m.deleteLastMessage || null;
         addOneMessage = m.addOneMessage || null;
         sendMessageAsUser = m.sendMessageAsUser || null;
         stopGeneration = m.stopGeneration || null;
@@ -89,6 +93,9 @@ import { createPostprocess } from './src/domains/postprocess.js';
 import { createSessionOps } from './src/domains/session-ops.js';
 import { createPresetLib } from './src/domains/preset-lib.js';
 import { hasGameScreenMode } from './src/core/mode.js';
+import { initFeatures, getFeatureController } from './src/core/features.js';
+import './src/hub/feature.js'; // 注册内置功能插件：秘语 Hub（独立界面 + 设置页分组都走功能注册表）
+import './src/ntr/feature.js'; // 注册内置功能插件：NTR 模拟（声音传播 / 遮挡地图 / 视角记录 / 上下文检查器）
 
 const ctx = getContext();
 if (!extension_settings || typeof extension_settings !== 'object') extension_settings = {};
@@ -104,6 +111,7 @@ if (typeof saveSettingsDebounced !== 'function') {
 }
 if (typeof updateMessageBlock !== 'function') updateMessageBlock = typeof ctx.updateMessageBlock === 'function' ? ctx.updateMessageBlock : () => {};
 if (typeof addOneMessage !== 'function') addOneMessage = typeof ctx.addOneMessage === 'function' ? ctx.addOneMessage : () => {};
+if (typeof deleteLastMessage !== 'function') deleteLastMessage = typeof ctx.deleteLastMessage === 'function' ? ctx.deleteLastMessage : null;
 if (typeof sendMessageAsUser !== 'function') sendMessageAsUser = typeof ctx.sendMessageAsUser === 'function' ? ctx.sendMessageAsUser : async () => {};
 if (typeof stopGeneration !== 'function') stopGeneration = typeof ctx.stopGeneration === 'function' ? ctx.stopGeneration : () => {};
 if (typeof generateQuietPrompt !== 'function') {
@@ -232,6 +240,49 @@ function showToast(msg) {
     rt.ui ? rt.ui.showToast(msg) : console.warn('[yanyuantai]', msg);
 }
 
+// 主持回合流式生成：走酒馆普通生成（type=normal）复用它的流式管线：
+// 文本会边生成边写入群聊草稿，并通过 STREAM_TOKEN_RECEIVED 同步给全屏叙述框；
+// 生成结束后由回合域删除草稿消息，按插件标签解析/主持拆分重新写入正式消息。
+function pickForceChId(opts = {}) {
+    try {
+        const c = getContext();
+        if (!c || !c.groupId) return null;
+        const chars = Array.isArray(c.characters) ? c.characters : [];
+        const wanted = [String(opts.forceName || '').trim(), String((rt.state && rt.state.active && rt.state.active.nextSpeaker) || '').trim()].filter(Boolean);
+        for (const name of wanted) {
+            const idx = chars.findIndex(ch => ch && String(ch.name || '').trim() === name);
+            if (idx >= 0) return idx;
+        }
+        const members = (rt.state && rt.state.roster && Array.isArray(rt.state.roster.members)) ? rt.state.roster.members : [];
+        for (const m of members) {
+            if (!m || !m.avatar) continue;
+            const idx = chars.findIndex(ch => ch && ch.avatar === m.avatar);
+            if (idx >= 0) return idx;
+        }
+        if (typeof c.characterId === 'number' && c.characterId >= 0) return c.characterId;
+        if (chars.length) return 0;
+    } catch (_) { /* ignore */ }
+    return null;
+}
+
+async function runStreamGenerate(opts = {}) {
+    if (typeof Generate !== 'function') throw new Error('当前酒馆版本不支持流式生成（Generate）');
+    const force_chid = pickForceChId(opts);
+    const res = await Generate('normal', {
+        automatic_trigger: false,
+        force_name2: false,
+        quiet_prompt: String(opts.quietPrompt || ''),
+        quietToLoud: false,
+        skipWIAN: true,
+        force_chid,
+        quietName: opts.quietName || null,
+    });
+    try {
+        if (rt.gameUI && typeof rt.gameUI.clearStreamPreview === 'function') rt.gameUI.clearStreamPreview();
+    } catch (_) { /* ignore */ }
+    return String(res == null ? '' : res);
+}
+
 // 大模型日志与静默生成已搬到 src/domains/llm-log.js；这里把酒馆依赖注入进去
 const llm = createLlmLog({
     getChatId: () => currentChatId(),
@@ -239,6 +290,7 @@ const llm = createLlmLog({
     getUi: () => rt.ui,
     getTokenCountAsync: (t) => getTokenCountAsync(t),
     runQuiet: (opts) => generateQuietPrompt(opts),
+    runNormal: (opts) => runStreamGenerate(opts),
 });
 
 async function sanitizeChatSpeakerTags() {
@@ -299,7 +351,7 @@ async function refresh() {
 
 // 回合域（开局 / 剧情流 / 记录管理 / 场景资源）已搬到 src/domains/turns.js
 const turns = createTurns({
-    addOneMessage, ctx, currentChatId, getContext, llm, presetTpl, saveSettings, sendMessageAsUser, settings, showToast, stopGeneration, syncGameScreen,
+    addOneMessage, ctx, currentChatId, deleteLastMessage, getContext, llm, presetTpl, saveSettings, sendMessageAsUser, settings, showToast, stopGeneration, syncGameScreen,
     // post / presetLib 在本行之后才创建：箭头延迟转发，避免 TDZ
     applyProcessedResult: (...args) => post.applyProcessedResult(...args),
     preProcessGeneratedText: (...args) => post.preProcessGeneratedText(...args),
@@ -352,6 +404,7 @@ const presetLib = createPresetLib({ settings, saveSettings, showToast, sanitizeP
 const { savePluginPresetWidgets, openPresetWidgetsModal, openPromptPresetsModal, loadPromptPresets, resetAllPromptPresets } = presetLib;
 
 const handlers = {
+    rt,
     settings,
     rulesets: rt.availableRulesets,
     saveSettings,
@@ -496,6 +549,37 @@ document.addEventListener('click', e => {
     }
 });
 
+// 控件正文 / 控件编辑框里的「打开秘语 Hub / 打开 NTR 模拟面板」按钮：统一按功能 id 打开对应控制器
+document.addEventListener('click', e => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-open-feature]') : null;
+    if (!btn) return;
+    const id = btn.getAttribute('data-open-feature');
+    const ctrl = getFeatureController(id);
+    if (ctrl && typeof ctrl.open === 'function') {
+        try { ctrl.open(); } catch (err) { console.warn('[yanyuantai] open feature widget failed:', id, err && err.message ? err.message : err); }
+    }
+});
+
+// 下一拍调度控件上的「改下一拍主持」下拉：切换 state.active.nextSpeaker 并立即刷新卡片与主持提示
+document.addEventListener('change', e => {
+    const sel = e.target && e.target.closest ? e.target.closest('[data-host-next]') : null;
+    if (!sel) return;
+    const chatId = currentChatId();
+    if (!chatId) { showToast('请先打开一个角色聊天'); return; }
+    const nextSpeaker = String(sel.value || '');
+    sel.disabled = true;
+    Promise.resolve(api.setHostNext(chatId, nextSpeaker)).then(res => {
+        if (res && res.ok) {
+            showToast(`下一拍主持已切换为：${res.hostName}${nextSpeaker ? `（接话：${nextSpeaker}）` : '（不锁定角色）'}`);
+            if (res.state) { rt.state = res.state; rt.ui.render(rt.state, rt.recentEvents); }
+            else { refresh(); }
+        } else {
+            showToast((res && res.error) || '切换下一拍主持失败');
+        }
+    }).catch(err => showToast('切换下一拍主持失败：' + (err && err.message ? err.message : err)))
+        .finally(() => { try { sel.disabled = false; } catch (_) { /* ignore */ } });
+});
+
 // 启动流程：EXTENSION_SETTINGS_LOADED 与 APP_READY 两个事件都会到达（通常前者先到），
 // 原来两份回调各自执行一整遍 setupSettingsBlock / refresh……靠幂等硬扛。现在合并成 bootOnce 只跑一次，
 // 中途失败会把 booted 复位，让下一个事件还能重试。
@@ -507,6 +591,8 @@ async function bootOnce() {
     try {
         setupSettingsBlock();
         setupGameToggle();
+        // 功能插件注册表：初始化所有已注册功能（内置秘语 Hub + 第三方 window.YanyuantaiFeatures.register 的功能）
+        await initFeatures({ rt, settings, handlers, showToast });
         await refreshPresetCache();
         try { rt.availableRulesets = (await api.rulesets()).rulesets; rt.ui.setRulesets(rt.availableRulesets); } catch (_) { /* plugin offline */ }
         await refresh();
@@ -525,6 +611,12 @@ ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, async () => {
     await refresh();
 });
 ctx.eventSource.on(ctx.eventTypes.CHAT_LOADED, async () => { await refresh(); });
+if (ctx.eventTypes.STREAM_TOKEN_RECEIVED) {
+    ctx.eventSource.on(ctx.eventTypes.STREAM_TOKEN_RECEIVED, (text) => {
+        if (!rt.streamPreviewActive) return;
+        try { if (rt.gameUI && typeof rt.gameUI.showStreamPreview === 'function') rt.gameUI.showStreamPreview(String(text == null ? '' : text)); } catch (_) { /* ignore */ }
+    });
+}
 if (ctx.eventTypes.GENERATION_STARTED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STARTED, () => { rt.stGenerating = true; refreshNextBar(); });
 if (ctx.eventTypes.GENERATION_STOPPED) ctx.eventSource.on(ctx.eventTypes.GENERATION_STOPPED, () => { rt.stGenerating = false; setTimeout(refreshNextBar, 150); });
 ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, async data => {
@@ -578,12 +670,12 @@ ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_SETTINGS_READY, data => {
     } catch (_) { /* ignore */ }
 });
 ctx.eventSource.on(ctx.eventTypes.MESSAGE_RECEIVED, (messageId, type) => {
-    if (type === 'user' || rt.quietDepth > 0) return;
+    if (type === 'user' || rt.quietDepth > 0 || rt.nextBusy || rt.openingBusy) return;
     setTimeout(() => processReply(Number(messageId)), 50);
 });
 ctx.eventSource.on(ctx.eventTypes.GENERATION_ENDED, chatLength => {
     rt.stGenerating = false;
-    if (rt.quietDepth > 0) return;
+    if (rt.quietDepth > 0 || rt.nextBusy || rt.openingBusy) return;
     const idx = typeof chatLength === 'number' && chatLength > 0 ? chatLength - 1 : (ctx.chat || []).length - 1;
     if (idx >= 0) setTimeout(() => processReply(idx), 80);
     else setTimeout(refreshNextBar, 200);

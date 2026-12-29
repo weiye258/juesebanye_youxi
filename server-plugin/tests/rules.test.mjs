@@ -26,6 +26,17 @@ const narrateRule = (over = {}) => Object.assign({
 /** 只留纯 JSON 字符串的 ruleConfig（与设置页保存形态一致） */
 const cfgOf = (...list) => JSON.stringify({ version: 1, rules: list });
 
+test('自定义控件：按规则里写的字段读取 config 数值并触发发送事件', () => {
+    const custom = {
+        id: 'moodw', type: 'mood_board', custom: true, label: '心情板', config: { mood: 80 },
+        sendTriggers: [{ id: 't1', field: 'mood', op: '>=', value: 70, prompt: '心情高涨 {{value}}' }],
+    };
+    const state = gameState([custom], { mode: 'roleplay' });
+    const events = rules.applyRuleTrigger(state, '');
+    assert.equal(events.length, 1);
+    assert.ok(JSON.stringify(events[0]).includes('80'));
+});
+
 test('parseConfig：非法输入回退为空规则，合法输入保留 rules', () => {
     assert.deepEqual(rules.parseConfig('').rules, []);
     assert.deepEqual(rules.parseConfig('{bad json').rules, []);

@@ -155,6 +155,46 @@ export const WIDGET_SPEC = {
             defaults: scheduleDefaults(),
             defaultsWithContext: scheduleDefaultsWithContext,
         },
+        // 秘语 Hub / NTR 模拟：与普通控件同属一套控件体系（可插入 / 删除 / 编辑 / 预置库勾选）。
+        // 走 custom 类型：后端原样保留 config 与自定义字段；详细设置仍由各自控制器保存（在控件编辑框里直接改）。
+        {
+            type: 'hub', kind: 'custom', custom: true, order: 140, icon: '💬', pinned: false,
+            label: '💬 秘语 Hub（亲密档案 / 情景卡 / 意图短语 / 高光回顾）',
+            prompt: HUB_WIDGET_PROMPT(),
+            defaults: {
+                label: '秘语 Hub', icon: '💬', position: 'hud_right', accent: '#f472b6',
+                prompt: HUB_WIDGET_PROMPT(), custom: true, kind: 'custom', config: {},
+            },
+        },
+        {
+            // 下一拍调度 / 多主持人：存主主持、配角主持与「下一拍谁接话」的规则。
+            // 放在统一控件体系里，删掉或关掉主持控制就回到酒馆原生发言逻辑。
+            type: 'host_director', kind: 'custom', custom: true, order: 145, icon: '🎬', pinned: false,
+            label: '🎬 下一拍调度（多主持人 / 谁接话）',
+            prompt: HOST_DIRECTOR_PROMPT(),
+            defaults: {
+                label: '下一拍调度', icon: '🎬', position: 'hud_left', accent: '#f59e0b',
+                prompt: HOST_DIRECTOR_PROMPT(), custom: true, kind: 'custom',
+                config: {
+                    hostControl: true,
+                    mainHostName: '主主持',
+                    mainHostPrompt: '',
+                    supportHostName: '配角主持',
+                    supportHostPrompt: '',
+                    supportScope: '',
+                    nextPrompt: '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。',
+                },
+            },
+        },
+        {
+            type: 'ntr_sim', kind: 'custom', custom: true, order: 150, icon: '👁', pinned: false,
+            label: '👁 NTR 模拟（视角记录 / 声音传播 / 遮挡地图 / 上下文检查器）',
+            prompt: NTR_WIDGET_PROMPT(),
+            defaults: {
+                label: 'NTR 模拟', icon: '👁', position: 'hud_right', accent: '#a855f7',
+                prompt: NTR_WIDGET_PROMPT(), custom: true, kind: 'custom', config: {},
+            },
+        },
     ],
 };
 
@@ -162,6 +202,9 @@ export const WIDGET_SPEC = {
 function HUD_HOME_MAP_PROMPT() { return DEFAULT_HUD_HOME_MAP_PROMPT; }
 function NODEMAP_PROMPT() { return DEFAULT_NODEMAP_PROMPT; }
 function SCHEDULE_PROMPT() { return SCHEDULE_DEFAULT_PROMPT; }
+function HUB_WIDGET_PROMPT() { return '秘语 Hub 控件：维护角色亲密档案 / 情景卡 / 意图短语 / 高光回顾，并按可编辑的档案协议让模型在回复末尾回报阶段与数值变化。控件存在即启用；详细协议与开关在控件的编辑框里改。'; }
+function NTR_WIDGET_PROMPT() { return 'NTR 模拟控件：按当前视角过滤发给模型的历史（听清 / 漏字 / 只听到动静 / 完全没感知），注入可编辑的前置规则，并在模型回复后解析结构化标签更新记录、声音传播、忍耐 / 克制 / 起疑与遮挡地图舞台。控件存在即启用；详细规则与阈值在控件的编辑框里改。'; }
+function HOST_DIRECTOR_PROMPT() { return '下一拍调度控件：记录主主持与配角主持，并让模型结合当前剧情与插件信息判断下一拍由谁接话 / 哪个角色行动。存在即启用，可在控件编辑框里开关主持控制与修改提示词。'; }
 function PAIR_POSE() { return DEFAULT_PAIR_CFG.pose; }
 function PAIR_POSE_LABEL() { return DEFAULT_PAIR_CFG.poseLabel; }
 
@@ -214,6 +257,7 @@ export function widgetSpecForBackend() {
                 label: def.label,
                 prompt: def.prompt,
                 pinned: !!def.pinned,
+                custom: !!def.custom,
                 defaults: def.defaults ? JSON.parse(JSON.stringify(def.defaults)) : {},
             };
             if (def.worldgen) out.worldgen = def.worldgen;

@@ -159,8 +159,12 @@ export function createPanelBody(deps) {
                 if (key === 'showPanel') panel.style.display = settings.showPanel ? '' : 'none';
                 if (key === 'uiTheme') applyTheme(settings.uiTheme);
                 if (key === 'enabled' && handlers.onEnabledChange) handlers.onEnabledChange();
+                if (key === 'pluginIntegrationPrompt') {
+                    try { document.dispatchEvent(new CustomEvent('yanyuantai:plugin-prompt-changed')); } catch (_) { /* ignore */ }
+                }
             });
         });
+        // 功能控件设置已收进各自控件编辑框（不再有独立设置分组），这里无需额外绑定
         // 单价输入框（输入 / 缓存命中 / 输出）：聚焦全选、边打边存（防抖 500ms）、回车或失焦立即保存；只接受 ≥0 的数字
         body.querySelectorAll('input.mari-price-input').forEach(inp => {
             const key = inp.dataset.setting;
@@ -220,6 +224,99 @@ export function createPanelBody(deps) {
                 saveHiddenWidgets(chatId);
                 if (getLastState()) applyHud(getLastState());
                 showToast(cb.checked ? '已显示该 HUD 控件' : '已隐藏该 HUD 控件（数据保留）');
+            });
+        });
+        // HUD 控件归属主持人：把控件卡片拖到主主持 / 配角主持分组，写回 widget.owner
+        let dragWidgetId = '';
+        body.querySelectorAll('[data-hud-drag]').forEach(el => {
+            el.addEventListener('dragstart', e => {
+                dragWidgetId = el.dataset.hudDrag || '';
+                try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragWidgetId); } catch (_) { /* ignore */ }
+                el.classList.add('dragging');
+            });
+            el.addEventListener('dragend', () => { el.classList.remove('dragging'); dragWidgetId = ''; });
+        });
+        const chatIdForLayout = (getLastState() && getLastState().chatId) || 'default';
+        const hostSizeKey = key => `mari-host-size:${chatIdForLayout}:${key}`;
+        const updateHostCounts = () => {
+            body.querySelectorAll('[data-host-group]').forEach(g => {
+                const em = g.querySelector('.mari-host-group-head em');
+                if (em) em.textContent = `${g.querySelectorAll('[data-hud-drag]').length} 个控件`;
+            });
+        };
+        body.querySelectorAll('[data-host-group]').forEach(group => {
+            const groupKey = group.dataset.hostGroup || 'main';
+            try {
+                const saved = JSON.parse(localStorage.getItem(hostSizeKey(groupKey)) || 'null');
+                if (saved && saved.w > 0 && saved.h > 0) {
+                    group.style.width = Math.max(180, saved.w) + 'px';
+                    group.style.height = Math.max(96, saved.h) + 'px';
+                    group.dataset.resized = '1';
+                }
+            } catch (_) { /* ignore */ }
+            const rz = group.querySelector('[data-host-resize]');
+            if (rz) rz.addEventListener('pointerdown', e => {
+                if (e.button != null && e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = group.getBoundingClientRect();
+                const startX = e.clientX, startY = e.clientY, startW = rect.width, startH = rect.height;
+                try { rz.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+                const move = ev => {
+                    const w = Math.max(180, Math.min(startW + (ev.clientX - startX), Math.max(240, body.clientWidth - 8)));
+                    const h = Math.max(96, startH + (ev.clientY - startY));
+                    group.style.width = Math.round(w) + 'px';
+                    group.style.height = Math.round(h) + 'px';
+                    group.dataset.resized = '1';
+                };
+                const up = () => {
+                    rz.removeEventListener('pointermove', move);
+                    rz.removeEventListener('pointerup', up);
+                    rz.removeEventListener('pointercancel', up);
+                    try {
+                        localStorage.setItem(hostSizeKey(groupKey), JSON.stringify({ w: Math.round(group.getBoundingClientRect().width), h: Math.round(group.getBoundingClientRect().height) }));
+                    } catch (_) { /* ignore */ }
+                };
+                rz.addEventListener('pointermove', move);
+                rz.addEventListener('pointerup', up);
+                rz.addEventListener('pointercancel', up);
+            });
+            group.addEventListener('dragover', e => { e.preventDefault(); try { e.dataTransfer.dropEffect = 'move'; } catch (_) { /* ignore */ } group.classList.add('drag-over'); });
+            group.addEventListener('dragleave', e => { if (!group.contains(e.relatedTarget)) group.classList.remove('drag-over'); });
+            group.addEventListener('drop', async e => {
+                e.preventDefault();
+                group.classList.remove('drag-over');
+                const id = dragWidgetId || (e.dataTransfer && e.dataTransfer.getData('text/plain')) || '';
+                if (!id) return;
+                let freshState = getLastState();
+                try {
+                    if (handlers.getState) {
+                        const pulled = await handlers.getState();
+                        if (pulled && pulled.hud) freshState = pulled;
+                    }
+                } catch (_) { /* 拉不到最新就用本地 */ }
+                if (!freshState || !freshState.hud) return;
+                const hostName = String(group.dataset.hostName || '').trim();
+                const widgets = freshState.hud.widgets || [];
+                const target = widgets.find(w => String(w && w.id) === String(id));
+                if (!target) return;
+                const currentOwner = String(target.owner || '').trim();
+                const groupIsSupport = group.dataset.hostGroup === 'support';
+                const supportGroupEl = body.querySelector('[data-host-group="support"]');
+                const supportName = String((supportGroupEl && supportGroupEl.dataset.hostName) || '配角主持').trim();
+                const currentlySupport = !!currentOwner && (currentOwner === supportName || currentOwner === '配角主持' || currentOwner === '副主持' || currentOwner.startsWith('配角'));
+                if ((groupIsSupport && currentlySupport) || (!groupIsSupport && !currentlySupport)) {
+                    showToast(`这个控件已经归「${hostName}」`);
+                    return;
+                }
+                const next = widgets.map(w => String(w && w.id) === String(id) ? Object.assign({}, w, { owner: hostName }) : w);
+                const row = body.querySelector(`[data-hud-drag="${CSS.escape(id)}"]`);
+                try {
+                    if (handlers.saveWidgets) await handlers.saveWidgets(next);
+                    const list = group.querySelector('.mari-hud-list');
+                    if (row && list) { list.appendChild(row); updateHostCounts(); }
+                    showToast(`已把「${target.label || target.id}」拖给 ${hostName}，之后该主持人发消息时会带上它`);
+                } catch (err) { showToast('Marinara: ' + (err && err.message ? err.message : err)); }
             });
         });
         body.querySelectorAll('[data-hud-edit]').forEach(btn => {

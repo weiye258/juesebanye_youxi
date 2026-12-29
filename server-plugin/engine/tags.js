@@ -4,6 +4,7 @@ const dice = require('./dice');
 const hud = require('./hud');
 const rulesets = require('./rulesets');
 const stateUtil = require('./state');
+const ntr = require('./ntr');
 
 // 模型偶尔会把标签写成全角符号（例如 [choices: "A"|"B"］、【dice：1d20】），
 // 所以开括号兼容 [ 和【、冒号兼容 : 和 ：、闭括号兼容 ] ］ 和 】。标签名仍要求小写英文，不会误伤正文里的【注：…】。
@@ -11,10 +12,12 @@ const TAG_RE = /[[【]([a-z_]+)\s*[:：]\s*([^\]］】]*?)\s*[\]］】]/gi;
 const PLACEHOLDER_RE = /\[\[roll\s*[:：]\s*([^\]］]+)\s*[\]］]{2}/gi;
 const KNOWN_TAGS = new Set([
     'skill_check', 'dice', 'roll', 'sheet', 'inventory', 'state', 'reputation', 'party_change',
-    'map_update', 'map_move', 'clock', 'choices', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
+    'map_update', 'map_move', 'clock', 'choices', 'next', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
     'widget', 'whisper', 'notes', 'illustrate', 'html', 'interrupt', 'emote', 'combat', 'document',
     // 色色向追踪 / 世界状态（对齐 Marinara 的 World State / Character Tracker / Relationship Tracker / Quest Tracker）
     'char', 'bond', 'presence', 'time', 'quest',
+    // NTR 情景插件：只更新该 HUD 控件 config 里的阶段 / 数值（记录与位置统一走酒馆历史与 [char]）
+    'ntr',
 ]);
 
 function parseParams(raw) {
@@ -421,6 +424,19 @@ function executeTag(state, name, raw, execCtx, result) {
             }
             return {};
         }
+        case 'next': {
+            const who = String(raw || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/^(?:角色|next)\s*[:：]\s*/i, '').trim().slice(0, 60);
+            if (who) {
+                if (state.active) state.active.nextSpeaker = who;
+                const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+                const hw = widgets.find(w => w && w.type === 'host_director');
+                if (hw) { hw.config = Object.assign({}, hw.config || {}, { lastNext: who }); }
+                result.nextSpeaker = who;
+                result.cards.push(makeCard('next', '下一拍', who));
+                addLog(state, 'next', `下一拍接话：${who}`);
+            }
+            return {};
+        }
         case 'qte': {
             const parts = String(p._raw || raw).split(/,\s*timer\s*:/i);
             const actions = parseAlternatives(parts[0]);
@@ -435,6 +451,18 @@ function executeTag(state, name, raw, execCtx, result) {
         case 'session_end': {
             result.effects.push({ type: 'session_end', reason: String(p.reason || '').slice(0, 200) });
             result.cards.push(makeCard('session', '场次结束', p.reason || '本场结束'));
+            return {};
+        }
+        case 'ntr': {
+            const res = ntr.applyTag(state, raw);
+            if (!res.ok) {
+                result.errors.push(res.reason);
+                addLog(state, 'refused', `[ntr] ${res.reason}`);
+                return {};
+            }
+            result.cards.push(makeCard('ntr', 'NTR 情景', res.text, { id: res.widget.id }));
+            addLog(state, 'ntr', res.text);
+            result.effects.push({ type: 'widget', id: res.widget.id, widget: res.widget });
             return {};
         }
         case 'widget': {
@@ -541,8 +569,30 @@ function executeTag(state, name, raw, execCtx, result) {
         case 'bg':
         case 'sfx':
         case 'ambient': {
-            result.scene[tag] = String(p._raw || raw || '').slice(0, 300);
+            const rawText = String(p._raw != null ? p._raw : (raw || ''))
+                .replace(/(?:emitter|id|source)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,，]+)/gi, '')
+                .replace(/on\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,，]+)/gi, '')
+                .replace(/volume\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,，]+)/gi, '')
+                .replace(/^[\s,，]+|[\s,，]+$/g, '');
+            result.scene[tag] = String(rawText || raw || '').slice(0, 300);
             result.effects.push({ type: 'scene', channel: tag, value: result.scene[tag] });
+            // 同房声源开关：[ambient: emitter="tv_living", on=true, volume=0.7]（也兼容 id= / source=、不带引号）
+            const src = String(raw || '');
+            const idM = /(?:emitter|id|source)\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_\-]+))/i.exec(src);
+            const id = String((p.emitter || p.id || p.source || (idM && (idM[1] || idM[2] || idM[3])) || '')).trim();
+            if (id) {
+                const onM = /on\s*=\s*(true|false|on|off|开|关)/i.exec(src);
+                const volM = /volume\s*=\s*(?:"([0-9.]+)"|'([0-9.]+)'|([0-9.]+))/i.exec(src);
+                if (!state.soundState || typeof state.soundState !== 'object') state.soundState = {};
+                if (!state.soundState.emitters || typeof state.soundState.emitters !== 'object') state.soundState.emitters = {};
+                const cur = (state.soundState.emitters[id] && typeof state.soundState.emitters[id] === 'object') ? state.soundState.emitters[id] : {};
+                const onRaw = p.on || (onM && onM[1]);
+                if (onRaw != null) cur.on = /^(true|on|开|1)$/i.test(String(onRaw).trim());
+                const volRaw = p.volume != null ? p.volume : (volM && (volM[1] || volM[2] || volM[3]));
+                if (volRaw != null && Number.isFinite(Number(volRaw))) cur.volume = Math.max(0, Math.min(1, Number(volRaw)));
+                state.soundState.emitters[id] = cur;
+                result.effects.push({ type: 'sound', emitter: id, on: cur.on, volume: cur.volume });
+            }
             return {};
         }
         case 'whisper': {
@@ -631,7 +681,7 @@ function setSpriteExpression(state, who, mood, result) {
 // 这些整行必须原样保留（先换成占位符再处理指令标签），否则 [whisper: 林凡] 会被当成 [whisper: …] 指令吃掉。
 // 说话人名字也兼容不带方括号 / 包着 Markdown 粗体的写法（模型经常写成 `王秀兰 [main] [smug]: …`），
 // 否则这条台词会被当成普通旁白，[main] [smug] 就会裸露到聊天正文里。
-const SPEAKER_LINE_RE = /^\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]|([^\s\[\]［］【】:：]{1,24}))\s*[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
+const SPEAKER_LINE_RE = /^\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]|([^\s\[\]［］【】:：]{1,24}))\s*(?:[:：]\s*)?[[［【]\s*(main|side|extra|action|thought|whisper\s*[:：][^\[\]［］【】\n]*)\s*[\]］】]\s*(?:[[［【]\s*([^\[\]［］【】\n]+?)\s*[\]］】]\s*)?[:：]\s*(\S.*)$/i;
 
 // 聊天正文里不显示英文表情名，翻成中文放在名字后的括号里
 const SPEAKER_EXPR_ZH = {
@@ -798,6 +848,8 @@ function processTurn(state, text, options = {}) {
     }
     state.active.turnNumber = (Number(state.active.turnNumber) || 0) + 1;
     state.active.playerMoved = false;
+    // [next:] 只授权下一拍：本回合回复没再指定就清空，下一拍回到主主持。
+    if (!result.nextSpeaker && state.active) state.active.nextSpeaker = '';
     if (state.director && state.director.pushStory) {
         state.director.pushStory = null;
         addLog(state, 'director', '已消耗一次「推动剧情」');

@@ -242,12 +242,32 @@ export function createPlayback(gs, deps = {}) {
         return !!(st && st.mode === 'roleplay');
     }
 
+    function showStreamPreview(text) {
+        if (!gs.root) return;
+        gs.streamText = String(text == null ? '' : text);
+        if (!gs.els.stream) return;
+        gs.els.stream.hidden = !gs.streamText;
+        gs.els.stream.textContent = gs.streamText;
+        gs.els.stream.scrollTop = gs.els.stream.scrollHeight;
+        if (gs.els.narr) gs.els.narr.scrollTop = gs.els.narr.scrollHeight;
+    }
+
+    function clearStreamPreview() {
+        gs.streamText = '';
+        if (!gs.root) return;
+        if (gs.els.stream) {
+            gs.els.stream.hidden = true;
+            gs.els.stream.textContent = '';
+        }
+    }
+
     function setGenerating(on) {
         gs.generating = !!on;
         if (gs.els.gen) {
             gs.els.gen.hidden = !gs.generating;
             gs.els.gen.textContent = isRoleplayMode() ? '角色正在回应…' : '主持人正在写…';
         }
+        if (gs.generating) clearStreamPreview();
         const ib = gs.root && gs.root.querySelector('[data-g="interrupt"]');
         if (ib) ib.hidden = !gs.generating;
         const nb = gs.root && gs.root.querySelector('[data-g="next"]');
@@ -272,6 +292,6 @@ export function createPlayback(gs, deps = {}) {
     return {
         lastAiIndex, segContentLen, segHtml, renderNarr, renderProgress, renderChoices, stopTyping, startTyping,
         finishTyping, nextSegment, setAutoPlay, toggleAutoPlay, scheduleAutoNext, syncFromChat, onMessageProcessed,
-        isRoleplayMode, setGenerating, submitInput,
+        isRoleplayMode, setGenerating, submitInput, showStreamPreview, clearStreamPreview,
     };
 }
