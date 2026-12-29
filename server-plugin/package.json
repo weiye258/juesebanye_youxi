@@ -1,0 +1,10 @@
+{
+  "name": "marinara-engine",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SillyTavern 服务端插件：扮演 / 主持引擎（路由在 routes/，引擎在 engine/）",
+  "scripts": {
+    "test": "node --test \"tests/*.test.mjs\"",
+    "lint": "node ../../yanyuantai-dev/node_modules/eslint/bin/eslint.js ."
+  }
+}

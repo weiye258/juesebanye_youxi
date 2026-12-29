@@ -27,6 +27,11 @@ const BOOT_MARK = '/* ================= 模块加载器 ================= */';
 export function resolveEngineDir(arg) {
     if (arg) return resolve(arg);
     if (process.env.YY_ENGINE_DIR) return resolve(process.env.YY_ENGINE_DIR);
+    // GitHub 发布仓库（juesebanye_youxi）不带 plugins/marinara-engine：默认路径不存在时回退到仓库内的 server-plugin 镜像
+    if (!existsSync(join(DEFAULT_ENGINE_DIR, 'index.js'))) {
+        const mirrored = join(ROOT, 'server-plugin');
+        if (existsSync(join(mirrored, 'index.js'))) return mirrored;
+    }
     return DEFAULT_ENGINE_DIR;
 }
 

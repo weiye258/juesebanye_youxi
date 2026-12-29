@@ -15,10 +15,22 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 | P5 | 后端与收尾：`plugins/marinara-engine` 路由按域拆到 `routes/*.js`（41 个路由，`index.js` 只剩 34 行注册）+ `routes/kit.js` 的 `guard` 统一 500 JSON 契约；`engine/storage.js` 原子写（临时文件 + rename）+ `.bak` 备份 + 损坏隔离；`engine/migrations.js` 状态迁移链（`v1 → v2` 自动升级）；`build/build-local-engine.mjs` 把后端 `index.js + engine/ + routes/` 同源打进 `vendor/marinara-engine.local.js`（垫片补 `copyFileSync` / `renameSync`）；后端 `tests/` 37 条（含规则引擎阈值触发）、扩展单测 67 条（含作息时间 / 偏差）；`shot10` 离线端到端回归 | ✅ |
 | 体验 | 游玩反馈（v2.0.0 之后）：数值差值气泡（本回合 `+N/-N` 短暂显示在控件 / 角色卡数值旁）+ 面板状态页「近期变化」；规则触发「剧情事件」列表（规则名 / 动作类型 / 注入文本 / 待注入或已注入，`state.ruleEvents` + 后端事件补 `type`）；「↶ 回退上一轮」（下一步条 + 全屏游戏界面，确认弹窗后回退数值与聊天，复用记录弹窗同一套逻辑）；`tests/delta.test.mjs` + `tests/turn-experience.test.mjs`；`shot13` 体验端到端 | ✅ |
 
+## GitHub 发布仓库
+
+`https://github.com/weiye258/juesebanye_youxi` 是发布仓库（旧版「角色扮演游戏插件」仓库的延续，已并入 v2 重构版历史）：
+
+- 仓库根 = 本扩展（`manifest.json` / `index.js` / `style.css` / `src/` / `vendor/` / `build/` / `tests/`）
+- `server-plugin/` = 后端 `plugins/marinara-engine` 的源码镜像（只含已跟踪源码，不含 `data/` 运行数据），随扩展一起发布
+- `install.sh` = 手机 Termux / Linux 安装脚本（复制扩展文件到酒馆扩展目录）
+
+本地开发仍是两个独立仓库（`data/aser/extensions/yanyuantai` + `plugins/marinara-engine`），发布时把后端已跟踪文件导出覆盖 `server-plugin/` 后一起推送。默认后端路径 `../../../../plugins/marinara-engine` 不存在时，`npm run build` / `npm test` 自动回退到 `server-plugin/`（也可用 `--engine=<dir>` / `YY_ENGINE_DIR` 指定）。
+
 ## 目录
 
 ```
 manifest.json              扩展清单（display_name: 言渊台 · Marinara 重构版）
+install.sh                 手机 Termux / Linux 安装脚本（复制根扩展文件到酒馆扩展目录）
+server-plugin/             ★ 后端 plugins/marinara-engine 的源码镜像（GitHub 发布用；本地开发不读它）
 index.js                   引导 / 装配根（酒馆桥接 + 动态 import 缺失也不崩 + 创建各域 + 事件接线；~580 行）
 src/
   state/store.js           ★ 运行期可变状态容器 rt（跨模块共享；原来的顶层 let 全在这里）
