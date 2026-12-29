@@ -345,3 +345,32 @@ export function widgetTriggerStatus(state, widget) {
         primary: rows[0] || null,
     };
 }
+// ─── 规则触发事件（state.ruleEvents，后端保留最近 20 条）→ 面板「剧情事件」展示行 ───
+// 纯函数：最新在前；type → 中文动作名；pending = 事件还没注入给模型（已注入的显示为已注入）。
+const RULE_EVENT_KINDS = {
+    narrate: '旁白',
+    character_reply: '角色回复',
+    send_prompt: '发送提示词',
+    move_to_peep: '门缝窥视',
+    move_to_room: '移动',
+};
+
+export function ruleEventRows(state, limit = 8) {
+    const list = (state && Array.isArray(state.ruleEvents)) ? state.ruleEvents : [];
+    const rows = list.filter(e => e && typeof e === 'object').map((e, i) => ({
+        idx: i,
+        id: String(e.id || `rule_evt_${i}`),
+        ruleId: String(e.ruleId || ''),
+        ruleName: String(e.ruleName || e.ruleId || '规则'),
+        kind: String(e.type || ''),
+        kindLabel: RULE_EVENT_KINDS[String(e.type || '')] || String(e.type || '事件'),
+        who: String(e.who || ''),
+        text: String(e.text || ''),
+        pending: !!e.pending,
+        auto: !!e.auto,
+        at: Number(e.createdAt) || 0,
+    }));
+    rows.sort((a, b) => (b.at - a.at) || (b.idx - a.idx));
+    const n = Number(limit);
+    return rows.slice(0, Number.isFinite(n) && n > 0 ? n : 8);
+}

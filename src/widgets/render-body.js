@@ -13,6 +13,7 @@ import { esc } from '../core/dom.js';
 import { ruleWidgetStatus } from '../rules.js';
 import { scheduleBodyHtml } from '../schedule.js';
 import { getWidgetType } from './registry.js';
+import { deltaFor, fmtDelta } from './delta.js';
 
 export const clamp100 = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
 
@@ -94,8 +95,11 @@ function renderStatBlock({ widget: w, accent }) {
     const rows = (w.stats || []).map(s => {
         const isNum = typeof s.value === 'number';
         const pct = isNum ? clamp100(s.value) : 0;
+        let dl = null;
+        if (isNum) { try { dl = deltaFor(`stat:${w.id}:${s.name}`); } catch (_) { dl = null; } }
+        const badge = dl ? `<span class="mari-delta ${dl > 0 ? 'up' : 'down'}">${fmtDelta(dl)}</span>` : '';
         return `<div class="mari-wg-stat">${isNum
-            ? `<span>${esc(s.name)}</span><div class="mari-wg-bar thin"><i style="width:${pct}%;background:${accent}"></i></div><b>${esc(s.value)}</b>`
+            ? `<span>${esc(s.name)}</span><div class="mari-wg-bar thin"><i style="width:${pct}%;background:${accent}"></i></div><b>${esc(s.value)}</b>${badge}`
             : `<span>${esc(s.name)}</span><b style="margin-left:auto">${esc(s.value)}</b>`}</div>`;
     }).join('');
     return `<div class="mari-wg-stats">${rows || '<div class="mari-empty">—</div>'}</div>`;

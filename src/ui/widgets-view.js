@@ -5,7 +5,17 @@ import { icon } from './icons.js';
 import { isThresholdWidgetType, ruleWidgetStatus, widgetTriggerStatus } from '../rules.js';
 import { clamp100, renderWidgetBodyFromRegistry } from '../widgets/render-body.js';
 import { widgetKindOf } from '../widgets/definitions.js';
+import { deltaFor, fmtDelta } from '../widgets/delta.js';
 export const widgetCollapsed = new Set();
+
+/** 差值气泡（本回合数值有变化时短暂显示 +N / -N；没变化或过期返回空串） */
+export function deltaBadge(key) {
+    try {
+        const d = deltaFor(key);
+        if (!d) return '';
+        return `<span class="mari-delta ${d > 0 ? 'up' : 'down'}" aria-label="本回合${d > 0 ? '增加' : '减少'} ${Math.abs(d)}">${fmtDelta(d)}</span>`;
+    } catch (_) { return ''; }
+}
 
 export function renderWidgetBody(w, accent, icon, state) {
     return renderWidgetBodyFromRegistry(w, accent, icon, state);
@@ -20,7 +30,7 @@ export function renderWidget(w, state) {
     const ruleSt = w.type === 'rules' ? ruleWidgetStatus(state, w) : null;
     return `<div class="mari-wg ${collapsed ? 'collapsed' : ''} ${w.type === 'gauge' ? 'mari-wg-gauge' : ''} ${w.type === 'timer' ? 'mari-wg-timer' : ''} ${w.type === 'rules' ? 'mari-wg-rule-widget' : ''} ${ruleSt && ruleSt.active ? 'triggered' : ''}" data-wg-id="${esc(w.id)}" data-wg-type="${esc(w.type)}">
         <div class="mari-wg-head">
-            <div class="mari-wg-label"><span>${iconHtml}${esc(w.label || w.id)}</span>${meterMeta}</div>
+            <div class="mari-wg-label"><span>${iconHtml}${esc(w.label || w.id)}</span>${deltaBadge(`widget:${w.id}`)}${meterMeta}</div>
             <button class="mari-wg-btn" data-wg-toggle="${esc(w.id)}" title="折叠 / 展开">${collapsed ? '▸' : '▾'}</button>
             <button class="mari-wg-btn" data-wg-edit="${esc(w.id)}" title="手动修改这个控件">${icon('pencil')}</button>
         </div>
@@ -106,8 +116,8 @@ export function renderCharCards(state) {
             ${avatar ? `<div class="mari-hud-char-avatar"><img src="${esc(avatar)}" alt="${esc(c.name)}" loading="lazy"></div>` : ''}
             <div class="mari-hud-char-body">
             <div class="mari-hud-char-head"><b>${esc(c.name)}</b>${c.stage ? `<span class="mari-hud-chip">${esc(c.stage)}</span>` : ''}${c.mood ? `<span class="mari-hud-mood">${esc(c.mood)}</span>` : ''}</div>
-            <div class="mari-hud-bar"><span>好感</span><div><i style="width:${aff}%;background:#ff8ab5"></i></div><em>${aff}</em></div>
-            <div class="mari-hud-bar"><span>欲望</span><div><i style="width:${des}%;background:#ff5d5d"></i></div><em>${des}</em></div>
+            <div class="mari-hud-bar"><span>好感</span><div><i style="width:${aff}%;background:#ff8ab5"></i></div><em>${aff}</em>${deltaBadge(`char:${c.name}:affection`)}</div>
+            <div class="mari-hud-bar"><span>欲望</span><div><i style="width:${des}%;background:#ff5d5d"></i></div><em>${des}</em>${deltaBadge(`char:${c.name}:desire`)}</div>
             ${c.outfit ? `<div class="mari-hud-char-line">${icon('shirt')} ${esc(c.outfit)}</div>` : ''}
             ${c.thinks ? `<div class="mari-hud-char-think">${icon('message-circle')} ${esc(String(c.thinks).slice(0, 60))}</div>` : ''}
             </div>

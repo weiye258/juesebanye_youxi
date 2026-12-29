@@ -15,6 +15,7 @@ import { openSchedulePanel } from './schedule.js';
 import { registerBuiltinWidgetTypes } from './widgets/builtin.js';
 import { registerWidgetType, getWidgetType, listWidgetTypes, widgetTypeOptions } from './widgets/registry.js';
 import { invCategory } from './widgets/render-body.js';
+import { trackDeltas } from './widgets/delta.js';
 
 // 控件类型注册表：内置 13 种在此注册一次（幂等），第三方扩展可通过 window.YanyuantaiWidgets.register() 追加自己的类型。
 registerBuiltinWidgetTypes();
@@ -350,6 +351,8 @@ export function createUI(handlers) {
 
 
     function render(state, events = []) {
+        // 数值变化反馈：渲染前对比上次快照 → 本回合有变化的控件 / 角色会短暂冒 +N / -N 气泡
+        if (state) { try { trackDeltas(state); } catch (_) { /* ignore */ } }
         lastState = state;
         lastEvents = events;
         const mode = state ? state.mode : 'conversation';

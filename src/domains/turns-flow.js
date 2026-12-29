@@ -6,6 +6,8 @@ import { mapRegenPrompt, combatPrompt } from './prompts.js';
 import { showNextBar, hideNextBar } from '../nextbar.js';
 import { resolveHudHomeMapConfig } from '../hudmap.js';
 import { isStartScreenOpen } from '../start.js';
+import { mariConfirm } from './session-ops.js';
+import { findLastRound } from './turn-round.js';
 
 export function createTurnsFlow(deps) {
     const {
@@ -251,19 +253,53 @@ function refreshNextBar() {
         if (idx < 0) { hideNextBar(); return; }
         const msg = ctx.chat[idx];
         const choices = (msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
+        const canRollback = !!findLastRound(ctx.chat || []);
         showNextBar({
             choices,
             mode: rt.state.mode,
             busy: rt.nextBusy,
             generating: rt.stGenerating,
+            canRollback,
             onChoose: chooseNextTurn,
             onContinue: continueNextTurn,
+            onRollback: rollbackLastTurn,
         });
     } catch (err) { console.warn('[yanyuantai] next bar', err); }
 }
 
+// 「↶ 回退上一轮」：下一步条 / 全屏游戏界面共用。
+// 先弹确认（列出会删几条消息、数值是否有快照可回退），确认后交给记录弹窗同一套「删除这一轮及之后」实现：
+// 服务端把状态回退到这一轮开始前的快照 + 删掉这一轮及之后的聊天消息 + 刷新界面。
+async function rollbackLastTurn() {
+    const chatId = currentChatId();
+    if (!chatId || !rt.state) { showToast('请先打开一个带 Marinara 状态的聊天'); return; }
+    if (rt.nextBusy || rt.stGenerating || rt.openingBusy || rt.busy) { showToast('还在写，等这一轮写完再操作'); return; }
+    const chat = ctx.chat || [];
+    const last = findLastRound(chat);
+    if (!last) { showToast('还没有可以回退的回合'); return; }
+    const snapKey = last.aiIndex >= 0 ? last.aiIndex : last.startIndex;
+    let hasSnap = false;
+    try {
+        const r = await api.turnSnapshots(chatId);
+        hasSnap = !!(r && Array.isArray(r.keys) && r.keys.includes(snapKey));
+    } catch (_) { hasSnap = false; }
+    const cut = chat.length - last.startIndex;
+    const lines = [
+        `会删除最近这一轮：从第 ${last.startIndex + 1} 条消息起的 ${cut} 条聊天消息（${last.aiIndex >= 0 ? '含主持人的旁白' : '只有你的行动'}）。`,
+        hasSnap
+            ? 'HUD 控件数值 / 角色好感欲望 / 时间 / 地点 / 任务 / 背包等，会一起回到这一轮开始之前。'
+            : '⚠ 这一轮没有数值快照（旧记录）：只删聊天消息，数值不会回退。',
+        '回退后无法撤销（可以重新输入行动，或让主持人继续）。',
+    ];
+    const yes = await mariConfirm('回退上一轮？', lines, '回退上一轮');
+    if (!yes) return;
+    if (currentChatId() !== chatId) return;
+    if (typeof deps.onRollbackRound !== 'function') { showToast('当前版本不支持回退上一轮'); return; }
+    await deps.onRollbackRound({ type: 'delete', aiIndex: last.aiIndex, startIndex: last.startIndex });
+}
+
     return {
         interruptGeneration, runDirective, continueNextTurn, roleplayCharAliases, inferRoleplayActionLocations,
-        playerTurn, chooseNextTurn, latestAiMessageIndex, refreshNextBar,
+        playerTurn, chooseNextTurn, latestAiMessageIndex, refreshNextBar, rollbackLastTurn,
     };
 }

@@ -21,6 +21,7 @@ export function createTurns(deps = {}) {
 
     // start 的 generateContinueMessage 内部会调 flow 的 refreshNextBar；flow 又要用 start 的 generateContinueMessage —— 用 ref 延迟引用
     let flowRef = null;
+    let gameTurn = null; // flow 的「回退上一轮」要复用 gameTurn 的 handleHistoryAction，gameTurn 在 flow 之后创建 → 延迟引用
     const start = createTurnsStart({
         addOneMessage, applyProcessedResult, ctx, currentChatId, getContext, llm, openPromptPresetsModal,
         preProcessGeneratedText, presetTpl, settings, showToast, syncGameScreen,
@@ -29,10 +30,11 @@ export function createTurns(deps = {}) {
     const flow = createTurnsFlow({
         ctx, currentChatId, getContext, settings, showToast, stopGeneration, sendMessageAsUser,
         generateContinueMessage: start.generateContinueMessage,
+        onRollbackRound: (info) => gameTurn.handleHistoryAction(info),
     });
     flowRef = flow;
     const inject = createTurnsHudInject({ settings, showToast, runDirective: flow.runDirective });
-    const gameTurn = createTurnsGameTurn({
+    gameTurn = createTurnsGameTurn({
         ctx, currentChatId, settings, showToast,
         refreshNextBar: flow.refreshNextBar, generateOpeningMessage: start.generateOpeningMessage,
         runStoryInject: inject.runStoryInject, runDirective: flow.runDirective,
@@ -60,6 +62,7 @@ export function createTurns(deps = {}) {
         gameTurnInterceptActive: gameTurn.gameTurnInterceptActive,
         takeTextareaForGameTurn: gameTurn.takeTextareaForGameTurn,
         handleHistoryAction: gameTurn.handleHistoryAction,
+        rollbackLastTurn: flow.rollbackLastTurn,
         latestAiMessageIndex: flow.latestAiMessageIndex,
         refreshNextBar: flow.refreshNextBar,
         assetsBusy: assets.assetsBusy,

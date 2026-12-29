@@ -1,7 +1,8 @@
 import { esc } from './core/dom.js';
 // 「下一步」操作条（对齐 Marinara 原版 CYOA 选项 + 持续推进的剧情流）：
 // - 主持人每回合用 [choices: "A"|"B"|"C"] 给出选项 → 这里渲染成可点按钮，点一个 = 直接把它当玩家行动发出去；
-// - 旁边的「▶ 让主持人继续（不用输入）」：玩家不输入，让主持人把剧情自然往下推一步。
+// - 旁边的「▶ 让主持人继续（不用输入）」：玩家不输入，让主持人把剧情自然往下推一步；
+// - 「↶ 回退上一轮」：生成跑偏时一键回到上一轮之前（数值与聊天记录一起回退，点击后先弹确认）。
 // 放在酒馆输入框正上方（#form_sheld 里、#send_form 之前），贴着聊天列宽。
 
 const BAR_ID = 'mari-next-bar';
@@ -10,6 +11,25 @@ const BAR_ID = 'mari-next-bar';
 let barEl = null;
 let currentChoices = [];
 let currentHandlers = null;
+
+/** 纯函数：下一步条 HTML（无 DOM 依赖，可单测） */
+export function nextBarHtml(opts = {}) {
+    const list = (Array.isArray(opts.choices) ? opts.choices : []).map(s => String(s || '').trim()).filter(Boolean).slice(0, 6);
+    const canContinue = opts.mode === 'game';
+    const canRollback = !!opts.canRollback;
+    if (!list.length && !canContinue && !canRollback) return '';
+    const lock = !!(opts.busy || opts.generating);
+    return `
+        <div class="mari-next-head">
+            <span class="mari-next-title">▶ 下一步</span>
+            <span class="mari-next-tools">
+                ${canRollback ? `<button type="button" class="mari-next-rollback" data-mari-next-rollback ${lock ? 'disabled' : ''} title="回退上一轮：删掉最近这一轮，数值与聊天记录一起回到这一轮之前">↶ 回退上一轮</button>` : ''}
+                ${canContinue ? `<button type="button" class="mari-next-continue" data-mari-next-continue ${lock ? 'disabled' : ''}>${opts.busy ? '⏳ 正在推进下一步…' : '让主持人继续（不用输入）'}</button>` : ''}
+            </span>
+        </div>
+        ${list.length ? `<div class="mari-next-list">${list.map((c, i) => `<button type="button" class="mari-next-choice" data-mari-next-idx="${i}" ${lock ? 'disabled' : ''}><b>${i + 1}</b><span>${esc(c)}</span></button>`).join('')}</div>` : ''}
+    `;
+}
 
 function ensureBar() {
     if (barEl && document.body.contains(barEl)) return barEl;
@@ -31,29 +51,29 @@ function ensureBar() {
         if (e.target.closest('[data-mari-next-continue]')) {
             const h = currentHandlers;
             if (h && h.onContinue) h.onContinue();
+            return;
+        }
+        if (e.target.closest('[data-mari-next-rollback]')) {
+            const h = currentHandlers;
+            if (h && h.onRollback) h.onRollback();
         }
     });
     return barEl;
 }
 
 /**
- * @param {{choices?: string[], mode?: string, busy?: boolean, generating?: boolean, onChoose?: (t: string) => void, onContinue?: () => void}} opts
+ * @param {{choices?: string[], mode?: string, busy?: boolean, generating?: boolean, canRollback?: boolean,
+ *          onChoose?: (t: string) => void, onContinue?: () => void, onRollback?: () => void}} opts
  */
 export function showNextBar(opts = {}) {
     const el = ensureBar();
     const list = (Array.isArray(opts.choices) ? opts.choices : []).map(s => String(s || '').trim()).filter(Boolean).slice(0, 6);
     const canContinue = opts.mode === 'game';
-    if (!list.length && !canContinue) { hideNextBar(); return null; }
+    const canRollback = !!opts.canRollback;
+    if (!list.length && !canContinue && !canRollback) { hideNextBar(); return null; }
     currentChoices = list;
-    currentHandlers = { onChoose: opts.onChoose, onContinue: opts.onContinue };
-    const lock = !!(opts.busy || opts.generating);
-    el.innerHTML = `
-        <div class="mari-next-head">
-            <span class="mari-next-title">▶ 下一步</span>
-            ${canContinue ? `<button type="button" class="mari-next-continue" data-mari-next-continue ${lock ? 'disabled' : ''}>${opts.busy ? '⏳ 正在推进下一步…' : '让主持人继续（不用输入）'}</button>` : ''}
-        </div>
-        ${list.length ? `<div class="mari-next-list">${list.map((c, i) => `<button type="button" class="mari-next-choice" data-mari-next-idx="${i}" ${lock ? 'disabled' : ''}><b>${i + 1}</b><span>${esc(c)}</span></button>`).join('')}</div>` : ''}
-    `;
+    currentHandlers = { onChoose: opts.onChoose, onContinue: opts.onContinue, onRollback: opts.onRollback };
+    el.innerHTML = nextBarHtml(opts);
     el.hidden = false;
     return el;
 }

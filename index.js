@@ -305,7 +305,7 @@ const turns = createTurns({
     preProcessGeneratedText: (...args) => post.preProcessGeneratedText(...args),
     openPromptPresetsModal: (...args) => presetLib.openPromptPresetsModal(...args),
 });
-const { startScreenEligible, maybeShowStartScreen, interruptGeneration, runDirective, continueNextTurn, playerTurn, chooseNextTurn, runStoryInject, openHudMapInjectDialog, handleHistoryAction, refreshNextBar, maybeAutoAssets } = turns;
+const { startScreenEligible, maybeShowStartScreen, interruptGeneration, runDirective, continueNextTurn, playerTurn, chooseNextTurn, runStoryInject, openHudMapInjectDialog, handleHistoryAction, rollbackLastTurn, refreshNextBar, maybeAutoAssets } = turns;
 
 // 会话操作域已搬到 src/domains/session-ops.js
 const sessionOps = createSessionOps({ collectRoster, ctx, currentChatId, refresh, refreshNextBar, showToast });
@@ -450,6 +450,7 @@ rt.gameUI = createGameUI({
     onPlayerText: (text) => { playerTurn(text); },
     onContinue: () => { continueNextTurn(); },
     onHistoryAction: (info) => { Promise.resolve(handleHistoryAction(info)).catch(err => showToast('记录操作失败：' + (err && err.message ? err.message : err))); },
+    onRollbackLastTurn: () => { Promise.resolve(rollbackLastTurn()).catch(err => showToast('回退上一轮失败：' + (err && err.message ? err.message : err))); },
     onSnapKeys: async () => {
         const chatId = currentChatId();
         if (!chatId) return [];

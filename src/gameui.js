@@ -93,6 +93,7 @@ export function createGameUI(handlers) {
             <div class="mari-game-actions">
                 <div class="mari-game-act-left">
                     <button data-g="log" title="查看本局全部历史（存在酒馆群聊记录里）">记录</button>
+                    <button data-g="rollback" title="回退上一轮：删掉最近这一轮，数值与聊天记录一起回到这一轮之前（会先确认）">${icon('refresh-ccw')} 回退</button>
                     <button data-g="bag" title="背包与物品类控件">背包</button>
                     <button data-g="combat" title="让主持人立刻引入一场战斗 / 冲突遭遇">战斗</button>
                     <button data-g="collapse" title="收起 / 展开叙述框">收起叙述</button>
@@ -226,6 +227,11 @@ export function createGameUI(handlers) {
             return;
         }
         if (g === 'log') return openModal('log');
+        if (g === 'rollback') {
+            if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+            if (handlers.onRollbackLastTurn) handlers.onRollbackLastTurn();
+            return;
+        }
         if (g === 'bag') return openModal('bag');
         if (g === 'chars') return openModal('chars');
         if (g === 'edit-chars') {

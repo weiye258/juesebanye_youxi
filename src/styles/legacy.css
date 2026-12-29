@@ -1447,3 +1447,24 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
     .mari-sched-rowlabel { width:96px; flex-basis:96px; }
     .mari-sched-ruler-wrap { padding-left:102px; }
 }
+
+/* ══ 游玩反馈（数值差值气泡 / 近期变化 / 规则触发剧情事件 / 回退上一轮） ══ */
+.mari-delta{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:.78em;font-weight:800;line-height:1.45;vertical-align:middle;white-space:nowrap;animation:yyDeltaPop 2.6s ease-out forwards}
+.mari-delta.up{color:#86efac;background:rgba(34,197,94,.18);border:1px solid rgba(74,222,128,.55)}
+.mari-delta.down{color:#fecaca;background:rgba(239,68,68,.18);border:1px solid rgba(248,113,113,.55)}
+@keyframes yyDeltaPop{0%{opacity:0;transform:translateY(4px) scale(.92)}12%{opacity:1;transform:translateY(0) scale(1)}72%{opacity:1}100%{opacity:0;transform:translateY(-6px)}}
+.mari-rule-events h4 small,.mari-recent-changes h4 small{font-weight:400;opacity:.6;margin-left:6px;font-size:.8em}
+.mari-rule-evt{padding:6px 8px;margin:6px 0;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.03)}
+.mari-rule-evt.pending{border-color:rgba(250,204,21,.45);background:rgba(250,204,21,.08)}
+.mari-rule-evt-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.9em}
+.mari-evt-kind{opacity:.85;font-size:.85em;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.08)}
+.mari-evt-state{margin-left:auto;font-size:.78em;opacity:.7;white-space:nowrap}
+.mari-rule-evt.pending .mari-evt-state{color:#fde68a;opacity:.95}
+.mari-rule-evt-text{margin-top:4px;font-size:.84em;line-height:1.55;opacity:.85;word-break:break-word}
+.mari-recent-delta em{font-style:normal;opacity:.7;font-size:.85em}
+.mari-next-tools{margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.mari-next-tools .mari-next-continue{margin-left:0}
+.mari-next-rollback{padding:4px 10px;border-radius:99px;cursor:pointer;font-size:12px;white-space:nowrap;background:rgba(255,255,255,.06);color:#e9d5ff;border:1px solid rgba(255,255,255,.18);font-weight:600}
+.mari-next-rollback:hover:not(:disabled){background:rgba(239,68,68,.22);border-color:rgba(248,113,113,.6)}
+.mari-next-rollback:disabled{opacity:.5;cursor:default}
+@media (max-width:720px){.mari-next-rollback{font-size:11px;padding:3px 8px}}

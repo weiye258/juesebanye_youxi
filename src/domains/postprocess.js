@@ -158,7 +158,12 @@ async function applyProcessedResult(chatId, messageId, originalText, res) {
         for (const r of replies) tips.push(`💬 ${r.who || '角色'} 主动回复（${r.ruleName || '发送触发器'}）`);
         for (const s of sends) tips.push(`📨 ${s.ruleName || '发送触发'}：${String(s.text || '').slice(0, 40)}`);
         for (const n of narrs) tips.push(`⚡ ${n.ruleName || '阈值触发'} 已触发`);
-        try { if (tips.length) showToast('⚡ ' + tips.slice(0, 2).join('；')); } catch (_) { /* ignore */ }
+        try {
+            if (tips.length) {
+                const more = tips.length > 2 ? `（共 ${tips.length} 条，详见「状态」页 · 剧情事件）` : '';
+                showToast('⚡ ' + tips.slice(0, 2).join('；') + more);
+            }
+        } catch (_) { /* ignore */ }
         const auto = narrs.some(e => e.auto !== false) || replies.some(e => e.auto !== false) || sends.some(e => e.auto !== false);
         if (auto) {
             let tries = 0;

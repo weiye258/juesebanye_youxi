@@ -3423,6 +3423,7 @@ function fireRule(state, cfg, rule, vars, sourceWidget) {
             const text = renderTemplate(action.prompt || '【事件规则 · {{ruleName}}】条件已满足：{{value}}（阈值 {{threshold}}）。', vars);
             const ev = {
                 id: `rule_evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                type: 'narrate',
                 ruleId: rule.id, ruleName: rule.name,
                 who: vars.who || '', peepId: vars.peepId || '', peepName: vars.peepName || '',
                 fromRoomName: vars.fromRoom || '', toRoomName: vars.toRoom || '', targetRoomName: vars.targetRoom || '',

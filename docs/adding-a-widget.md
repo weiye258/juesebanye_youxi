@@ -106,7 +106,7 @@ export const editorFieldRenderers = {
 
 ```bash
 npm run build   # 同步 engine/widget-spec.js + 重建 vendor 本地引擎 + style.css
-npm test        # 67 条（新增类型本身不增加条数，但要把断言里的类型计数改掉）
+npm test        # 77 条（新增类型本身不增加条数，但要把断言里的类型计数改掉）
 ```
 
 必须同步更新的测试：

@@ -13,6 +13,7 @@ SillyTavern 第三方扩展（前端 + 可搭配 `plugins/marinara-engine` 后�
 | P3 | 巨文件拆分 + 状态收敛：`index.js` 3056→~593 行（装配根）；运行态进 `state/store.js`；一次性迁移改版本化迁移链；启动合并为 `bootOnce` 幂等；业务分 8 个域模块（`src/domains/*`）；`hudmap.js` / `schedule.js` 拆目录 + barrel；`ui.js` 2397→410 行（子模块在 `src/ui/`）；`gameui.js` 1044→343 行（子模块在 `src/gameui/`，运行态集中在 `gs`） | ✅ |
 | P4 | 视觉组件化：Lucide 内联 SVG 图标系统 `src/ui/icons.js`（界面 emoji 全替换，控件数据自身的 `icon` 字段保持任意字符兼容）；a11y 统一 `src/ui/a11y.js`（弹窗焦点陷阱 / Esc 弹窗栈 / 焦点归还）；z-index 阶梯 token（`--yy-z-*`）；面板 8 个 tab 并 3 组（状态 / 剧情 / 系统）；移动端（≤768px）底部抽屉 + 遮罩 + HUD 横向胶囊条；`:focus-visible` 统一焦点环；危险操作统一走 ConfirmDialog；Toast 右上角堆叠 | ✅ |
 | P5 | 后端与收尾：`plugins/marinara-engine` 路由按域拆到 `routes/*.js`（41 个路由，`index.js` 只剩 34 行注册）+ `routes/kit.js` 的 `guard` 统一 500 JSON 契约；`engine/storage.js` 原子写（临时文件 + rename）+ `.bak` 备份 + 损坏隔离；`engine/migrations.js` 状态迁移链（`v1 → v2` 自动升级）；`build/build-local-engine.mjs` 把后端 `index.js + engine/ + routes/` 同源打进 `vendor/marinara-engine.local.js`（垫片补 `copyFileSync` / `renameSync`）；后端 `tests/` 37 条（含规则引擎阈值触发）、扩展单测 67 条（含作息时间 / 偏差）；`shot10` 离线端到端回归 | ✅ |
+| 体验 | 游玩反馈（v2.0.0 之后）：数值差值气泡（本回合 `+N/-N` 短暂显示在控件 / 角色卡数值旁）+ 面板状态页「近期变化」；规则触发「剧情事件」列表（规则名 / 动作类型 / 注入文本 / 待注入或已注入，`state.ruleEvents` + 后端事件补 `type`）；「↶ 回退上一轮」（下一步条 + 全屏游戏界面，确认弹窗后回退数值与聊天，复用记录弹窗同一套逻辑）；`tests/delta.test.mjs` + `tests/turn-experience.test.mjs`；`shot13` 体验端到端 | ✅ |
 
 ## 目录
 
@@ -48,6 +49,7 @@ src/
       turns-hud-inject.js  HUD 户型图「随时插入剧情」弹窗与全局点击委托
       turns-game-turn.js   主持模式输入拦截 + 记录弹窗的重新生成 / 删除这一轮
       turns-assets.js      场景资源自动生成（队列 / 重试）
+    turn-round.js         findLastRound：聊天里最后「一轮」的消息序号（回退上一轮 / 记录弹窗共用同一套划分；纯函数）
     postprocess.js         createPostprocess：提示注入 / 引擎结果回写 / 回复清理 / 失败重试
     settings-panel.js      createSettingsPanel：总开关 / 启用状态应用 / 设置块绑定
   widgets/                 ★ 控件插件机制（P2）
@@ -56,6 +58,7 @@ src/
     builtin.js             注册适配层：注册 definitions 的类型并挂 renderBody / editorFields
     render-body.js         内置控件的 HUD 正文渲染（按类型独立函数）
     editor-fields.js       编辑弹窗的类型专属字段 + 户型图窥视点编辑器 DOM 辅助
+    delta.js               ★ 数值变化反馈（纯函数 + 内存状态）：收集可比较数值 / 差值 / 气泡 TTL / 近期变化
   ui/                      ★ ui.js 拆出的子模块（P3）
     icons.js               ★ 图标系统（P4）：Lucide 内联 SVG 注册表 ICONS + icon(name, opts) / hasIcon / ICON_NAMES
     a11y.js                ★ 可访问性（P4）：trapDialog(root, {onClose, initial, autoFocus}) 焦点陷阱 + Esc 弹窗栈 + 焦点归还
@@ -122,7 +125,7 @@ build/build-widget-spec.mjs   ★ 控件规格同源（P2）：src/widgets/defin
 build/build-local-engine.mjs  ★ 同源构建（P5）：后端 index.js + engine/ + routes/ → vendor/marinara-engine.local.js
 build/local-engine-shim.js    ★ 本地引擎运行时垫片源（fs / path / crypto / express / Buffer 的浏览器实现；含 copyFileSync / renameSync）
 build/local-engine-boot.js    ★ 本地引擎启动器（模块加载器 + 假 express router + __call 请求分发）
-tests/                     单元测试（node --test，67 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发）
+tests/                     单元测试（node --test，77 条；含导入导出静态校验、图标注册表校验、控件规格同源校验、本地引擎同源校验、作息时间与偏差、规则引擎阈值触发、数值差值、剧情事件行 / 回退轮次）
 docs/ARCHITECTURE.md       架构与数据流（请求链路 / 同源构建 / 持久化与迁移 / 约定速查 / 测试矩阵）
 docs/adding-a-widget.md    ★ 新增 HUD 控件教程（内置路线 + 第三方运行时注册 + 常见坑）
 dev/skin-preview.html      皮肤静态预览页（开发验色用）
@@ -146,7 +149,7 @@ style.css                  ★ 构建产物，请勿直接编辑
 ```bash
 npm run build     # 样式 → style.css，并同源重建 vendor 本地引擎（纯 node 内置模块，无需依赖；--no-engine 只建样式）
 npm run watch     # 监听 src/styles/*.css 自动重建
-npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 67 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差）
+npm test          # node --test 跑 tests/*.test.mjs（纯 node 内置，当前 77 条；含导入导出静态校验 + 图标注册表校验 + 控件规格同源校验 + 本地引擎同源校验 + 作息时间与偏差 + 数值差值 + 剧情事件行 / 回退轮次）
 npm run lint      # 调用 ../yanyuantai-dev 里的 eslint（0 error / 3 warning 基线）
 ```
 
@@ -201,7 +204,7 @@ plugins/marinara-engine/
 
 ```bash
 cd D:/SillyTavern/plugins/marinara-engine && npm test && npm run lint   # 37 条后端单测 + lint（0 error / 11 warning 基线）
-# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 67 条
+# 扩展侧：cd D:/SillyTavern/data/aser/extensions/yanyuantai && npm run build && npm test   # 会同步控件规格并重建 vendor，校验 77 条
 ```
 
 ### P5 约定（后端 / 持久化 / 本地引擎）
