@@ -28,9 +28,9 @@ export function showDuoConflictModal({ extension_settings, saveSettingsNow, save
             <div style="font-size:12px;letter-spacing:.18em;color:#8fa2ff;font-weight:700;">YANYUANTAI · 冲突提示</div>
             <div style="margin:8px 0 10px;font-size:19px;font-weight:800;">检测到两个 Marinara 在同时运行</div>
             <div style="font-size:13px;line-height:1.75;color:#c3cbe8;">
-                原版 <b style="color:#fff;">Marinara Engine (RP + GM)</b> 和副本 <b style="color:#fff;">言渊台 · Marinara 重构版</b> 都处于启用状态。<br>
+                <b style="color:#fff;">言渊台 · Marinara 重构版</b> 和原版 <b style="color:#fff;">Marinara Engine (RP + GM)</b> 都处于启用状态。<br>
                 两套界面会抢占同一个悬浮按钮和全屏游戏窗口，所以会出现「退出游戏界面后，点 🎮 游戏界面进不去」。<br><br>
-                推荐只保留<b style="color:#fff;">言渊台副本</b>（新皮肤与后续重构都在它这边）。点下面按钮后，原版会被放进「已停用」列表（不会删除，随时可在扩展管理里重新勾选），页面自动刷新。
+                推荐只保留<b style="color:#fff;">言渊台 · Marinara 重构版</b>（新皮肤与后续重构都在它这边）。点下面按钮后，原版会被放进「已停用」列表（不会删除，随时可在扩展管理里重新勾选），页面自动刷新。
             </div>
             <div id="yanyuantai-conflict-note" style="display:none;margin-top:10px;font-size:12px;line-height:1.6;color:#ffb4c0;"></div>
             <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap;">

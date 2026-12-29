@@ -61,7 +61,7 @@ function setupSettingsBlock() {
     block.className = 'inline-drawer';
     block.innerHTML = `
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>言渊台 · Marinara 重构版（副本）</b>
+            <b>言渊台 · Marinara 重构版</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
