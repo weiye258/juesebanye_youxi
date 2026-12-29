@@ -1105,6 +1105,8 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-master-btn { display: block; width: 100%; padding: 9px 10px !important; border-radius: 8px !important; font-size: 13px; font-weight: 700; text-align: center; cursor: pointer; }
 .mari-master-btn.mari-master-on { background: linear-gradient(90deg, rgba(34,197,94,.38), rgba(16,185,129,.26)) !important; border: 1px solid rgba(74,222,128,.7) !important; color: #dcfce7 !important; }
 .mari-master-btn.mari-master-off { background: linear-gradient(90deg, rgba(239,68,68,.36), rgba(127,29,29,.28)) !important; border: 1px solid rgba(248,113,113,.7) !important; color: #fee2e2 !important; }
+.mari-settings-inline { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.mari-settings-inline label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
 .mari-settings-inline input:disabled { opacity: .4; }
 
 /* ─── HUD 控件管理（设置页：选择显示哪些 / 自定义） ─── */

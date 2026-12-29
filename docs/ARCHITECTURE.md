@@ -102,5 +102,5 @@ src/widgets/definitions.js  ←—— 唯一事实来源（纯数据 WIDGET_SPEC
 | 扩展 lint | `npm run lint` | ESLint，基线 0 error / 3 warning |
 | 后端单测 | `cd plugins/marinara-engine && npm test` | 37 条：routes 契约 / storage / migrations / widgets / ruleEngine 阈值触发 |
 | 后端 lint | `cd plugins/marinara-engine && npm run lint` | 自带 `eslint.config.mjs`，基线 0 error / 11 warning |
-| 浏览器回归 | `D:/SillyTavern/yanyuantai-dev/shot5..11.mjs`（需酒馆运行 + `_yy_cookie.txt`） | shot5 控件注册表/编辑器、shot6 游戏界面与弹窗、shot7 向导、shot8 作息面板、shot9 窄屏抽屉/焦点/Toast、shot10 离线端到端、shot11 冒烟（设置保存刷新保留 / 总开关 / 检查点 / 规则触发） |
+| 浏览器回归 | `D:/SillyTavern/yanyuantai-dev/shot5..12.mjs`（需酒馆运行 + `_yy_cookie.txt`） | shot5 控件注册表/编辑器、shot6 游戏界面与弹窗、shot7 向导、shot8 作息面板、shot9 窄屏抽屉/焦点/Toast、shot10 离线端到端、shot11 冒烟（设置抽屉展开/收起 / 设置保存刷新保留 / 总开关 / 检查点 / 规则触发）、shot12 设置抽屉外观截图 |
 | 构建 | `npm run build` | 样式合并 + 控件规格同步 + 本地引擎重建 |

@@ -57,19 +57,25 @@ function setupSettingsBlock() {
     if (!host) return;
     const block = document.createElement('div');
     block.id = 'yanyuantai-settings';
-    block.className = 'extension_settings_block';
+    // 与酒馆其他扩展设置块一致：inline-drawer 折叠抽屉（点击标题展开/收起，由酒馆全局委托处理）
+    block.className = 'inline-drawer';
     block.innerHTML = `
-        <div class="extensions_settings_title">言渊台 · Marinara 重构版（副本）</div>
-        <div class="mari-master-box">
-            <button type="button" id="mari-master-toggle" class="menu_button mari-master-btn"></button>
-            <div class="mari-hint">一键总开关：关掉后这个插件的全部功能都停用——左下角 Marinara 菜单、面板、HUD、舞台立绘、全屏游戏界面、「下一步」按钮条、开局画面、提示词注入、标签解析、自动生图 / 头像、倒计时；酒馆回到普通聊天，存档 / 聊天记录不受影响。再点一下全部恢复。</div>
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>言渊台 · Marinara 重构版（副本）</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
-        <div class="mari-settings-inline">
-            <label><input type="checkbox" id="mari-cb-enabled"> 启用（与上面的总开关同一个）</label>
-            <label><input type="checkbox" id="mari-cb-inject"> 注入提示词</label>
-            <label><input type="checkbox" id="mari-cb-process"> 解析标签</label>
-            <button id="mari-open-panel">打开 Marinara 面板</button>
-            <div class="mari-hint">模式切换与全部功能在左下角的 Marinara 按钮里。</div>
+        <div class="inline-drawer-content">
+            <div class="mari-master-box">
+                <button type="button" id="mari-master-toggle" class="menu_button mari-master-btn"></button>
+                <div class="mari-hint">一键总开关：关掉后这个插件的全部功能都停用——左下角 Marinara 菜单、面板、HUD、舞台立绘、全屏游戏界面、「下一步」按钮条、开局画面、提示词注入、标签解析、自动生图 / 头像、倒计时；酒馆回到普通聊天，存档 / 聊天记录不受影响。再点一下全部恢复。</div>
+            </div>
+            <div class="mari-settings-inline">
+                <label><input type="checkbox" id="mari-cb-enabled"> 启用（与上面的总开关同一个）</label>
+                <label><input type="checkbox" id="mari-cb-inject"> 注入提示词</label>
+                <label><input type="checkbox" id="mari-cb-process"> 解析标签</label>
+                <button id="mari-open-panel" type="button" class="menu_button">打开 Marinara 面板</button>
+                <div class="mari-hint">模式切换与全部功能在左下角的 Marinara 按钮里。</div>
+            </div>
         </div>
     `;
     host.appendChild(block);

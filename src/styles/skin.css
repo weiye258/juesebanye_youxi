@@ -304,8 +304,12 @@ html { height: 100%; }
 @media (prefers-reduced-motion: reduce) { #mari-toast .mari-toast-item { animation: none !important; } }
 
 /* ── 总开关块（酒馆扩展设置页） ─────────────────────────────────────────── */
-#yanyuantai-settings .mari-master-box { border-radius: 12px !important; }
+#yanyuantai-settings .inline-drawer-content { padding: 8px 2px 4px; }
+#yanyuantai-settings .mari-master-box { margin: 0 0 8px; border-radius: 12px !important; }
 #yanyuantai-settings .mari-master-btn { border-radius: 10px !important; transition: all var(--yy-dur-2); }
+#yanyuantai-settings .mari-settings-inline { gap: 8px; }
+#yanyuantai-settings .mari-settings-inline .menu_button { width: fit-content; white-space: nowrap; }
+#yanyuantai-settings .mari-settings-inline .mari-hint { margin-top: 0; }
 
 /* ── 动效 ───────────────────────────────────────────────────────────────── */
 @keyframes yyGradShift {
