@@ -84,6 +84,10 @@ test('只展示上下文里出现的房间，门也只在可见房间附近出�
     assert.ok(html.includes('data-hm-pair-role="front"') && html.includes('data-hm-pair-role="back"'), '区分前位与后位');
     assert.ok(/class="hm-occ-body"[\s\S]*?<animateTransform/.test(html), '双人小人带抖动动画');
     assert.ok((html.match(/data-hm-occluder=/g) || []).length >= 2, '厨房 / 客厅遮挡物视觉存在');
+    const occGroup = (html.match(/<g class="hm-occluder hm-occluder-line[\s\S]*?<\/g>/) || [''])[0];
+    assert.ok(occGroup.includes('<line'), '遮挡物改为小竖线');
+    assert.ok(!occGroup.includes('<rect'), '遮挡物不再铺大矩形家具');
+    assert.ok(!occGroup.includes('遮挡</text>'), '不再画会压住角色的文字标签');
     assert.ok(!/NaN|undefined/.test(html));
     clearMapLive();
 });

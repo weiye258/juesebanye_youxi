@@ -44,60 +44,48 @@ function occRect(room, occ) {
     };
 }
 
-// 遮挡物视觉：沙发 / 毛毯 / 磨砂玻璃 / 窗帘 / 晾衣架 / 车体 / 衣柜 / 台面，都按房间尺寸画出来
+function occPoint(room, p) {
+    return { x: room.x + Number(p && p.rx || 0) * room.w, y: room.y + Number(p && p.ry || 0) * room.h };
+}
+
+// 遮挡物视觉：只画「NTR 点和第三者站位点之间」的一小段竖线，不铺大块家具，避免把在场角色遮住
 export function occludersSvg(room, occList) {
     const out = [];
+    const ntrs = room.ntrPoints || [];
+    const bys = room.bystanderPoints || [];
     for (const o of (occList || [])) {
         if (!o || o.room !== room.id) continue;
         const r = occRect(room, o);
-        const { x, y, w, h } = r;
+        const cx = r.x + r.w / 2;
+        const cy = r.y + r.h / 2;
+        let x = cx, y = cy;
+        if (ntrs.length && bys.length) {
+            // 选离该遮挡物最近的一对「NTR 点 × 第三者站位点」，把竖线放在两点连线中点
+            let best = null;
+            let bestD = Infinity;
+            for (const n of ntrs) {
+                const a = occPoint(room, n);
+                for (const b of bys) {
+                    const q = occPoint(room, b);
+                    const mx = (a.x + q.x) / 2;
+                    const my = (a.y + q.y) / 2;
+                    const d = (mx - cx) * (mx - cx) + (my - cy) * (my - cy);
+                    if (d < bestD) { bestD = d; best = { x: mx, y: my }; }
+                }
+            }
+            if (best) { x = best.x; y = best.y; }
+        }
         const kind = String(o.kind || 'furniture').toLowerCase();
         const level = String(o.level || 'partial').toLowerCase();
-        let shape = '';
-        if (kind === 'glass') {
-            shape = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="rgba(170,220,255,.16)" stroke="rgba(215,242,255,.58)" stroke-width="1"/>` +
-                `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="url(#hm-frost)" opacity=".78"/>` +
-                `<path d="M${x + w * 0.12} ${y + h * 0.82} L${x + w * 0.38} ${y + h * 0.16} M${x + w * 0.28} ${y + h * 0.86} L${x + w * 0.54} ${y + h * 0.16}" stroke="rgba(240,252,255,.36)" stroke-width="1.1"/>` +
-                `<line x1="${x + 2}" y1="${y + 3}" x2="${x + 2}" y2="${y + h - 3}" stroke="rgba(235,250,255,.55)" stroke-width="1.2"/>` +
-                `<line x1="${x + w - 2}" y1="${y + 3}" x2="${x + w - 2}" y2="${y + h - 3}" stroke="rgba(235,250,255,.55)" stroke-width="1.2"/>`;
-        } else if (kind === 'sofa') {
-            shape = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="rgba(224,90,138,.26)" stroke="rgba(255,185,215,.58)" stroke-width=".9"/>` +
-                `<rect x="${x}" y="${y}" width="${w * 0.16}" height="${h}" rx="3" fill="rgba(255,160,200,.18)"/><rect x="${x + w * 0.84}" y="${y}" width="${w * 0.16}" height="${h}" rx="3" fill="rgba(255,160,200,.18)"/>` +
-                `<line x1="${x + w / 2}" y1="${y + 2}" x2="${x + w / 2}" y2="${y + h - 2}" stroke="rgba(255,255,255,.22)" stroke-width=".8"/>` +
-                `<path d="M${x + w * 0.18} ${y + h * 0.25} Q${x + w * 0.32} ${y + h * 0.18} ${x + w * 0.45} ${y + h * 0.25} M${x + w * 0.55} ${y + h * 0.25} Q${x + w * 0.7} ${y + h * 0.18} ${x + w * 0.83} ${y + h * 0.25}" fill="none" stroke="rgba(255,220,240,.35)" stroke-width=".8"/>`;
-        } else if (kind === 'blanket') {
-            shape = `<path d="M${x} ${y + h * 0.22} Q${x + w * 0.25} ${y - h * 0.05} ${x + w * 0.5} ${y + h * 0.16} Q${x + w * 0.75} ${y + h * 0.32} ${x + w} ${y + h * 0.1} L${x + w} ${y + h} L${x} ${y + h} Z" fill="rgba(255,150,195,.34)" stroke="rgba(255,210,235,.62)" stroke-width=".9"/>` +
-                `<path d="M${x + w * 0.12} ${y + h * 0.46} Q${x + w * 0.32} ${y + h * 0.38} ${x + w * 0.5} ${y + h * 0.5} M${x + w * 0.5} ${y + h * 0.62} Q${x + w * 0.72} ${y + h * 0.54} ${x + w * 0.9} ${y + h * 0.64}" fill="none" stroke="rgba(255,235,248,.35)" stroke-width=".8"/>`;
-        } else if (kind === 'curtain') {
-            const folds = [0.2, 0.4, 0.6, 0.8].map(f => `<path d="M${x + w * f} ${y + 2} Q${x + w * (f - 0.06)} ${y + h * 0.5} ${x + w * f} ${y + h - 2}" fill="none" stroke="rgba(255,215,238,.36)" stroke-width="1"/>`).join('');
-            shape = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="rgba(42,30,62,.62)" stroke="rgba(255,190,225,.38)" stroke-width=".7"/>${folds}`;
-        } else if (kind === 'rack') {
-            shape = `<line x1="${x}" y1="${y + 3}" x2="${x + w}" y2="${y + 3}" stroke="rgba(220,235,255,.58)" stroke-width="1.2"/>` +
-                `<line x1="${x + 3}" y1="${y}" x2="${x + 3}" y2="${y + h}" stroke="rgba(220,235,255,.3)" stroke-width=".9"/><line x1="${x + w - 3}" y1="${y}" x2="${x + w - 3}" y2="${y + h}" stroke="rgba(220,235,255,.3)" stroke-width=".9"/>` +
-                [0.26, 0.5, 0.74].map(f => `<path d="M${x + w * f} ${y + 4} l-4 9 l8 0 Z" fill="rgba(205,225,250,.35)" stroke="rgba(235,245,255,.32)" stroke-width=".5"/>`).join('') +
-                `<line x1="${x + 2}" y1="${y + h * 0.9}" x2="${x + w - 2}" y2="${y + h * 0.9}" stroke="rgba(220,235,255,.25)" stroke-width=".8"/>`;
-        } else if (kind === 'car') {
-            shape = `<path d="M${x + w * 0.06} ${y + h * 0.72} L${x + w * 0.16} ${y + h * 0.35} L${x + w * 0.34} ${y + h * 0.2} L${x + w * 0.68} ${y + h * 0.2} L${x + w * 0.86} ${y + h * 0.42} L${x + w * 0.94} ${y + h * 0.72} Z" fill="rgba(110,150,200,.35)" stroke="rgba(210,235,255,.55)" stroke-width=".9"/>` +
-                `<path d="M${x + w * 0.3} ${y + h * 0.28} L${x + w * 0.62} ${y + h * 0.28} L${x + w * 0.74} ${y + h * 0.44} L${x + w * 0.22} ${y + h * 0.44} Z" fill="rgba(175,225,255,.28)"/>` +
-                `<circle cx="${x + w * 0.26}" cy="${y + h * 0.76}" r="3.2" fill="rgba(15,18,28,.85)" stroke="rgba(220,235,255,.4)" stroke-width=".6"/><circle cx="${x + w * 0.76}" cy="${y + h * 0.76}" r="3.2" fill="rgba(15,18,28,.85)" stroke="rgba(220,235,255,.4)" stroke-width=".6"/>`;
-        } else if (kind === 'wardrobe') {
-            shape = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="rgba(120,95,160,.32)" stroke="rgba(225,200,255,.5)" stroke-width=".8"/>` +
-                `<line x1="${x + w / 2}" y1="${y + 2}" x2="${x + w / 2}" y2="${y + h - 2}" stroke="rgba(255,255,255,.24)" stroke-width=".8"/><circle cx="${x + w / 2 - 2}" cy="${y + h / 2}" r="1" fill="rgba(255,235,255,.55)"/><circle cx="${x + w / 2 + 2}" cy="${y + h / 2}" r="1" fill="rgba(255,235,255,.55)"/>`;
-        } else {
-            shape = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2.5" fill="rgba(160,130,100,.26)" stroke="rgba(255,225,190,.5)" stroke-width=".8"/>` +
-                `<line x1="${x}" y1="${y + 2}" x2="${x + w}" y2="${y + 2}" stroke="rgba(255,240,215,.55)" stroke-width="1.3"/>` +
-                `<line x1="${x + 4}" y1="${y + h}" x2="${x + 4}" y2="${y + h + 3}" stroke="rgba(255,225,190,.32)" stroke-width="1"/><line x1="${x + w - 4}" y1="${y + h}" x2="${x + w - 4}" y2="${y + h + 3}" stroke="rgba(255,225,190,.32)" stroke-width="1"/>`;
-        }
-        const tag = String(o.name || '遮挡').slice(0, 10);
-        const tagW = Math.max(20, Array.from(tag).length * 5.2 + 7);
-        const badgeX = Math.max(room.x + 2, Math.min(room.x + room.w - tagW - 2, x));
-        const badgeY = Math.max(room.y + 14, y - 8);
-        const op = level === 'none' ? '.9' : (level === 'silhouette' ? '.72' : '.96');
-        out.push(`<g class="hm-occluder occ-${esc(level)} kind-${esc(kind)}" data-hm-occluder="${esc(o.id || '')}" opacity="${op}">
-            <title>${esc(o.name || '遮挡物')}：${esc(o.text || o.note || o.level || '遮挡')}</title>
-            ${shape}
-            <rect x="${badgeX.toFixed(1)}" y="${badgeY.toFixed(1)}" width="${tagW.toFixed(1)}" height="9" rx="3" fill="rgba(9,10,16,.76)" stroke="rgba(255,210,235,.34)" stroke-width=".5"/>
-            <text x="${(badgeX + tagW / 2).toFixed(1)}" y="${(badgeY + 6.4).toFixed(1)}" text-anchor="middle" font-size="5.2" font-weight="700" fill="rgba(255,235,246,.9)">${esc(tag)}</text>
+        const half = Math.max(4, Math.min(8, room.h * 0.085));
+        const y1 = y - half, y2 = y + half;
+        const op = level === 'none' ? '.9' : '.96';
+        out.push(`<g class="hm-occluder hm-occluder-line occ-${esc(level)} kind-${esc(kind)}" data-hm-occluder="${esc(o.id || '')}" opacity="${op}">
+            <title>${esc(o.name || '遮挡')}：${esc(o.text || o.note || o.level || '遮挡')}</title>
+            <line x1="${x.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(8,8,13,.92)" stroke-width="3.2" stroke-linecap="round"/>
+            <line x1="${x.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,208,230,.92)" stroke-width="1.35" stroke-linecap="round"/>
+            <circle cx="${x.toFixed(1)}" cy="${y1.toFixed(1)}" r="1" fill="rgba(255,225,240,.9)"/>
+            <circle cx="${x.toFixed(1)}" cy="${y2.toFixed(1)}" r="1" fill="rgba(255,225,240,.9)"/>
         </g>`);
     }
     return out.join('');
