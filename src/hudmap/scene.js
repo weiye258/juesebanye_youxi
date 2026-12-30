@@ -1,6 +1,7 @@
 // HUD 户型图 · 房间家具后景/前景/半景遮罩/小人/漏音 SVG（P3 从 hudmap.js 拆出）
 import { esc } from '../core/dom.js';
 import { pairPoseById } from './pose.js';
+import { assignSceneStage } from './stage.js';
 
 // 每个场景里真正能挡人的现场家具（相对房间 0~1 的矩形），点位贴在家具边缘由家具本身自然遮住半个，不画额外遮挡线
 const SCENE_COVER_RECTS = {
@@ -317,6 +318,15 @@ export function occupantsSvg(list, room, view, cfg, shakeOn, opts = {}) {
     const usePair = !slot.compact && !!(pairFront && pairBack && pairFront !== pairBack);
     const pose = usePair ? pairPoseById(pairOpts.poseId, cfg && cfg.pairPoses) : null;
     const layout = usePair ? pairTokenLayout(pose ? pose.mode : 'stand') : null;
+    const stage = !slot.compact
+        ? assignSceneStage(cfg && cfg.sceneStages, room.scene || room.id, shown, pairOpts ? { frontName: pairOpts.frontName, backName: pairOpts.backName } : null)
+        : null;
+    const placementFor = o => {
+        if (!stage) return null;
+        const i = shown.indexOf(o);
+        return i >= 0 ? stage.placements[i] : null;
+    };
+    const pxPos = pl => (pl ? { cx: room.x + pl.rx * room.w, base: room.y + pl.ry * room.h } : null);
 
     const drawToken = (o, pos, tokenOpts = {}) => {
         if (!pos) return;
@@ -327,6 +337,10 @@ export function occupantsSvg(list, room, view, cfg, shakeOn, opts = {}) {
         const delay = -((tokenOpts.idx * 0.17 + 0.05) % 0.5).toFixed(2);
         const pairRole = tokenOpts.pairRole || '';
         const pairAttrs = pairRole ? ` data-hm-pair-role="${pairRole}" data-hm-pair-pose="${esc(pairOpts.poseId)}"` : '';
+        const pl = tokenOpts.placement || placementFor(o);
+        const stageAttrs = pl
+            ? ` data-hm-spot="${esc(pl.spotId || '')}" data-hm-zone="${esc(pl.zone || '')}"${pl.cover ? ` data-hm-cover="${esc(pl.cover)}"` : ''}${pl.observer ? ' data-hm-observer="1"' : ''}`
+            : '';
         if (slot.compact) {
             out.push(`<g class="hm-occ ${o.self ? 'self' : ''}" data-hm-name="${esc(o.name)}"${pairAttrs} transform="translate(${pos.cx.toFixed(1)},${pos.cy.toFixed(1)})" opacity="${opacity}"><g>`);
             if (shakeOn) out.push(`<animateTransform attributeName="transform" type="translate" values="0 0;1 -0.6;-0.8 0.4;0 0" dur="${cfg.effects.shakeSpeed}s" repeatCount="indefinite" begin="${delay}s"/>`);
@@ -340,7 +354,7 @@ export function occupantsSvg(list, room, view, cfg, shakeOn, opts = {}) {
             : pairRole === 'front'
                 ? `0 0;${(-a * 0.42).toFixed(2)} ${(a * 0.7).toFixed(2)};${(a * 0.18).toFixed(2)} ${(-a * 0.35).toFixed(2)};0 0`
                 : `0 0;${a.toFixed(2)} ${(-a * 0.55).toFixed(2)};${(-a * 0.8).toFixed(2)} ${(a * 0.45).toFixed(2)};${(a * 0.35).toFixed(2)} ${(a * 0.2).toFixed(2)};0 0`;
-        out.push(`<g class="hm-occ ${o.self ? 'self' : ''}${pairRole ? ' hm-occ-pair' : ''}" data-hm-name="${esc(o.name)}"${pairAttrs} transform="translate(${pos.cx.toFixed(1)},${pos.base.toFixed(1)})" opacity="${opacity}">`);
+        out.push(`<g class="hm-occ ${o.self ? 'self' : ''}${pairRole ? ' hm-occ-pair' : ''}${pl && pl.cover ? ' hm-occ-covered' : ''}" data-hm-name="${esc(o.name)}"${pairAttrs}${stageAttrs} transform="translate(${pos.cx.toFixed(1)},${pos.base.toFixed(1)})" opacity="${opacity}">`);
         // 名字标签药丸（在地图上直接认出谁是谁）；双人时后位标签抬到头顶，避免两个药丸叠在一起
         const nameShort = Array.from(String(o.name || '?')).slice(0, 4).join('');
         const nw = Math.max(12, nameShort.length * 4.7 + 4.5);
@@ -374,25 +388,32 @@ export function occupantsSvg(list, room, view, cfg, shakeOn, opts = {}) {
     };
 
     if (usePair) {
-        const anchor = slot.items[Math.min(1, slot.items.length - 1)] || { cx: room.x + room.w / 2, base: room.y + room.h * 0.8 };
+        const pairPl = placementFor(pairFront) || placementFor(pairBack);
+        const anchor = pairPl
+            ? pxPos(pairPl)
+            : (slot.items[Math.min(1, slot.items.length - 1)] || { cx: room.x + room.w / 2, base: room.y + room.h * 0.8 });
         const basePos = { cx: anchor.cx, base: anchor.base };
         drawToken(pairBack, { cx: basePos.cx + layout.back.dx, base: basePos.base + layout.back.dy }, {
             idx: 0, pairRole: 'back', scale: layout.back.s, rot: layout.back.rot, nameShift: -23.0, bubbleY: -36.5,
+            placement: placementFor(pairBack),
         });
         drawToken(pairFront, { cx: basePos.cx + layout.front.dx, base: basePos.base + layout.front.dy }, {
             idx: 1, pairRole: 'front', scale: layout.front.s, rot: layout.front.rot, nameShift: 1.6, bubbleY: -36.5,
+            placement: placementFor(pairFront),
         });
         const rest = shown.filter(o => o !== pairBack && o !== pairFront);
         rest.forEach((o, j) => {
-            const pos = slot.items[Math.min(2 + j, slot.items.length - 1)];
-            drawToken(o, pos, { idx: 2 + j });
+            const pl = placementFor(o);
+            const pos = pl ? pxPos(pl) : slot.items[Math.min(2 + j, slot.items.length - 1)];
+            drawToken(o, pos, { idx: 2 + j, placement: pl });
         });
         return out.join('');
     }
 
     shown.forEach((o, i) => {
-        const pos = slot.items[Math.min(i, slot.items.length - 1)];
-        drawToken(o, pos, { idx: i });
+        const pl = placementFor(o);
+        const pos = pl ? pxPos(pl) : slot.items[Math.min(i, slot.items.length - 1)];
+        drawToken(o, pos, { idx: i, placement: pl });
     });
     return out.join('');
 }

@@ -8,6 +8,7 @@
 //   3) 每个角色只能依据自己的感知行动，不能从全知上下文里知道别人的私聊。
 
 const path = require('path');
+const stageModel = require('./stage.js');
 let promptPresets = null;
 try { promptPresets = require('./prompt-presets'); } catch (_) { /* 单测时允许没有预设文件 */ }
 
@@ -53,6 +54,7 @@ function parseConfig(raw) {
         if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) return null;
         const rooms = obj.rooms.filter(r => r && r.name).map((r, i) => ({
             id: String(r.id || `room_${i + 1}`),
+            scene: String(r.scene || r.id || ''),
             name: String(r.name),
             keywords: Array.isArray(r.keywords) ? r.keywords.map(String) : [],
             privacy: String(r.privacy || 'open'),
@@ -136,6 +138,7 @@ function parseConfig(raw) {
         }));
         return {
             rooms, doors, peepPoints, occluders, emitters,
+            sceneStages: stageModel.normalizeSceneStages(obj.sceneStages || obj.stages || undefined),
             hearMissingChar: String(eff.hearMissingChar || '□').slice(0, 1),
             hearClarity, speech, speechKeywords,
         };
@@ -329,6 +332,59 @@ function occludersForSameRoom(cfg, roomId, targetName) {
     });
 }
 
+// 与前端 resolveHudPair 保持一致：NTR 控件里配的 pairA 在前、pairB 在后；没配时退回「玩家在后、同房另一人在前」
+function resolveStagePair(state, roomPeople) {
+    if (!Array.isArray(roomPeople) || roomPeople.length < 2) return null;
+    let pairA = '', pairB = '';
+    for (const w of ((state && state.hud && state.hud.widgets) || [])) {
+        if (!w) continue;
+        const c = w.config && typeof w.config === 'object' ? w.config : {};
+        const a = String(w.pairA || c.pairA || '').trim();
+        const b = String(w.pairB || c.pairB || '').trim();
+        if (a && b) { pairA = a; pairB = b; break; }
+    }
+    const find = name => (name ? roomPeople.find(p => norm(p.name) === norm(name)) : null);
+    let front = find(pairA), back = find(pairB);
+    if (!front || !back || front === back) {
+        const self = roomPeople.find(p => p.isPlayer) || null;
+        const other = roomPeople.find(p => p !== self) || null;
+        if (self && other) { front = other; back = self; }
+        else { front = roomPeople[0]; back = roomPeople[1]; }
+    }
+    return { frontName: front.name, backName: back.name };
+}
+
+function stagePlacementsFor(cfg, state, roomId) {
+    if (!cfg || !state || !roomId) return null;
+    const room = cfg.rooms.find(r => r.id === roomId);
+    if (!room) return null;
+    const people = collectOccupants(state, cfg).filter(p => p.room === roomId);
+    if (!people.length) return null;
+    const pairInfo = resolveStagePair(state, people);
+    const res = stageModel.assignSceneStage(cfg.sceneStages, room.scene || room.id, people, pairInfo);
+    const byName = new Map();
+    res.placements.forEach((pl, i) => {
+        const person = people[i];
+        byName.set(norm(person && person.name), Object.assign({ name: person ? person.name : '' }, pl));
+    });
+    return { stageDef: res.stageDef, placements: res.placements, byName };
+}
+
+function stageCoverToOccluder(c) {
+    return {
+        id: c.id,
+        name: c.name,
+        kind: c.kind,
+        level: c.level,
+        effect: c.level,
+        visClarity: c.visClarity,
+        partsVisible: c.partsVisible || [],
+        partsHidden: c.partsHidden || [],
+        text: c.text || '',
+        note: c.text || '',
+    };
+}
+
 function combineOccluders(base, occs) {
     const out = Object.assign({}, base, {
         partsVisible: Array.isArray(base.partsVisible) ? base.partsVisible.slice() : [],
@@ -383,8 +439,38 @@ function observe(cfg, fromRoomId, targetRoomId, targetRoom, peep, ctx = {}) {
             visClarity = 0.55;
         }
         let out = { level, via, visible, visClarity, partsVisible: [], partsHidden: [], blurred: level === 'silhouette', occluded: false, occluders: [] };
-        const occs = occludersForSameRoom(cfg, targetRoomId, ctx && ctx.targetName);
-        if (occs.length) out = combineOccluders(out, occs);
+        // 场景舞台：同一房间的人按场景家具站位（双人藏身位 / 前景观察位 / 普通站位），按目标位置与现场家具算视线遮挡。
+        let stageHit = null;
+        let stageViewer = null;
+        let stageInfo = null;
+        if (ctx && ctx.state) {
+            const pm = stagePlacementsFor(cfg, ctx.state, targetRoomId);
+            const tp = pm && ctx.targetName ? pm.byName.get(norm(ctx.targetName)) : null;
+            if (pm && tp) {
+                const vp = ctx.viewerName ? pm.byName.get(norm(ctx.viewerName)) : null;
+                const cover = stageModel.resolveStageCover(pm.stageDef, vp, tp);
+                stageHit = cover || null;
+                stageViewer = vp || null;
+                stageInfo = {
+                    x: tp.rx, y: tp.ry, spot: tp.spotId, spotLabel: tp.spotLabel,
+                    zone: tp.zone, cover: cover ? cover.name : '', coverKind: cover ? cover.kind : '',
+                    observer: !!tp.observer, pairRole: tp.pairRole || '',
+                    viewerSpot: stageViewer ? stageViewer.spotId : '',
+                };
+            }
+        }
+        if (stageInfo) {
+            // 有明确站位时不再把整间房的旧遮挡物套给所有人：只有被家具挡住的点位才只露局部
+            if (stageHit) {
+                out.visible = '同处一室';
+                out.via = '同处一室';
+                out = combineOccluders(out, [stageCoverToOccluder(stageHit)]);
+            }
+        } else {
+            const occs = occludersForSameRoom(cfg, targetRoomId, ctx && ctx.targetName);
+            if (occs.length) out = combineOccluders(out, occs);
+        }
+        if (stageInfo) out.stage = stageInfo;
         const soundSrc = targetRoom.sound || '低低的动静';
         const maskInfo = ctx && ctx.state ? roomMaskInfo(cfg, ctx.state, fromRoomId) : { mask: 0, active: [], all: [] };
         const hasMode = !!(ctx && ctx.speechMode);
@@ -500,10 +586,11 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             const targetRoom = roomById.get(target.room);
             if (!targetRoom) continue;
             const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
-            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, sameRoom: target.room === obs.room });
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, viewerName, sameRoom: target.room === obs.room });
             const label = target.isPlayer ? `${playerName}（玩家）` : target.name;
             if (target.room === obs.room) {
-                notes.push(`看到${label}也在${rname(obs.room)}：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+                const spotNote = res.stage && res.stage.spotLabel ? `（${res.stage.spotLabel}）` : '';
+                notes.push(`看到${label}也在${rname(obs.room)}${spotNote}：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else if (res.level !== 'none' && res.visible) {
                 notes.push(`隐约看到${label}：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else {
@@ -548,9 +635,10 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             const targetRoom = roomById.get(target.room);
             if (!targetRoom) continue;
             const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
-            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, sameRoom: target.room === obs.room });
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, viewerName: obs.name, sameRoom: target.room === obs.room });
             if (res.level !== 'none' && res.visible) {
-                notes.push(`看到${target.name}（在${rname(target.room)}）：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+                const spotNote = res.stage && res.stage.spotLabel ? `（${res.stage.spotLabel}）` : '';
+                notes.push(`看到${target.name}（在${rname(target.room)}${spotNote}）：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else {
                 notes.push(`看不到${target.name}（在${rname(target.room)}，${res.via}）`);
             }
@@ -1118,9 +1206,10 @@ function buildSceneView(state, mapCfgRaw, opts = {}) {
                 visibility: { level, via: '全知预览', visible, visClarity, partsVisible, partsHidden, blurred: level === 'silhouette', occluded: false, occluders: [], text: visible },
             };
         }
-        const res = observe(cfg, roomId, roomId, room, null, { state, targetName: p.name, sameRoom: true });
+        const res = observe(cfg, roomId, roomId, room, null, { state, targetName: p.name, viewerName: narratorMode ? '' : viewerName, sameRoom: true });
         return {
             name: p.name, isPlayer: !!p.isPlayer, room: roomId, roomName: room.name,
+            stage: res.stage || null,
             visibility: {
                 level: res.level, via: res.via, visible: res.visible, text: res.visible,
                 visClarity: res.visClarity != null ? res.visClarity : 1,
@@ -1225,6 +1314,7 @@ module.exports = {
     matchRoom,
     collectOccupants,
     observe,
+    stagePlacementsFor,
     buildPerceptionBlock,
     maskSound,
     filterRoleplayHistory,

@@ -235,6 +235,8 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
             if (level === 'none') cap = '看不见（只能听到声音）';
             else if (visibleParts.length) cap = `可见：${visibleParts.join('、')}`;
             else if (vis.via) cap = vis.via;
+            const stageSpot = c.stage && c.stage.spotLabel ? c.stage.spotLabel : '';
+            if (stageSpot) cap = `${stageSpot}${cap ? ' · ' + cap : ''}`;
             const coverHtml = (level === 'partial' || level === 'none') && coverOcc
                 ? `<i class="yy-ntr-cover kind-${esc(coverOcc.kind || 'furniture')}"><em>${esc(coverOcc.name || '遮挡')}</em></i>` : '';
             const frostHtml = blurIt ? '<i class="yy-ntr-frost"></i>' : '';

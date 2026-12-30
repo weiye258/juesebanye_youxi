@@ -1,6 +1,7 @@
 // HUD 家庭户型图（半景）· 配置常量与解析（P3 从 hudmap.js 拆出）
 import { DEFAULT_MAP_PAIR_POSES, normalizePairPoses } from './pose.js';
 import { naturalPointSlots } from './scene.js';
+import { DEFAULT_SCENE_STAGES, normalizeSceneStages } from './stage.js';
 
 // HUD 家庭户型图插件（半景）
 // 纯前端：读当前 state（当前地点 / 在场角色 / NPC 位置 / 时间）画一张家庭剖面户型图。
@@ -66,6 +67,8 @@ export const DEFAULT_HUD_HOME_MAP = {
     },
     // 可扩展双人姿势图（NTR 情景舞台 + 户型图同房双人）：改 id / label / mode / 站位即可新增姿势。
     pairPoses: DEFAULT_MAP_PAIR_POSES,
+    // 大众场景站位与视野：每个场景的家具遮挡矩形、双人藏身位、前景观察位、普通站位点（0~1 相对坐标，可编辑）。
+    sceneStages: DEFAULT_SCENE_STAGES,
     // 物理感知（扮演模式）：门、遮挡物、窥视点都由这里配置；程序按这些数据算「谁能看到什么、听到什么」。
     doors: [
         { id: 'd_entry_hall', a: 'entry', b: 'hall', state: 'open', label: '玄关-走廊' },
@@ -428,6 +431,7 @@ export function parseHudHomeMapConfig(raw) {
             includePeeps: inVis.includePeeps !== false,
         };
         base.pairPoses = normalizePairPoses(obj.pairPoses && Array.isArray(obj.pairPoses) ? obj.pairPoses : defPairPoses);
+        base.sceneStages = normalizeSceneStages(obj.sceneStages || obj.stages || base.sceneStages);
         base.effects = {
             occlude: inEff.occlude !== false,
             shake: inEff.shake !== false,
