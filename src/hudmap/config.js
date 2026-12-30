@@ -150,7 +150,6 @@ export const DEFAULT_HUD_HOME_MAP = {
 };
 
 // ── 默认户型图放大 + 每个房间补齐 NTR 点 / 第三者站位点（都写进配置对象，可在控件 JSON 里改）──
-const DEFAULT_MAP_SCALE = 1.35;
 const NTR_POINT_LABELS = {
     parents: ['床边暗角', '衣柜后', '床尾侧'], living: ['沙发后', '屏风边', '茶几侧'], kitchen: ['冰箱旁', '灶台后', '餐桌边'],
     dining: ['餐边柜后', '桌下侧', '酒柜旁'], bath: ['浴帘后', '洗手台侧', '门后'], toilet: ['门后', '洗手台侧', '角落'],
@@ -183,24 +182,107 @@ function makeRoomPointList(room, kind) {
     }));
 }
 
-function scaleDefaultLayout(map) {
+// ── 统一房型标准（C 方厅）：22×15 格 / 房间 198×135，走廊 2 格宽 18，标准门开在离墙 7 格处 ──
+// 两排房间沿中央走廊上下对齐：主屋（客厅/厨房/卧室等 12 间）+ 后勤翼（储物/洗衣/影音/佣人/车库）。
+// 坐标固定不随旧比例缩放；每个房间都补齐 3 个 NTR 点 / 3 个第三者站位点。
+const STD_G = 9;
+const STD_W = 22 * STD_G;          // 198
+const STD_H = 15 * STD_G;          // 135
+const STD_CORRIDOR = 2 * STD_G;    // 18
+const STD_X = 12;
+const STD_Y = 12;
+const STD_BLOCK_GAP = 42;
+const STD_SLOTS = {
+    // 主屋 · 走廊上方 6 间
+    parents: [0, 0, 0], cloak: [0, 0, 1], bath: [0, 0, 2],
+    mine: [0, 0, 3], study: [0, 0, 4], guest: [0, 0, 5],
+    // 主屋 · 走廊下方 6 间（客厅 C 方厅 L 型围合）
+    entry: [0, 1, 0], living: [0, 1, 1], kitchen: [0, 1, 2],
+    dining: [0, 1, 3], toilet: [0, 1, 4], balcony: [0, 1, 5],
+    // 后勤翼 · 走廊上方 3 间
+    storage: [1, 0, 0], laundry: [1, 0, 1], den: [1, 0, 2],
+    // 后勤翼 · 走廊下方 2 间
+    garage: [1, 1, 0], maid: [1, 1, 1],
+};
+const STD_DOORS = [
+    // 主屋走廊 → 各房间（门位统一：离房间左墙 7 格，宽 2 格）
+    { id: 'd_entry_hall', a: 'entry', b: 'hall', state: 'open', label: '玄关-走廊' },
+    { id: 'd_hall_living', a: 'living', b: 'hall', state: 'open', label: '客厅门' },
+    { id: 'd_hall_kitchen', a: 'kitchen', b: 'hall', state: 'half', label: '厨房推拉门' },
+    { id: 'd_hall_dining', a: 'dining', b: 'hall', state: 'open', label: '餐厅门' },
+    { id: 'd_hall_toilet', a: 'toilet', b: 'hall', state: 'ajar', label: '客卫门' },
+    { id: 'd_hall_balcony', a: 'balcony', b: 'hall', state: 'closed', label: '阳台门' },
+    { id: 'd_hall_parents', a: 'hall', b: 'parents', state: 'ajar', label: '主卧门' },
+    { id: 'd_hall_cloak', a: 'hall', b: 'cloak', state: 'ajar', label: '衣帽间门' },
+    { id: 'd_hall_bath', a: 'hall', b: 'bath', state: 'closed', label: '主卫磨砂门' },
+    { id: 'd_hall_mine', a: 'hall', b: 'mine', state: 'half', label: '我的卧室门' },
+    { id: 'd_hall_study', a: 'study', b: 'hall', state: 'ajar', label: '书房门' },
+    { id: 'd_hall_guest', a: 'hall', b: 'guest', state: 'closed', label: '客房门' },
+    // 主屋相邻房间内门
+    { id: 'd_entry_living', a: 'entry', b: 'living', state: 'open', label: '玄关-客厅' },
+    { id: 'd_kitchen_dining', a: 'kitchen', b: 'dining', state: 'half', label: '厨房-餐厅推拉门' },
+    { id: 'd_dining_toilet', a: 'dining', b: 'toilet', state: 'closed', label: '餐厅-客卫' },
+    { id: 'd_parents_cloak', a: 'parents', b: 'cloak', state: 'ajar', label: '主卧-衣帽间暗门' },
+    { id: 'd_cloak_bath', a: 'cloak', b: 'bath', state: 'ajar', label: '衣帽间-主卫' },
+    // 后勤翼走廊 → 各房间
+    { id: 'd_backporch_storage', a: 'storage', b: 'backporch', state: 'ajar', label: '储物间门' },
+    { id: 'd_backporch_laundry', a: 'laundry', b: 'backporch', state: 'closed', label: '洗衣房门' },
+    { id: 'd_backporch_den', a: 'den', b: 'backporch', state: 'half', label: '影音室双门' },
+    { id: 'd_backporch_garage', a: 'garage', b: 'backporch', state: 'ajar', label: '车库门' },
+    { id: 'd_backporch_maid', a: 'maid', b: 'backporch', state: 'ajar', label: '佣人房门' },
+    // 后勤翼内部 / 两翼连接
+    { id: 'd_storage_laundry', a: 'storage', b: 'laundry', state: 'ajar', label: '储物间-洗衣房' },
+    { id: 'd_garage_maid', a: 'garage', b: 'maid', state: 'closed', label: '车库-佣人房' },
+    { id: 'd_hall_backporch', a: 'hall', b: 'backporch', state: 'open', label: '走廊-后廊' },
+];
+
+function applyStandardHouseLayout(map) {
+    const byId = new Map((map.rooms || []).map(r => [r.id, r]));
     for (const r of map.rooms || []) {
-        r.x = Math.round(r.x * DEFAULT_MAP_SCALE);
-        r.y = Math.round(r.y * DEFAULT_MAP_SCALE);
-        r.w = Math.round(r.w * DEFAULT_MAP_SCALE);
-        r.h = Math.round(r.h * DEFAULT_MAP_SCALE);
-        if (r.h < 30) r.h = 30;
+        if (r.id === 'hall') {
+            Object.assign(r, { x: STD_X, y: STD_Y + STD_H, w: 6 * STD_W, h: STD_CORRIDOR });
+            continue;
+        }
+        if (r.id === 'backporch') {
+            const topY = STD_Y + (STD_H + STD_CORRIDOR + STD_H) + STD_BLOCK_GAP;
+            Object.assign(r, { x: STD_X, y: topY + STD_H, w: 3 * STD_W, h: STD_CORRIDOR, scene: 'hall', privacy: 'open', privacyLabel: '' });
+            continue;
+        }
+        const slot = STD_SLOTS[r.id];
+        if (!slot) continue;
+        const [block, row, col] = slot;
+        const x = STD_X + col * STD_W;
+        let y;
+        if (block === 0) y = row === 0 ? STD_Y : (STD_Y + STD_H + STD_CORRIDOR);
+        else {
+            const topY = STD_Y + (STD_H + STD_CORRIDOR + STD_H) + STD_BLOCK_GAP;
+            y = row === 0 ? topY : (topY + STD_H + STD_CORRIDOR);
+        }
+        Object.assign(r, { x, y, w: STD_W, h: STD_H });
     }
+    map.doors = STD_DOORS.map(d => Object.assign({}, d));
+    // 窥视点坐标跟随新布局：走廊门缝点落在标准门中，其他取两房间中点
+    const roomOf = id => byId.get(id);
     for (const p of map.peepPoints || []) {
-        if (Number.isFinite(Number(p.x))) p.x = Math.round(Number(p.x) * DEFAULT_MAP_SCALE);
-        if (Number.isFinite(Number(p.y))) p.y = Math.round(Number(p.y) * DEFAULT_MAP_SCALE);
+        const a = roomOf(p.from), b = roomOf(p.to);
+        if (!a || !b) continue;
+        const stdDoor = (room, corridor) => {
+            if (!room || !corridor) return null;
+            if (Math.abs((room.y + room.h) - corridor.y) < 2 || Math.abs(room.y - (corridor.y + corridor.h)) < 2) {
+                return { x: Math.round(room.x + room.w * (8 / 22)), y: Math.round((room.y + room.h === corridor.y) ? corridor.y : room.y + room.h) };
+            }
+            return null;
+        };
+        const door = stdDoor(a, b) || stdDoor(b, a);
+        if (door) { p.x = door.x; p.y = door.y; }
+        else { p.x = Math.round((a.x + a.w / 2 + b.x + b.w / 2) / 2); p.y = Math.round((a.y + a.h / 2 + b.y + b.h / 2) / 2); }
     }
     for (const r of map.rooms || []) {
         r.ntrPoints = makeRoomPointList(r, 'ntr');
         r.bystanderPoints = makeRoomPointList(r, 'bystander');
     }
 }
-scaleDefaultLayout(DEFAULT_HUD_HOME_MAP);
+applyStandardHouseLayout(DEFAULT_HUD_HOME_MAP);
 
 export const DEFAULT_NODEMAP_PROMPT = '用 [map_update: new_location="地点名", connected_to="相邻地点", node_emoji="📍", description="一句话"] 更新/补全当前区域的节点地图（最多 6 个节点，名字尽量短）；玩家移动到新地点时在旁白里写清地点，并把新发现的地点连到已有节点上。';
 

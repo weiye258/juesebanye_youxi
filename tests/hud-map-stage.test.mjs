@@ -39,6 +39,17 @@ test('默认户型图放大且每个房间都有多个 NTR 点 / 第三者站位
     }
     const living = cfg.rooms.find(r => r.id === 'living');
     assert.ok(living.w >= 120 && living.h >= 100, '客厅已放大');
+    // C 方厅统一房型：普通房间全部 22×15 格（198×135），走廊 2 格宽（18）
+    const regular = cfg.rooms.filter(r => r.scene !== 'hall');
+    for (const r of regular) {
+        assert.equal(r.w, 198, `${r.name} 标准宽 22 格`);
+        assert.equal(r.h, 135, `${r.name} 标准高 15 格`);
+    }
+    const corridors = cfg.rooms.filter(r => r.scene === 'hall');
+    assert.ok(corridors.length >= 1 && corridors.every(r => r.h === 18), '走廊统一 2 格宽');
+    const livingRoom = regular.find(r => r.id === 'living');
+    const kitchenRoom = regular.find(r => r.id === 'kitchen');
+    assert.equal(livingRoom.x + livingRoom.w, kitchenRoom.x, '客厅与厨房贴着同一列标准网格');
 });
 
 test('parseHudHomeMapConfig：保留 visibility / pairPoses / 房间点位 / 遮挡物相对矩形', () => {

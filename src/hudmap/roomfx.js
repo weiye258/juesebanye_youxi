@@ -95,12 +95,23 @@ export function roomHasBlurOccluder(roomId, occList) {
     return (occList || []).some(o => o && o.room === roomId && (o.level === 'blurred' || o.kind === 'glass'));
 }
 
+function isCorridorRoom(r) {
+    return !!r && (r.id === 'hall' || r.id === 'backporch' || r.scene === 'hall');
+}
+
 function doorAnchor(a, b) {
     const ax1 = a.x, ax2 = a.x + a.w, ay1 = a.y, ay2 = a.y + a.h;
     const bx1 = b.x, bx2 = b.x + b.w, by1 = b.y, by2 = b.y + b.h;
     const ox = Math.min(ax2, bx2) - Math.max(ax1, bx1);
     const oy = Math.min(ay2, by2) - Math.max(ay1, by1);
     if (ox > 2) {
+        // 标准门位：走廊一侧的房间统一把门开在离左墙 7 格（房间宽 22 格）处，宽 2 格
+        const room = isCorridorRoom(a) ? b : isCorridorRoom(b) ? a : null;
+        if (room) {
+            const x = room.x + room.w * (8 / 22);
+            const y = a.y < b.y ? (a.y + a.h + b.y) / 2 : (b.y + b.h + a.y) / 2;
+            return { x, y, horiz: true, w: Math.min(24, Math.max(12, room.w * (2 / 22))) };
+        }
         const x = Math.max(ax1, bx1) + ox / 2;
         if (a.y < b.y) return { x, y: (ay2 + by1) / 2, horiz: true };
         return { x, y: (by2 + ay1) / 2, horiz: true };
@@ -114,6 +125,14 @@ function doorAnchor(a, b) {
 }
 
 function doorAnchorOnRoom(room, other) {
+    // 走廊只露出一侧房间时，门仍按标准门位画在房间靠走廊的那面墙上
+    if (isCorridorRoom(other)) {
+        const overlapX = Math.min(room.x + room.w, other.x + other.w) - Math.max(room.x, other.x);
+        if (overlapX > 2) {
+            const y = room.y >= other.y ? room.y : room.y + room.h;
+            return { x: room.x + room.w * (8 / 22), y, horiz: true, w: Math.min(24, Math.max(12, room.w * (2 / 22))) };
+        }
+    }
     const cx = other.x + other.w / 2, cy = other.y + other.h / 2;
     const rcx = room.x + room.w / 2, rcy = room.y + room.h / 2;
     if (Math.abs(cx - rcx) >= Math.abs(cy - rcy)) {
@@ -141,10 +160,12 @@ export function doorsSvg(visibleRoomIds, cfg) {
         const color = state === 'open' ? '#8fe6c2' : state === 'ajar' ? '#ffd166' : state === 'half' ? '#ffb15c' : state === 'locked' ? '#ff5c80' : '#ff9dbd';
         const g = [];
         if (pos.horiz) {
-            g.push(`<rect x="${(pos.x - 8).toFixed(1)}" y="${(pos.y - 1.5).toFixed(1)}" width="16" height="3" rx="1.2" fill="rgba(8,9,14,.9)" stroke="${color}" stroke-width=".9"/>`);
-            if (state === 'open') g.push(`<line x1="${(pos.x - 7).toFixed(1)}" y1="${(pos.y - 5).toFixed(1)}" x2="${(pos.x - 7).toFixed(1)}" y2="${(pos.y - 1.5).toFixed(1)}" stroke="${color}" stroke-width="1"/><line x1="${(pos.x + 7).toFixed(1)}" y1="${(pos.y + 5).toFixed(1)}" x2="${(pos.x + 7).toFixed(1)}" y2="${(pos.y + 1.5).toFixed(1)}" stroke="${color}" stroke-width="1"/>`);
-            else if (state === 'ajar') g.push(`<line x1="${(pos.x - 7).toFixed(1)}" y1="${(pos.y - 1.5).toFixed(1)}" x2="${(pos.x - 2).toFixed(1)}" y2="${(pos.y - 7).toFixed(1)}" stroke="${color}" stroke-width="1.1"/>`);
-            else if (state === 'half') g.push(`<line x1="${(pos.x - 7).toFixed(1)}" y1="${(pos.y - 1.5).toFixed(1)}" x2="${(pos.x + 1).toFixed(1)}" y2="${(pos.y - 7).toFixed(1)}" stroke="${color}" stroke-width="1.1"/>`);
+            const dw = pos.w || 16;
+            const hw = dw / 2;
+            g.push(`<rect x="${(pos.x - hw).toFixed(1)}" y="${(pos.y - 1.5).toFixed(1)}" width="${dw.toFixed(1)}" height="3" rx="1.2" fill="rgba(8,9,14,.9)" stroke="${color}" stroke-width=".9"/>`);
+            if (state === 'open') g.push(`<line x1="${(pos.x - hw + 1).toFixed(1)}" y1="${(pos.y - 5).toFixed(1)}" x2="${(pos.x - hw + 1).toFixed(1)}" y2="${(pos.y - 1.5).toFixed(1)}" stroke="${color}" stroke-width="1"/><line x1="${(pos.x + hw - 1).toFixed(1)}" y1="${(pos.y + 5).toFixed(1)}" x2="${(pos.x + hw - 1).toFixed(1)}" y2="${(pos.y + 1.5).toFixed(1)}" stroke="${color}" stroke-width="1"/>`);
+            else if (state === 'ajar') g.push(`<line x1="${(pos.x - hw + 1).toFixed(1)}" y1="${(pos.y - 1.5).toFixed(1)}" x2="${(pos.x - hw + 5).toFixed(1)}" y2="${(pos.y - 7).toFixed(1)}" stroke="${color}" stroke-width="1.1"/>`);
+            else if (state === 'half') g.push(`<line x1="${(pos.x - hw + 1).toFixed(1)}" y1="${(pos.y - 1.5).toFixed(1)}" x2="${(pos.x + 1).toFixed(1)}" y2="${(pos.y - 7).toFixed(1)}" stroke="${color}" stroke-width="1.1"/>`);
         } else {
             g.push(`<rect x="${(pos.x - 1.5).toFixed(1)}" y="${(pos.y - 8).toFixed(1)}" width="3" height="16" rx="1.2" fill="rgba(8,9,14,.9)" stroke="${color}" stroke-width=".9"/>`);
             if (state === 'open') g.push(`<line x1="${(pos.x - 5).toFixed(1)}" y1="${(pos.y - 7).toFixed(1)}" x2="${(pos.x - 1.5).toFixed(1)}" y2="${(pos.y - 7).toFixed(1)}" stroke="${color}" stroke-width="1"/><line x1="${(pos.x + 5).toFixed(1)}" y1="${(pos.y + 7).toFixed(1)}" x2="${(pos.x + 1.5).toFixed(1)}" y2="${(pos.y + 7).toFixed(1)}" stroke="${color}" stroke-width="1"/>`);
