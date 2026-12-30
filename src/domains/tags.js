@@ -35,15 +35,19 @@ export function gmGroupNudge(who, st) {
 }
 
 
-export const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|next|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest|ntr';
-export const RAW_EXEC_TAG_TEST = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：]`, 'i');
-export const RAW_EXEC_TAG_STRIP = new RegExp(`[[【](?:${KNOWN_EXEC_TAGS_SRC})\\s*[:：][^\\]］】]*[\\]］】]`, 'gi');
+export const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|codes|code|choice|options|option|opts|next|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest|ntr';
+// 冒号后可为空；模型漏写冒号（[char who="…"]）也识别为需要清理的指令标签
+export const RAW_EXEC_TAG_TEST = new RegExp(`[[【]\\s*(?:${KNOWN_EXEC_TAGS_SRC})\\s*(?:[:：]|\\s)`, 'i');
+export const RAW_EXEC_TAG_STRIP = new RegExp(`[[【]\\s*(?:${KNOWN_EXEC_TAGS_SRC})(?:\\s*(?:[:：]\\s*|\\s+))[^\\]］】]*[\\]］】]`, 'gi');
 
-// 引擎解析失败时的兜底：至少把指令标签从可见正文里去掉，避免原始 [choices]/[skill_check] 直接露在故事里
+// 引擎解析失败时的兜底：至少把指令标签从可见正文里去掉，避免原始 [choices] / [codes] / [char who=…] 或 /widget_xxx 直接露在故事里
 export function stripKnownTagsFallback(text) {
+    const strayLine = new RegExp(`^[ \\t]*[[【]\\s*(?:${KNOWN_EXEC_TAGS_SRC})\\b[^\\n]*$`, 'gi');
     return String(text || '')
         .replace(RAW_EXEC_TAG_STRIP, '')
         .replace(/\[emote\s+([^\]]+)\]/gi, '')
+        .replace(/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)[^\n]*$/gim, '')
+        .replace(strayLine, '')
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
@@ -54,7 +58,7 @@ export function hasRawExecTags(text) {
 }
 
 export function extractFallbackChoices(text) {
-    const m = /[[【]choices\s*[:：]\s*([^\]］】]*)[\]］】]/i.exec(String(text || ''));
+    const m = /[[【](?:choices|codes?|choice|options?|opts)\s*(?:[:：]\s*|\s+)([^\]］】]*)[\]］】]/i.exec(String(text || ''));
     if (!m) return [];
     return m[1].split(/[|｜]/).map(s => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()).filter(Boolean).slice(0, 8);
 }

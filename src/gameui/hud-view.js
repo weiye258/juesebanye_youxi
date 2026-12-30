@@ -17,14 +17,18 @@ export function groupCornerWidgets(widgets) {
         if (!w) continue;
         const t = w.type;
         const kind = widgetKindOf(t);
+        const stageOnly = t === 'homemap' || t === 'nodemap' || t === 'pairstage';
+        const customPlugin = kind === 'custom' || w.custom === true || w.kind === 'custom' || t === 'ntr_sim' || t === 'hub' || t === 'host_director';
         if (t === 'rules') groups.rules.push(w);
         else if (t === 'timer') groups.timer.push(w);
         else if (t === 'schedule') groups.schedule.push(w);
         else if (t === 'stat_block' || t === 'relationship_meter') groups.bond.push(w);
         else if (t === 'list' || t === 'inventory_grid' || t === 'counter') groups.foot.push(w);
         else if (kind === 'meter') groups.heat.push(w);
-        else if (kind === 'custom') groups.plugins.push(w);
-        // 地图 / 双人姿势有独立舞台区域；custom 插件控件（NTR 模拟 / 下一拍调度 / 秘语 Hub）各自单独出入口。
+        else if (customPlugin) groups.plugins.push(w);
+        // 地图 / 双人姿势有独立舞台区域；custom 插件控件（NTR 模拟 / 下一拍调度 / 秘语 Hub）各自单独出入口，
+        // 绝不能再落进「足迹 / 物品」分组；未来未登记的新插件类型也走独立入口，避免从全屏界面消失。
+        else if (!stageOnly && kind !== 'homemap' && kind !== 'nodemap' && kind !== 'pairstage') groups.plugins.push(w);
     }
     return groups;
 }

@@ -16,13 +16,17 @@ test('groupCornerWidgets: 只有数值型 meter 进入热度/状态，功能控�
         { id: 'timer', type: 'timer', label: '倒计时' },
         { id: 'sched', type: 'schedule', label: '作息' },
         { id: 'bag', type: 'list', label: '背包' },
+        { id: 'home', type: 'homemap', label: 'HUD 家庭户型图' },
+        { id: 'ntr_legacy', type: 'custom', custom: true, kind: 'custom', label: '旧 NTR 控件' },
+        { id: 'unknown_plugin', type: 'my_plugin', custom: true, label: '未登记插件' },
     ];
     const g = groupCornerWidgets(widgets);
     assert.deepEqual(g.heat.map(w => w.id), ['mood', 'risk', 'bar']);
-    assert.deepEqual(g.plugins.map(w => w.id), ['ntr', 'host', 'hub']);
+    assert.deepEqual(g.plugins.map(w => w.id), ['ntr', 'host', 'hub', 'ntr_legacy', 'unknown_plugin']);
     assert.deepEqual(g.bond.map(w => w.id), ['rel']);
     assert.deepEqual(g.foot.map(w => w.id), ['bag']);
     assert.deepEqual(g.rules.map(w => w.id), ['rules']);
     assert.deepEqual(g.timer.map(w => w.id), ['timer']);
     assert.deepEqual(g.schedule.map(w => w.id), ['sched']);
+    assert.ok(!g.foot.some(w => w.id === 'ntr' || w.id === 'home'));
 });

@@ -6626,8 +6626,14 @@ const stateUtil = require('./state');
 const ntr = require('./ntr');
 
 // 模型偶尔会把标签写成全角符号（例如 [choices: "A"|"B"］、【dice：1d20】），
+// 或漏掉冒号直接写 [char who="…" mood="…"]；这里冒号改为可选（有冒号或空白分隔都认）。
 // 所以开括号兼容 [ 和【、冒号兼容 : 和 ：、闭括号兼容 ] ］ 和 】。标签名仍要求小写英文，不会误伤正文里的【注：…】。
-const TAG_RE = /[[【]([a-z_]+)\s*[:：]\s*([^\]］】]*?)\s*[\]］】]/gi;
+const TAG_RE = /[[【]\s*([a-z_]+)\s*(?:[:：]\s*|\s+)([^\]］】]*?)\s*[\]］】]/gi;
+// 模型常见的标签拼写漂移：把 [choices: …] 写成 [codes: …] / [options: …]
+const TAG_ALIASES = {
+    codes: 'choices', code: 'choices', choice: 'choices',
+    options: 'choices', option: 'choices', opts: 'choices',
+};
 const PLACEHOLDER_RE = /\[\[roll\s*[:：]\s*([^\]］]+)\s*[\]］]{2}/gi;
 const KNOWN_TAGS = new Set([
     'skill_check', 'dice', 'roll', 'sheet', 'inventory', 'state', 'reputation', 'party_change',
@@ -6638,6 +6644,25 @@ const KNOWN_TAGS = new Set([
     // NTR 情景插件：只更新该 HUD 控件 config 里的阶段 / 数值（记录与位置统一走酒馆历史与 [char]）
     'ntr',
 ]);
+
+function canonicalTagName(name) {
+    const k = String(name || '').toLowerCase();
+    return TAG_ALIASES[k] || k;
+}
+
+// 模型把指令标签写残时（漏冒号、漏闭括号、写成 /widget_xxx 命令行）也不能让它露进正文/记录。
+function stripMalformedDirectives(text) {
+    const src = String(text || '');
+    if (!src) return '';
+    const names = Array.from(new Set([...KNOWN_TAGS, ...Object.keys(TAG_ALIASES)])).join('|');
+    const strayLine = new RegExp(`^[ \\t]*[[【]\\s*(?:${names})\\b[^\\n]*$`, 'gi');
+    return src
+        .replace(/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)[^\n]*$/gim, '')
+        .replace(strayLine, '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
 
 function parseParams(raw) {
     const out = {};
@@ -7413,7 +7438,7 @@ function processTurn(state, text, options = {}) {
     result.text = result.text.replace(/\[emote\s+([^\]]+)\]/gi, '[emote: $1]');
     const execCtx = { seed: options.seed == null ? null : Number(options.seed), cursor: Number(options.cursor) || 0 };
     result.text = result.text.replace(TAG_RE, (full, name, raw) => {
-        const tag = name.toLowerCase();
+        const tag = canonicalTagName(name);
         if (!KNOWN_TAGS.has(tag)) return full;
         result.tagsSeen.push(tag);
         try {
@@ -7427,6 +7452,8 @@ function processTurn(state, text, options = {}) {
 
     // 3. Clean up excessive whitespace left by removed tags.
     result.text = result.text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    // 3.1 模型写残的标签 / 命令行（漏冒号也已被 TAG_RE 正常解析；这里兜底清理未闭合或 /widget_xxx 形式）
+    result.text = stripMalformedDirectives(result.text);
     // 3.5 还原台词行：普通聊天正文用干净格式（不带 [main]/[smug] 标签），
     // 同时另存一份标准标签源文本 stageText，专供全屏叙述界面分段与舞台表情使用。
     if (speakerLines.length) {
