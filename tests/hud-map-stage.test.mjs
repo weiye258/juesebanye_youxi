@@ -139,6 +139,15 @@ test('只有主角所在 / 上下文提到的房间才显示，远处背景 NPC 
     clearMapLive();
 });
 
+test('玩家角色档案不重复画成「你 + 峰儿」两个人', () => {
+    clearMapLive();
+    const state = kitchenState({ playerName: '峰儿' });
+    const html = renderHudHomeMap(state, {}, state.hud.widgets[0]);
+    const tokens = [...html.matchAll(/<g class="hm-name-tag">[\s\S]*?<text[^>]*>([^<]+)<\/text>/g)].map(m => m[1]);
+    assert.deepEqual(tokens.sort(), ['峰儿', '王建国', '王秀兰'].sort());
+    clearMapLive();
+});
+
 test('双人姿势图：默认含站贴 / 坐贴 / 躺贴，可扩展自定义，能从文本推断', () => {
     const ids = DEFAULT_MAP_PAIR_POSES.map(p => p.id);
     assert.ok(ids.includes('stand_close') && ids.includes('sit_close') && ids.includes('lie_close'));
