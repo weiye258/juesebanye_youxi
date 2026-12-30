@@ -64,6 +64,12 @@ export function createNtrController({
         const next = Math.max(0, Math.min(100, Math.round(val + (Number(delta) || 0))));
         cfg.stats = cfg.stats || {};
         cfg.stats[who] = Object.assign({}, cfg.stats[who] || {}, { [key]: next });
+        const roles = resolveRoles(state, cfg);
+        if (who === roles.observer && key === 'suspicion' && next >= cfg.suspicionThreshold
+            && STAGE_ORDER.indexOf(cfg.stage) < STAGE_ORDER.indexOf('suspected')) {
+            cfg.stage = 'suspected';
+            if (typeof showToast === 'function') showToast(`起疑达到 ${cfg.suspicionThreshold}，阶段自动升为「起疑」`);
+        }
         await saveConfig(cfg, state);
         if (ui) ui.refresh();
     }
@@ -75,7 +81,7 @@ export function createNtrController({
             const chat = c && Array.isArray(c.chat) ? c.chat : [];
             return chat.map(x => ({
                 role: x && x.is_user ? 'user' : (x && x.is_system ? 'system' : 'assistant'),
-                content: String((x && (x.mes || x.content)) || ''),
+                content: String((x && (x.mes || x.content)) || '').replace(/\[秘语(?:\｜|\|)[^\]]*\]/g, '').trim(),
                 name: String((x && x.name) || ''),
             })).filter(x => x.content && !x.role.startsWith('system'));
         } catch (_) { return []; }

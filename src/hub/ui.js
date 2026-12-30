@@ -13,7 +13,7 @@ export function esc(s) {
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
-export function createHubUI({ engine, bridge, doc = document, win = window, withPluginPrefix = (t) => t }) {
+export function createHubUI({ engine, bridge, doc = document, win = window, getHostInfo = () => ({ names: [], canInject: true }) }) {
     let mounted = false;
     let tab = 'profile';          // profile | scene | review
     let showSettings = false;
@@ -115,12 +115,26 @@ export function createHubUI({ engine, bridge, doc = document, win = window, with
         if (addCharOpen) addCharDraft = val('[data-add-char-input]');
     }
 
+    function hostInfoSafe() {
+        try { return getHostInfo() || {}; } catch (_) { return {}; }
+    }
+
+    function isHostName(name, info) {
+        const s = String(name || '').trim();
+        if (!s) return true;
+        if (/^(主主持|配角主持|副主持|主持人)$/.test(s)) return true;
+        if (/system|系统|narrator|旁白/i.test(s)) return true;
+        const hosts = (info && Array.isArray(info.names)) ? info.names : [];
+        return hosts.includes(s);
+    }
+
     function mergeCharNames(snap) {
         const seen = new Set();
         const out = [];
+        const info = hostInfoSafe();
         const add = (n) => {
             const s = String(n || '').trim();
-            if (!s || seen.has(s)) return;
+            if (!s || seen.has(s) || isHostName(s, info)) return;
             seen.add(s);
             out.push(s);
         };
@@ -301,17 +315,32 @@ export function createHubUI({ engine, bridge, doc = document, win = window, with
         enabled = hostEnabled && snap.settings.enabled !== false;
         chars = mergeCharNames(snap);
         // 自动选中只在「聊天里出现过的名字 / 已有档案」里挑；言渊台远端 NPC 只作为候选展示，不自动建档
+        const info = hostInfoSafe();
         const own = [];
         const ownSeen = new Set();
         for (const n of [...bridge.chatCharNames(), ...snap.profiles.map(p => p.name)]) {
             const s = String(n || '').trim();
-            if (!s || ownSeen.has(s)) continue;
+            if (!s || ownSeen.has(s) || isHostName(s, info)) continue;
             ownSeen.add(s);
             own.push(s);
         }
-        if (!snap.activeChar && own.length) {
-            engine.setActiveChar(ck, own[0]);
-            snap.activeChar = own[0];
+        // 当前角色优先沿用有效的真实角色档案；若之前误把主持人当角色，则改选最近一条真实角色的 AI 消息
+        if (!snap.activeChar || isHostName(snap.activeChar, info) || !own.includes(snap.activeChar)) {
+            let preferred = '';
+            try {
+                const msgs = bridge.chatMessages();
+                for (let i = msgs.length - 1; i >= 0; i--) {
+                    const m = msgs[i];
+                    if (m.isUser || m.isSystem) continue;
+                    const c = String(m.char || '').trim();
+                    if (c && !isHostName(c, info)) { preferred = c; break; }
+                }
+            } catch (_) { preferred = ''; }
+            const pick = preferred || own[0] || '';
+            if (pick && pick !== snap.activeChar) {
+                engine.setActiveChar(ck, pick);
+                snap.activeChar = pick;
+            }
         }
         const activeChar = snap.activeChar || '';
         let activeProfile = activeChar ? (snap.profiles.find(p => p.name === activeChar) || null) : null;
@@ -343,11 +372,9 @@ export function createHubUI({ engine, bridge, doc = document, win = window, with
     }
 
     function syncRules() {
-        // 只有启用且同步开启、并且有当前档案时才注入说明。
-        // 用即时的 chatKey 而不是缓存的 lastChatKey：切聊天时规则必须立刻跟着换，避免把上一个角色的档案说明留在新聊天里。
-        const raw = (enabled && hostEnabled) ? engine.rulesText(bridge.chatKey()) : '';
-        const rules = raw ? (withPluginPrefix(raw) || raw) : '';
-        bridge.setPromptRules(rules);
+        // 档案协议改由 hub controller 的 beforePrompt 钩子按本回合主持人归属注入；
+        // 这里只负责清掉酒馆里可能残留的旧全局扩展提示，避免跨主持回合泄露。
+        bridge.setPromptRules('');
     }
 
     function onPluginPromptChanged() { try { syncRules(); } catch (_) { /* ignore */ } }

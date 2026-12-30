@@ -1490,9 +1490,29 @@ const NON_ROOM_TERMS = new Set([
     '儿子', '女儿', '峰儿', '你', '我', '他', '她', '他们', '她们', '大家',
 ]);
 
-const MOVE_VERB_RE = /(走进来?|走进|进了|进来|进到|跨进|迈进|踏进|进|走到|走向|走去|去了|去|回到|回了|晃回|晃到|退到|退回|退进|回|来到|过来|冲向|跑进|跑回|逃回|溜回|溜进|上楼|下楼)/;
-const DEICTIC_IN_RE = /(进来|走进来|进到|进了|走进|跨进|迈进|踏进|过来|来到)/;
+// 只匹配明确的位移动词；不再用裸「进 / 去 / 回」做全句匹配（「跟进去」「进行」会大量误判）。
+const MOVE_VERB_RE = /(走进来?|走进|进来|进了|进到|跨进|迈进|踏进|走到|走向|走去|去了|回到|回了|晃回|晃到|退到|退回|退进|来到|走过来|过来|冲向|跑进|跑回|逃回|溜回|溜进|上楼|下楼)/;
+const BARE_MOVE_RE = /[进去回]/g;
+const DEICTIC_IN_RE = /(进来|走进来|进到|进了|走进|跨进|迈进|踏进|走过来|过来|来到)/;
 const CLAUSE_SPLIT_RE = /[，,。；;！!？?\n]/;
+// 引号内是角色台词，不是动作叙述；其中的「进去 / 去 / 回」不能当作位移。
+const QUOTED_RE = /"(?:[^"\\]|\\.)*"|“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|'[^']*'/g;
+
+function stripQuoted(s) {
+    return String(s || '').replace(QUOTED_RE, ' ');
+}
+
+function findMoveVerb(clause, roomTerms) {
+    const m = MOVE_VERB_RE.exec(clause);
+    if (m) return { index: m.index };
+    BARE_MOVE_RE.lastIndex = 0;
+    let b;
+    while ((b = BARE_MOVE_RE.exec(clause))) {
+        const rest = clause.slice(b.index + 1).trimStart();
+        if (roomTerms.some(rt => rest.startsWith(rt.term))) return { index: b.index };
+    }
+    return null;
+}
 
 function personAliases(name) {
     const full = String(name || '').trim();
@@ -1634,7 +1654,7 @@ function findTargetRoom(clause, verbIdx, roomTerms, sceneRoom) {
 }
 
 function recordMoveFromClause(clause, speakerName, currentRooms, ctx) {
-    const verb = MOVE_VERB_RE.exec(clause);
+    const verb = findMoveVerb(clause, ctx.roomTerms);
     if (!verb) return;
     const verbIdx = verb.index;
     const who = pickSubject(clause, verbIdx, speakerName, ctx.peopleInfo);
@@ -1690,7 +1710,8 @@ function inferTurnMoves(state, mapCfgRaw, rawText, preState) {
         const parsed = parseSpeakerLine(line);
         if (!parsed || !parsed.content) continue;
         const speakerName = parsed.speaker;
-        const clauses = parsed.content.split(CLAUSE_SPLIT_RE);
+        const actionContent = stripQuoted(parsed.content);
+        const clauses = actionContent.split(CLAUSE_SPLIT_RE);
         for (const clause of clauses) {
             if (!clause) continue;
             recordMoveFromClause(clause.trim(), speakerName, currentRooms, ctx);
@@ -4110,7 +4131,7 @@ function buildTurnPrompt(state, mode, opts = {}) {
     if (quests && !viewer && !opts.hideQuests) lines.push(`任务：\n${quests}`);
     if (map) lines.push(`地图${viewer ? '（户型布局）' : '（已标出当前位置）'}：\n${map}`);
     if (widgets) lines.push(`HUD 控件：\n${widgets}`);
-    const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
+    const ruleEventsBlock = (opts && opts.includeRuleEvents === false) ? '' : ruleEngine.buildRuleEventsBlock(state);
     if (ruleEventsBlock) lines.push(ruleEventsBlock);
     const expiredTimers = (state.hud && Array.isArray(state.hud.expiredTimers)) ? state.hud.expiredTimers : [];
     if (expiredTimers.length) {
@@ -9239,6 +9260,32 @@ function registerTurnRoutes(router) {
             logEvent(`作息调度台同步失败：${err && err.message ? err.message : err}`);
         }
         const mapCfg = (req.body && req.body.homeMapConfig) || '';
+        const hostNow = mode === 'game' ? prompts.currentHostInfo(state) : null;
+        // 规则事件归属：默认属于主主持；只有规则/作息控件显式归给配角主持时，配角回合才投喂并消费。
+        let includeRuleEvents = true;
+        if (hostNow && hostNow.isSupport) {
+            const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+            const hw = widgets.find(w => w && w.type === 'host_director' && w.enabled !== false);
+            const hcfg = (hw && hw.config && typeof hw.config === 'object') ? hw.config : {};
+            const supportName = String(hcfg.supportHostName || '配角主持').trim() || '配角主持';
+            const camps = (hcfg.charCamps && typeof hcfg.charCamps === 'object') ? hcfg.charCamps : {};
+            const ownerIsSupport = owner => {
+                const o = String(owner || '').trim();
+                return !!o && (o === supportName || o === '配角主持' || o === '副主持' || o.startsWith('配角')
+                    || camps[o] === 'support' || camps[o] === '配角阵营');
+            };
+            includeRuleEvents = widgets.some(w => w && w.enabled !== false
+                && (w.type === 'rules' || w.type === 'schedule') && ownerIsSupport(w.owner));
+        }
+        // 发送前也评估一次阈值规则：手动改数值 / 上一回合外部改动，能在本回合提示词里立即生效，不必等模型先回一轮。
+        if (includeRuleEvents) {
+            try {
+                const preRuleCfg = (req.body && req.body.ruleConfig) || ruleEngine.readStateRuleConfig(state) || '';
+                ruleEngine.applyRuleTrigger(state, preRuleCfg, mapCfg);
+            } catch (err) {
+                logEvent(`生成前事件规则执行失败：${err && err.message ? err.message : err}`);
+            }
+        }
         const rawHistory = (req.body && Array.isArray(req.body.history)) ? req.body.history : null;
         let historyOut;
         let ctxMeta = null;
@@ -9283,6 +9330,7 @@ function registerTurnRoutes(router) {
             viewerRoom,
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
+            includeRuleEvents,
         })];
         if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
@@ -9291,9 +9339,8 @@ function registerTurnRoutes(router) {
         turnParts.push(prompts.buildDirectorInjection(state, { viewer }));
         const turn = turnParts.filter(Boolean).join('\n\n');
         // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
-        if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
+        if (includeRuleEvents && ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
         logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
-        const hostNow = mode === 'game' ? prompts.currentHostInfo(state) : null;
         const hostLog = hostNow ? `｜本拍主持：${hostNow.isSupport ? '配角主持' : '主主持'}「${hostNow.name}」${hostNow.next ? `（下一拍：${hostNow.next}）` : ''}` : '';
         logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式${hostLog}｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
         if (ctxMeta) {

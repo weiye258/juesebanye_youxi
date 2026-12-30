@@ -118,4 +118,9 @@ test('NTR 轻量控制器：配置直接读写控件 config，改阶段 / 数值
     await controller.adjustStat('王建国', 'suspicion', 5);
     assert.equal(saved[0].config.stats['王建国'].suspicion, 17);
     assert.equal(rt.state.hud.widgets[0].config.stats['王建国'].suspicion, 17);
+
+    // 手动加起疑到阈值也应和服务端标签一样自动进入「起疑」阶段
+    await controller.adjustStat('王建国', 'suspicion', 30);
+    assert.equal(saved[0].config.stats['王建国'].suspicion, 47);
+    assert.equal(saved[0].config.stage, 'suspected');
 });

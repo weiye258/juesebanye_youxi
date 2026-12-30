@@ -124,6 +124,32 @@ function registerTurnRoutes(router) {
             logEvent(`作息调度台同步失败：${err && err.message ? err.message : err}`);
         }
         const mapCfg = (req.body && req.body.homeMapConfig) || '';
+        const hostNow = mode === 'game' ? prompts.currentHostInfo(state) : null;
+        // 规则事件归属：默认属于主主持；只有规则/作息控件显式归给配角主持时，配角回合才投喂并消费。
+        let includeRuleEvents = true;
+        if (hostNow && hostNow.isSupport) {
+            const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
+            const hw = widgets.find(w => w && w.type === 'host_director' && w.enabled !== false);
+            const hcfg = (hw && hw.config && typeof hw.config === 'object') ? hw.config : {};
+            const supportName = String(hcfg.supportHostName || '配角主持').trim() || '配角主持';
+            const camps = (hcfg.charCamps && typeof hcfg.charCamps === 'object') ? hcfg.charCamps : {};
+            const ownerIsSupport = owner => {
+                const o = String(owner || '').trim();
+                return !!o && (o === supportName || o === '配角主持' || o === '副主持' || o.startsWith('配角')
+                    || camps[o] === 'support' || camps[o] === '配角阵营');
+            };
+            includeRuleEvents = widgets.some(w => w && w.enabled !== false
+                && (w.type === 'rules' || w.type === 'schedule') && ownerIsSupport(w.owner));
+        }
+        // 发送前也评估一次阈值规则：手动改数值 / 上一回合外部改动，能在本回合提示词里立即生效，不必等模型先回一轮。
+        if (includeRuleEvents) {
+            try {
+                const preRuleCfg = (req.body && req.body.ruleConfig) || ruleEngine.readStateRuleConfig(state) || '';
+                ruleEngine.applyRuleTrigger(state, preRuleCfg, mapCfg);
+            } catch (err) {
+                logEvent(`生成前事件规则执行失败：${err && err.message ? err.message : err}`);
+            }
+        }
         const rawHistory = (req.body && Array.isArray(req.body.history)) ? req.body.history : null;
         let historyOut;
         let ctxMeta = null;
@@ -168,6 +194,7 @@ function registerTurnRoutes(router) {
             viewerRoom,
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
+            includeRuleEvents,
         })];
         if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
@@ -176,9 +203,8 @@ function registerTurnRoutes(router) {
         turnParts.push(prompts.buildDirectorInjection(state, { viewer }));
         const turn = turnParts.filter(Boolean).join('\n\n');
         // 事件规则投喂一次即可；角色位置、窥视标记等由程序改状态，后续回合的感知卡会自动延续
-        if (ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
+        if (includeRuleEvents && ruleEngine.markRuleEventsDelivered(state)) stateUtil.saveState(state);
         logEvent(`本聊天生效设置 → ${settingsLine(state)}`);
-        const hostNow = mode === 'game' ? prompts.currentHostInfo(state) : null;
         const hostLog = hostNow ? `｜本拍主持：${hostNow.isSupport ? '配角主持' : '主主持'}「${hostNow.name}」${hostNow.next ? `（下一拍：${hostNow.next}）` : ''}` : '';
         logEvent(`生成前注入提示词 → ${modeLabel(mode)}模式${hostLog}｜固定层 ${stable.length} 字 + 回合层 ${turn.length} 字${state.world.overview ? '（含世界概述）' : '（世界概述为空）'}｜世界「${state.world.name || '未命名'}」`);
         if (ctxMeta) {

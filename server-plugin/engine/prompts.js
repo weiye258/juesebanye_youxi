@@ -332,7 +332,7 @@ function buildTurnPrompt(state, mode, opts = {}) {
     if (quests && !viewer && !opts.hideQuests) lines.push(`任务：\n${quests}`);
     if (map) lines.push(`地图${viewer ? '（户型布局）' : '（已标出当前位置）'}：\n${map}`);
     if (widgets) lines.push(`HUD 控件：\n${widgets}`);
-    const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
+    const ruleEventsBlock = (opts && opts.includeRuleEvents === false) ? '' : ruleEngine.buildRuleEventsBlock(state);
     if (ruleEventsBlock) lines.push(ruleEventsBlock);
     const expiredTimers = (state.hud && Array.isArray(state.hud.expiredTimers)) ? state.hud.expiredTimers : [];
     if (expiredTimers.length) {

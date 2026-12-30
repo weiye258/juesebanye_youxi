@@ -51,6 +51,27 @@ test('inferTurnMoves：能从「进来…晃回客厅」识别王建国 客厅�
     assert.equal(movement.formatMoves(moves).includes('王建国 客厅→厨房→客厅'), true);
 });
 
+test('台词里的「跟进去 / 去 / 回」不会被误判成角色移动', () => {
+    const st = makeState();
+    st.active.location = '客厅';
+    st.hud.chars = [
+        { name: '王秀兰', location: '客厅', present: true },
+        { name: '王建国', location: '客厅', present: true },
+    ];
+    const pre = clonePre(st);
+    const raw = `[王秀兰] [main] [angry]: "瞅啥瞅！孩子渴了倒杯水，你眼珠子恨不得跟进去……回头再算账！"
+[王建国] [side] [thinking]: "喝水。大清早的，一个俩的往厨房钻，去了就别回来。"
+[time: advance="5" location="厨房"]
+[char: who="峰儿" location="厨房"]
+[char: who="王秀兰" location="客厅"]
+[char: who="王建国" location="客厅"]`;
+    tags.processTurn(st, raw);
+    const moves = movement.inferTurnMoves(st, DEFAULT_HUD_HOME_MAP, raw, pre);
+    assert.equal(moves.some(m => m.who === '王秀兰'), false, '王秀兰只在台词里说到进去，不应产生移动');
+    assert.equal(moves.some(m => m.who === '王建国'), false, '王建国只在台词里说到去/回，不应产生移动');
+    assert.ok(moves.some(m => m.who === '峰儿' && m.fromRoom === 'living' && m.toRoom === 'kitchen'));
+});
+
 test('台词行兼容：名字后多一个冒号（王建国: [action] [neutral]: …）也能识别，不再输出双冒号', () => {
     const st = makeState();
     const res = tags.processTurn(st, '王建国: [action] [neutral]: 你爸端着烟进来拎水壶。\n王秀兰: [main] [nervous]: “没事。”');

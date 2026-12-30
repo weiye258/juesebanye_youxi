@@ -16,9 +16,29 @@ const NON_ROOM_TERMS = new Set([
     '儿子', '女儿', '峰儿', '你', '我', '他', '她', '他们', '她们', '大家',
 ]);
 
-const MOVE_VERB_RE = /(走进来?|走进|进了|进来|进到|跨进|迈进|踏进|进|走到|走向|走去|去了|去|回到|回了|晃回|晃到|退到|退回|退进|回|来到|过来|冲向|跑进|跑回|逃回|溜回|溜进|上楼|下楼)/;
-const DEICTIC_IN_RE = /(进来|走进来|进到|进了|走进|跨进|迈进|踏进|过来|来到)/;
+// 只匹配明确的位移动词；不再用裸「进 / 去 / 回」做全句匹配（「跟进去」「进行」会大量误判）。
+const MOVE_VERB_RE = /(走进来?|走进|进来|进了|进到|跨进|迈进|踏进|走到|走向|走去|去了|回到|回了|晃回|晃到|退到|退回|退进|来到|走过来|过来|冲向|跑进|跑回|逃回|溜回|溜进|上楼|下楼)/;
+const BARE_MOVE_RE = /[进去回]/g;
+const DEICTIC_IN_RE = /(进来|走进来|进到|进了|走进|跨进|迈进|踏进|走过来|过来|来到)/;
 const CLAUSE_SPLIT_RE = /[，,。；;！!？?\n]/;
+// 引号内是角色台词，不是动作叙述；其中的「进去 / 去 / 回」不能当作位移。
+const QUOTED_RE = /"(?:[^"\\]|\\.)*"|“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|'[^']*'/g;
+
+function stripQuoted(s) {
+    return String(s || '').replace(QUOTED_RE, ' ');
+}
+
+function findMoveVerb(clause, roomTerms) {
+    const m = MOVE_VERB_RE.exec(clause);
+    if (m) return { index: m.index };
+    BARE_MOVE_RE.lastIndex = 0;
+    let b;
+    while ((b = BARE_MOVE_RE.exec(clause))) {
+        const rest = clause.slice(b.index + 1).trimStart();
+        if (roomTerms.some(rt => rest.startsWith(rt.term))) return { index: b.index };
+    }
+    return null;
+}
 
 function personAliases(name) {
     const full = String(name || '').trim();
@@ -160,7 +180,7 @@ function findTargetRoom(clause, verbIdx, roomTerms, sceneRoom) {
 }
 
 function recordMoveFromClause(clause, speakerName, currentRooms, ctx) {
-    const verb = MOVE_VERB_RE.exec(clause);
+    const verb = findMoveVerb(clause, ctx.roomTerms);
     if (!verb) return;
     const verbIdx = verb.index;
     const who = pickSubject(clause, verbIdx, speakerName, ctx.peopleInfo);
@@ -216,7 +236,8 @@ function inferTurnMoves(state, mapCfgRaw, rawText, preState) {
         const parsed = parseSpeakerLine(line);
         if (!parsed || !parsed.content) continue;
         const speakerName = parsed.speaker;
-        const clauses = parsed.content.split(CLAUSE_SPLIT_RE);
+        const actionContent = stripQuoted(parsed.content);
+        const clauses = actionContent.split(CLAUSE_SPLIT_RE);
         for (const clause of clauses) {
             if (!clause) continue;
             recordMoveFromClause(clause.trim(), speakerName, currentRooms, ctx);
