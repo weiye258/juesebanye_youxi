@@ -19,78 +19,8 @@ export function roomPointsSvg(room) {
     return out.join('');
 }
 
-const OCC_DEFAULT_RECT = {
-    blanket: { rx: 0.08, ry: 0.44, rw: 0.64, rh: 0.34 },
-    sofa: { rx: 0.08, ry: 0.5, rw: 0.62, rh: 0.32 },
-    glass: { rx: 0.03, ry: 0.05, rw: 0.94, rh: 0.88 },
-    curtain: { rx: 0.05, ry: 0.06, rw: 0.42, rh: 0.86 },
-    rack: { rx: 0.68, ry: 0.12, rw: 0.26, rh: 0.58 },
-    car: { rx: 0.14, ry: 0.42, rw: 0.72, rh: 0.36 },
-    wardrobe: { rx: 0.06, ry: 0.12, rw: 0.3, rh: 0.7 },
-    furniture: { rx: 0.08, ry: 0.56, rw: 0.58, rh: 0.26 },
-};
-
-function occRect(room, occ) {
-    const def = OCC_DEFAULT_RECT[occ.kind] || OCC_DEFAULT_RECT.furniture;
-    const rx = occ.rx != null && Number.isFinite(Number(occ.rx)) ? Number(occ.rx) : def.rx;
-    const ry = occ.ry != null && Number.isFinite(Number(occ.ry)) ? Number(occ.ry) : def.ry;
-    const rw = occ.rw != null && Number.isFinite(Number(occ.rw)) ? Number(occ.rw) : def.rw;
-    const rh = occ.rh != null && Number.isFinite(Number(occ.rh)) ? Number(occ.rh) : def.rh;
-    return {
-        x: room.x + rx * room.w,
-        y: room.y + ry * room.h,
-        w: Math.max(8, rw * room.w),
-        h: Math.max(6, rh * room.h),
-    };
-}
-
-function occPoint(room, p) {
-    return { x: room.x + Number(p && p.rx || 0) * room.w, y: room.y + Number(p && p.ry || 0) * room.h };
-}
-
-// 遮挡物视觉：只画「NTR 点和第三者站位点之间」的一小段竖线，不铺大块家具，避免把在场角色遮住
-export function occludersSvg(room, occList) {
-    const out = [];
-    const ntrs = room.ntrPoints || [];
-    const bys = room.bystanderPoints || [];
-    for (const o of (occList || [])) {
-        if (!o || o.room !== room.id) continue;
-        const r = occRect(room, o);
-        const cx = r.x + r.w / 2;
-        const cy = r.y + r.h / 2;
-        let x = cx, y = cy;
-        if (ntrs.length && bys.length) {
-            // 选离该遮挡物最近的一对「NTR 点 × 第三者站位点」，把竖线放在两点连线中点
-            let best = null;
-            let bestD = Infinity;
-            for (const n of ntrs) {
-                const a = occPoint(room, n);
-                for (const b of bys) {
-                    const q = occPoint(room, b);
-                    const mx = (a.x + q.x) / 2;
-                    const my = (a.y + q.y) / 2;
-                    const d = (mx - cx) * (mx - cx) + (my - cy) * (my - cy);
-                    if (d < bestD) { bestD = d; best = { x: mx, y: my }; }
-                }
-            }
-            if (best) { x = best.x; y = best.y; }
-        }
-        const kind = String(o.kind || 'furniture').toLowerCase();
-        const level = String(o.level || 'partial').toLowerCase();
-        const half = Math.max(4, Math.min(8, room.h * 0.085));
-        const y1 = y - half, y2 = y + half;
-        const op = level === 'none' ? '.9' : '.96';
-        out.push(`<g class="hm-occluder hm-occluder-line occ-${esc(level)} kind-${esc(kind)}" data-hm-occluder="${esc(o.id || '')}" opacity="${op}">
-            <title>${esc(o.name || '遮挡')}：${esc(o.text || o.note || o.level || '遮挡')}</title>
-            <line x1="${x.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(8,8,13,.92)" stroke-width="3.2" stroke-linecap="round"/>
-            <line x1="${x.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,208,230,.92)" stroke-width="1.35" stroke-linecap="round"/>
-            <circle cx="${x.toFixed(1)}" cy="${y1.toFixed(1)}" r="1" fill="rgba(255,225,240,.9)"/>
-            <circle cx="${x.toFixed(1)}" cy="${y2.toFixed(1)}" r="1" fill="rgba(255,225,240,.9)"/>
-        </g>`);
-    }
-    return out.join('');
-}
-
+// 说明：不再绘制独立的遮挡线/遮挡矩形。NTR 点与第三者站位点默认贴在家具边线上，
+// 由 sceneLayers 的现场家具压住半个点位形成自然遮挡（见 scene.js naturalPointSlots）。
 export function roomHasBlurOccluder(roomId, occList) {
     return (occList || []).some(o => o && o.room === roomId && (o.level === 'blurred' || o.kind === 'glass'));
 }

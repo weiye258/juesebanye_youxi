@@ -1,5 +1,6 @@
 // HUD 家庭户型图（半景）· 配置常量与解析（P3 从 hudmap.js 拆出）
 import { DEFAULT_MAP_PAIR_POSES, normalizePairPoses } from './pose.js';
+import { naturalPointSlots } from './scene.js';
 
 // HUD 家庭户型图插件（半景）
 // 纯前端：读当前 state（当前地点 / 在场角色 / NPC 位置 / 时间）画一张家庭剖面户型图。
@@ -172,9 +173,12 @@ const NTR_POINT_SLOTS = [[0.2, 0.68], [0.82, 0.32], [0.5, 0.8]];
 const BYSTANDER_POINT_SLOTS = [[0.14, 0.84], [0.86, 0.78], [0.5, 0.16]];
 
 function makeRoomPointList(room, kind) {
+    const scene = room.scene || room.id;
     const labels = (kind === 'ntr' ? NTR_POINT_LABELS : BYSTANDER_POINT_LABELS);
-    const slots = kind === 'ntr' ? NTR_POINT_SLOTS : BYSTANDER_POINT_SLOTS;
-    const names = labels[room.scene] || labels[room.id] || (kind === 'ntr' ? ['暗角', '门后', '窗边'] : ['门口', '角落', '过道']);
+    const slots = scene === 'hall'
+        ? (kind === 'ntr' ? NTR_POINT_SLOTS : BYSTANDER_POINT_SLOTS)
+        : naturalPointSlots(scene, kind);
+    const names = labels[scene] || labels[room.id] || (kind === 'ntr' ? ['暗角', '门后', '窗边'] : ['门口', '角落', '过道']);
     return slots.map(([rx, ry], i) => ({
         id: `${kind}_${room.id}_${i + 1}`,
         label: names[i] || `点${i + 1}`,
@@ -376,7 +380,10 @@ export const mapCoord = (v, d) => (v != null && Number.isFinite(Number(v)) ? Num
 function parseRoomPoints(raw, room, def, kind) {
     if (Array.isArray(raw) && raw.length) {
         return raw.filter(p => p && (p.label || p.name || p.rx != null || p.x != null)).map((p, i) => {
-            const slot = (kind === 'ntr' ? NTR_POINT_SLOTS : BYSTANDER_POINT_SLOTS)[i % 3];
+            const scene = room.scene || room.id;
+            const slot = scene === 'hall'
+                ? (kind === 'ntr' ? NTR_POINT_SLOTS : BYSTANDER_POINT_SLOTS)[i % 3]
+                : naturalPointSlots(scene, kind)[i % 3];
             const rxRaw = p.rx != null ? p.rx : (p.x != null && room.w ? Number(p.x) / room.w : null);
             const ryRaw = p.ry != null ? p.ry : (p.y != null && room.h ? Number(p.y) / room.h : null);
             return {

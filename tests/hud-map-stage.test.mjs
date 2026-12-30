@@ -6,6 +6,7 @@ import { renderHudHomeMap } from '../src/hudmap/render.js';
 import { setMapLive, clearMapLive } from '../src/hudmap/live.js';
 import { inferPairPoseId, pairPoseSvg, normalizePairPoses, DEFAULT_MAP_PAIR_POSES } from '../src/hudmap/pose.js';
 import { matchRoom } from '../src/hudmap/occupants.js';
+import { sceneCoverRects } from '../src/hudmap/scene.js';
 
 function kitchenState(over = {}) {
     return {
@@ -94,20 +95,37 @@ test('只展示上下文里出现的房间，门也只在可见房间附近出�
     assert.ok(!html.includes('data-hm-pair-sticker'), '不再画挡住房间的双人姿势贴图');
     assert.ok(html.includes('data-hm-pair-role="front"') && html.includes('data-hm-pair-role="back"'), '区分前位与后位');
     assert.ok(/class="hm-occ-body"[\s\S]*?<animateTransform/.test(html), '双人小人带抖动动画');
-    assert.ok((html.match(/data-hm-occluder=/g) || []).length >= 2, '厨房 / 客厅遮挡物视觉存在');
-    const occGroup = (html.match(/<g class="hm-occluder hm-occluder-line[\s\S]*?<\/g>/) || [''])[0];
-    assert.ok(occGroup.includes('<line'), '遮挡物改为小竖线');
-    assert.ok(!occGroup.includes('<rect'), '遮挡物不再铺大矩形家具');
-    assert.ok(!occGroup.includes('遮挡</text>'), '不再画会压住角色的文字标签');
-    assert.ok(html.indexOf('hm-occluder-line') < html.indexOf('hm-occ '), '遮挡线画在角色下面');
-    assert.ok((html.match(/class="hm-occ /g) || []).length >= 2, '厨房角色小人正常渲染');
+    assert.ok(!html.includes('data-hm-occluder='), '不再画独立遮挡物/遮挡线');
+    assert.ok(!html.includes('hm-occluder-line'), '不再画两点之间的竖线');
+    // 自然遮挡：点位先画、现场家具后画压住半个点，角色仍在家具上层
     const kStart = html.indexOf('data-hm-room="kitchen"');
     const kEnd = html.indexOf('data-hm-room=', kStart + 1);
     const kitchenSvg = kStart >= 0 ? html.slice(kStart, kEnd > kStart ? kEnd : html.length) : '';
     const frontFurnitureIdx = kitchenSvg.indexOf('rgba(42,32,26');
+    const ntrIdx = kitchenSvg.indexOf('data-hm-ntr-point=');
+    const byIdx = kitchenSvg.indexOf('data-hm-bystander-point=');
     const kitchenOccIdx = kitchenSvg.indexOf('hm-occ ');
-    assert.ok(frontFurnitureIdx >= 0 && kitchenOccIdx >= 0, '厨房前景家具和角色都存在');
-    assert.ok(frontFurnitureIdx < kitchenOccIdx, '房间前景家具也在角色下面');
+    assert.ok(ntrIdx >= 0 && byIdx >= 0 && frontFurnitureIdx >= 0 && kitchenOccIdx >= 0, '厨房点位、家具和角色都存在');
+    assert.ok(ntrIdx < frontFurnitureIdx && byIdx < frontFurnitureIdx, '点位先画，现场家具压在上面形成自然遮挡');
+    assert.ok(frontFurnitureIdx < kitchenOccIdx, '当家具在角色下面，不会把角色整个人遮住');
+    // 默认每个非走廊房间的点位都落在现场家具边线上（会被家具遮住一半）
+    for (const r of DEFAULT_HUD_HOME_MAP.rooms) {
+        if (r.scene === 'hall') continue;
+        const rects = sceneCoverRects(r.scene || r.id);
+        for (const p of [...r.ntrPoints, ...r.bystanderPoints]) {
+            const onEdge = rects.some(q => {
+                const withinX = p.rx >= q.rx - 1e-6 && p.rx <= q.rx + q.rw + 1e-6;
+                const withinY = p.ry >= q.ry - 1e-6 && p.ry <= q.ry + q.rh + 1e-6;
+                const nearTop = Math.abs(p.ry - q.ry) < 1e-6;
+                const nearBottom = Math.abs(p.ry - (q.ry + q.rh)) < 1e-6;
+                const nearLeft = Math.abs(p.rx - q.rx) < 1e-6;
+                const nearRight = Math.abs(p.rx - (q.rx + q.rw)) < 1e-6;
+                return withinX && withinY && (nearTop || nearBottom || nearLeft || nearRight);
+            });
+            assert.ok(onEdge, `${r.name} 的点位应贴在家具边缘`);
+        }
+    }
+    assert.ok((html.match(/class="hm-occ /g) || []).length >= 2, '厨房角色小人正常渲染');
     assert.ok(!/NaN|undefined/.test(html));
     clearMapLive();
 });

@@ -2,6 +2,51 @@
 import { esc } from '../core/dom.js';
 import { pairPoseById } from './pose.js';
 
+// 每个场景里真正能挡人的现场家具（相对房间 0~1 的矩形），点位贴在家具边缘由家具本身自然遮住半个，不画额外遮挡线
+const SCENE_COVER_RECTS = {
+    living: [{ rx: 0.055, ry: 0.26, rw: 0.125, rh: 0.44 }, { rx: 0.18, ry: 0.79, rw: 0.32, rh: 0.13 }, { rx: 0.30, ry: 0.46, rw: 0.21, rh: 0.14 }, { rx: 0.65, ry: 0.13, rw: 0.13, rh: 0.17 }, { rx: 0.87, ry: 0.25, rw: 0.08, rh: 0.4 }],
+    parents: [{ rx: 0.06, ry: 0.24, rw: 0.34, rh: 0.36 }, { rx: 0.74, ry: 0.16, rw: 0.16, rh: 0.42 }, { rx: 0.05, ry: 0.68, rw: 0.12, rh: 0.16 }],
+    mine: [{ rx: 0.06, ry: 0.26, rw: 0.3, rh: 0.34 }, { rx: 0.68, ry: 0.18, rw: 0.22, rh: 0.16 }, { rx: 0.74, ry: 0.52, rw: 0.14, rh: 0.24 }],
+    study: [{ rx: 0.06, ry: 0.12, rw: 0.5, rh: 0.14 }, { rx: 0.26, ry: 0.4, rw: 0.28, rh: 0.14 }, { rx: 0.78, ry: 0.2, rw: 0.14, rh: 0.36 }],
+    bath: [{ rx: 0.06, ry: 0.44, rw: 0.38, rh: 0.28 }, { rx: 0.62, ry: 0.14, rw: 0.28, rh: 0.52 }, { rx: 0.14, ry: 0.18, rw: 0.24, rh: 0.13 }],
+    toilet: [{ rx: 0.1, ry: 0.32, rw: 0.16, rh: 0.12 }, { rx: 0.7, ry: 0.26, rw: 0.2, rh: 0.14 }, { rx: 0.66, ry: 0.58, rw: 0.24, rh: 0.16 }],
+    kitchen: [{ rx: 0.06, ry: 0.14, rw: 0.72, rh: 0.12 }, { rx: 0.06, ry: 0.26, rw: 0.1, rh: 0.48 }, { rx: 0.64, ry: 0.2, rw: 0.14, rh: 0.26 }, { rx: 0.32, ry: 0.36, rw: 0.24, rh: 0.16 }],
+    dining: [{ rx: 0.24, ry: 0.38, rw: 0.36, rh: 0.3 }, { rx: 0.78, ry: 0.22, rw: 0.16, rh: 0.4 }, { rx: 0.36, ry: 0.72, rw: 0.12, rh: 0.09 }],
+    entry: [{ rx: 0.06, ry: 0.16, rw: 0.48, rh: 0.13 }, { rx: 0.68, ry: 0.4, rw: 0.22, rh: 0.22 }, { rx: 0.22, ry: 0.58, rw: 0.36, rh: 0.28 }],
+    balcony: [{ rx: 0.8, ry: 0.77, rw: 0.06, rh: 0.09 }, { rx: 0.14, ry: 0.14, rw: 0.22, rh: 0.2 }, { rx: 0.56, ry: 0.14, rw: 0.22, rh: 0.2 }],
+    cloak: [{ rx: 0.06, ry: 0.12, rw: 0.88, rh: 0.18 }, { rx: 0.06, ry: 0.38, rw: 0.16, rh: 0.48 }, { rx: 0.74, ry: 0.42, rw: 0.16, rh: 0.36 }],
+    storage: [{ rx: 0.06, ry: 0.14, rw: 0.88, rh: 0.14 }, { rx: 0.06, ry: 0.36, rw: 0.88, rh: 0.14 }, { rx: 0.12, ry: 0.68, rw: 0.18, rh: 0.18 }, { rx: 0.72, ry: 0.5, rw: 0.2, rh: 0.36 }],
+    laundry: [{ rx: 0.08, ry: 0.24, rw: 0.22, rh: 0.3 }, { rx: 0.66, ry: 0.24, rw: 0.24, rh: 0.24 }],
+    den: [{ rx: 0.2, ry: 0.42, rw: 0.18, rh: 0.14 }, { rx: 0.42, ry: 0.42, rw: 0.18, rh: 0.14 }, { rx: 0.68, ry: 0.36, rw: 0.22, rh: 0.36 }],
+    garage: [{ rx: 0.1, ry: 0.4, rw: 0.58, rh: 0.44 }, { rx: 0.76, ry: 0.18, rw: 0.16, rh: 0.48 }],
+};
+
+export function sceneCoverRects(scene) {
+    const list = SCENE_COVER_RECTS[scene];
+    if (list) return list;
+    // mine 场景也被客房 / 佣人房复用；其余未知场景沿用通用柜/桌
+    return SCENE_COVER_RECTS.mine;
+}
+
+// 由现场家具边缘推导 NTR 点 / 第三者站位点：点在家具边线上，家具层盖住一半 => 自然遮挡
+export function naturalPointSlots(scene, kind) {
+    const rects = sceneCoverRects(scene);
+    const pick = i => rects[i % rects.length];
+    const anchors = kind === 'ntr'
+        ? [[0, 'top', 0.32], [1, 'top', 0.66], [2, 'right', 0.46]]
+        : [[0, 'right', 0.58], [1, 'top', 0.42], [2, 'bottom', 0.56]];
+    return anchors.map(([ri, edge, t]) => {
+        const r = pick(ri);
+        let rx = r.rx + r.rw * t;
+        let ry = r.ry + r.rh * t;
+        if (edge === 'top') { rx = r.rx + r.rw * t; ry = r.ry; }
+        else if (edge === 'bottom') { rx = r.rx + r.rw * t; ry = r.ry + r.rh; }
+        else if (edge === 'right') { rx = r.rx + r.rw; ry = r.ry + r.rh * t; }
+        else if (edge === 'left') { rx = r.rx; ry = r.ry + r.rh * t; }
+        return [Math.max(0.04, Math.min(0.96, rx)), Math.max(0.06, Math.min(0.94, ry))];
+    });
+}
+
 // 统一房型：标准房间 198×135（22×15 格 × 9），家具全部按房间比例画在人物下层，不画压人的前景
 export function sceneLayers(room) {
     const { x, y, w, h } = room;
@@ -97,6 +142,10 @@ export function sceneLayers(room) {
         back.push(ln(0.05, 0.18, 0.95, 0.18, 'rgba(255,255,255,.28)', 0.9));
         back.push(ln(0.05, 0.32, 0.95, 0.32, 'rgba(255,255,255,.2)', 0.8));
         back.push(`<path d="M${X(0.18).toFixed(1)} ${Y(0.18).toFixed(1)} q-2 9 2 14 M${X(0.3).toFixed(1)} ${Y(0.18).toFixed(1)} q-2 9 2 14" fill="none" stroke="rgba(255,210,230,.34)" stroke-width="1.1"/>`);
+        // 阳台收纳柜 / 花箱：给点位一个自然的藏身处
+        back.push(box(0.14, 0.14, 0.22, 0.18, whiteFill, whiteStroke, 3));
+        back.push(ln(0.25, 0.16, 0.25, 0.3, 'rgba(255,255,255,.2)', 0.7));
+        back.push(box(0.56, 0.14, 0.22, 0.18, 'rgba(120,190,140,.16)', 'rgba(150,225,180,.35)', 3));
         back.push(dot(0.84, 0.72, 6, 'rgba(120,190,140,.3)', 'rgba(150,225,180,.45)'));
         back.push(box(0.8, 0.77, 0.06, 0.09, 'rgba(200,150,110,.35)', 'rgba(230,200,165,.4)', 1.5, 0.5));
         back.push(ln(0.04, 0.92, 0.96, 0.92, 'rgba(180,220,255,.35)', 2));
