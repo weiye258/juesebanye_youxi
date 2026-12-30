@@ -19,6 +19,10 @@ export function createPlayback(gs, deps = {}) {
         const segs = gs.segments.slice(0, gs.activeIndex + 1);
         const speeches = {};
         const contextParts = [];
+        const knownNames = new Set();
+        for (const c of ((state.hud && state.hud.chars) || [])) if (c && c.name) knownNames.add(String(c.name));
+        for (const n of ((state.world && state.world.npcs) || [])) if (n && n.name) knownNames.add(String(n.name));
+        const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         let narration = '';
         for (const seg of segs) {
             if (!seg) continue;
@@ -26,6 +30,15 @@ export function createPlayback(gs, deps = {}) {
             if (!text) continue;
             contextParts.push(text);
             if (seg.type === 'dialogue' && seg.speaker) speeches[String(seg.speaker)] = text.slice(0, 42);
+            // 主持人把「王秀兰: “台词”」直接写进旁白/单段正文时，也把台词挂到该角色头顶气泡
+            for (const name of knownNames) {
+                const m = text.match(new RegExp(`${escRe(name)}\\s*(?:[（(][^）)]{0,12}[）)])?\\s*[:：]\\s*`));
+                if (!m) continue;
+                const rest = text.slice(m.index + m[0].length).trim();
+                const quote = rest.match(/^[“"「『]([^”"」』]{1,70})/);
+                if (quote) speeches[name] = quote[1].slice(0, 42);
+                else if (rest && !speeches[name]) speeches[name] = rest.slice(0, 42);
+            }
             if (seg.type === 'narration') narration = text;
         }
         const active = segs[segs.length - 1] || null;

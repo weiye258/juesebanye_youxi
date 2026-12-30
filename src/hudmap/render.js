@@ -9,12 +9,34 @@ import { roomPointsSvg, occludersSvg, roomHasBlurOccluder, doorsSvg, roomPairSti
 import { inferPairPoseId } from './pose.js';
 
 function readChatMessages() {
+    let out = [];
     try {
         const sc = typeof window !== 'undefined' && window.SillyTavern;
         const ctx = sc && typeof sc.getContext === 'function' ? sc.getContext() : null;
         const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : [];
-        return chat.filter(m => m && !m.is_system).map(m => String(m.mes || m.content || '')).filter(Boolean);
-    } catch (_) { return []; }
+        out = chat.filter(m => m && !m.is_system).map(m => String(m.mes || m.content || '')).filter(Boolean);
+    } catch (_) { out = []; }
+    if (out.length) return out;
+    // 群聊页面里 getContext().chat 可能为空：退回读聊天区最近的可见正文（排除思考块 / 选项按钮）
+    try {
+        if (typeof document === 'undefined') return out;
+        const nodes = Array.from(document.querySelectorAll('#chat .mes')).slice(-10);
+        for (const node of nodes) {
+            const body = node.querySelector('.mes_text') || node;
+            const copy = body.cloneNode(true);
+            for (const junk of copy.querySelectorAll('details, pre, .mes_reasoning, .mes_reasoning_details, .reasoning, script, style, button, .mari-game-entry')) junk.remove();
+            const text = String(copy.textContent || '').replace(/\s+/g, ' ').trim();
+            if (text && node.getAttribute('is_system') !== 'true') out.push(text);
+        }
+    } catch (_) { /* ignore */ }
+    return out;
+}
+
+function cleanNarration(text) {
+    return String(text || '')
+        .replace(/^\s*旁白\s*[:：]\s*/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 function stripMapTags(text) {
@@ -117,7 +139,10 @@ export function renderHudHomeMap(state, settings, widget) {
     } else {
         if (vis.includeCurrent !== false && currentRoom) visibleIds.add(currentRoom.id);
         if (vis.includeOccupants !== false) {
-            for (const [rid, list] of occMap.entries()) if (Array.isArray(list) && list.length) visibleIds.add(rid);
+            // 只因为「主角/在场主要角色」展开房间；远处背景 NPC（如楼下夜市的刘婶小赵）不把地图拉远
+            for (const [rid, list] of occMap.entries()) {
+                if (Array.isArray(list) && list.some(o => o && o.main)) visibleIds.add(rid);
+            }
         }
         if (vis.includeMoves !== false) {
             for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
@@ -264,11 +289,11 @@ export function renderHudHomeMap(state, settings, widget) {
 
     // ── 地图最上方旁白条（收起叙述后看地图也知道发生了什么）──
     const latestMsg = chatMessages.length ? stripMapTags(chatMessages[chatMessages.length - 1]) : '';
-    const narrationRaw = String(
+    const narrationRaw = cleanNarration(
         (live && live.narration) || (state && (state.mapCaption || state.stageBeat))
         || (firstPeek ? `${firstPeek.whoNames} 屏住呼吸贴在${firstPeek.p.name}外，${firstPeek.toRoom.name}里的两人还没发现……`
             : (latestMsg ? latestMsg.slice(0, 140) : `${curText}。${riskVal != null ? risk.label + ' ' + riskVal + '/' + risk.max + '，' : ''}先看看谁在哪个房间，再决定下一步。`))
-    ).replace(/\s+/g, ' ').trim();
+    );
     const narrMaxChars = Math.max(12, Math.floor((vbW - 30) / 6.6));
     const narrLines = wrapText(narrationRaw, narrMaxChars, 2);
     const narrationHtml = `<g class="hm-stage-narration">

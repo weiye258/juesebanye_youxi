@@ -5,6 +5,7 @@ import { DEFAULT_HUD_HOME_MAP, parseHudHomeMapConfig, defaultHudHomeMapJson } fr
 import { renderHudHomeMap } from '../src/hudmap/render.js';
 import { setMapLive, clearMapLive } from '../src/hudmap/live.js';
 import { inferPairPoseId, pairPoseSvg, normalizePairPoses, DEFAULT_MAP_PAIR_POSES } from '../src/hudmap/pose.js';
+import { matchRoom } from '../src/hudmap/occupants.js';
 
 function kitchenState(over = {}) {
     return {
@@ -94,6 +95,48 @@ test('visibility=all 时展示整张户型图，空状态不崩溃', () => {
     const empty = renderHudHomeMap({ hud: { widgets: [] } }, {}, null);
     assert.ok(empty.includes('mari-hm-svg'));
     assert.ok(!/NaN|undefined/.test(empty));
+});
+
+test('自定义户型缺坐标时自动排布不重叠；房间名可直接匹配角色位置', () => {
+    const raw = {
+        rooms: [
+            { id: 'living', name: '客厅', keywords: ['家中客厅'] },
+            { id: 'dining', name: '餐厅', keywords: ['饭厅'] },
+            { id: 'kitchen', name: '厨房', keywords: [] },
+            { id: 'master', name: '主卧', keywords: ['母亲卧室'] },
+            { id: 'mine', name: '峰儿房间', keywords: [] },
+        ],
+        doors: [{ id: 'd1', a: 'living', b: 'kitchen', state: 'open' }, { id: 'd2', a: 'living', b: 'master', state: 'closed' }],
+    };
+    const cfg = parseHudHomeMapConfig(raw);
+    assert.equal(matchRoom('厨房', cfg.rooms)?.id, 'kitchen');
+    assert.equal(matchRoom('母亲卧室', cfg.rooms)?.id, 'master');
+    assert.equal(matchRoom('主卧门口', cfg.rooms)?.id, 'master');
+    for (let i = 0; i < cfg.rooms.length; i++) {
+        const a = cfg.rooms[i];
+        assert.ok(a.x >= 0 && a.y >= 0 && a.w >= 60 && a.h >= 60);
+        for (let j = i + 1; j < cfg.rooms.length; j++) {
+            const b = cfg.rooms[j];
+            const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+            assert.ok(!overlap, `${a.name} 与 ${b.name} 不应重叠`);
+        }
+    }
+});
+
+test('只有主角所在 / 上下文提到的房间才显示，远处背景 NPC 不把地图拉远', () => {
+    clearMapLive();
+    const state = kitchenState();
+    state.hud.chars = [
+        { name: '王秀兰', location: '厨房', speech: '离灶台远点儿' }, { name: '王建国', location: '厨房' }, { name: '峰儿', location: '厨房' },
+    ];
+    state.world = { npcs: [{ name: '刘婶', location: '楼下夜市' }, { name: '小赵', location: '楼下夜市' }] };
+    const html = renderHudHomeMap(state, {}, state.hud.widgets[0]);
+    assert.equal((html.match(/data-hm-room=/g) || []).length, 1, '只显示当前厨房');
+    assert.ok(html.includes('data-hm-room="kitchen"'));
+    assert.ok(!html.includes('data-hm-room="market"'));
+    assert.ok(html.includes('未标位置') === false, '厨房三个角色都已定位');
+    assert.ok((html.match(/hm-bubble/g) || []).length >= 1);
+    clearMapLive();
 });
 
 test('双人姿势图：默认含站贴 / 坐贴 / 躺贴，可扩展自定义，能从文本推断', () => {

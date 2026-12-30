@@ -239,6 +239,58 @@ export const clampNum = (v, d, min, max) => {
 };
 
 // 宽/高/坐标的兜底数字（parseHudHomeMapConfig 的 rooms 与 peepPoints 都要用，不能只定义在 rooms.map 里）
+// 自定义 / 测试户型 JSON 里如果房间没写坐标，不能全部叠在 (12,14)：
+// 全部没写时按「客厅居中、其他房间环绕」的网格自动排一张紧凑户型图；只少部分没写时把缺的放到不重叠的空位。
+function layoutCustomRooms(rawRooms, defRooms) {
+    const out = new Map();
+    const rooms = (rawRooms || []).filter(r => r && r.name);
+    const hasBox = r => ['x', 'y', 'w', 'h'].every(k => r[k] != null && Number.isFinite(Number(r[k])));
+    const missing = rooms.filter(r => !hasBox(r));
+    if (!missing.length) return out;
+    const defFor = r => (defRooms || []).find(d => d.id === r.id) || {};
+    const boxFor = r => {
+        const def = defFor(r);
+        const scene = String(r.scene || def.scene || r.id || '');
+        const portrait = /kitchen|bath|toilet|dining|entry|卫|厨|餐厅|玄关/.test(scene + String(r.name || ''));
+        return { w: portrait ? 74 : 98, h: portrait ? 88 : 68 };
+    };
+    if (missing.length >= rooms.length * 0.5) {
+        const hub = rooms.find(r => /客厅|living/i.test(`${r.id || ''} ${r.name || ''}`)) || rooms[0];
+        const ringSlots = [];
+        for (let row = 0; row < Math.ceil(rooms.length / 3) + 1; row++) {
+            if (row === 0) ringSlots.push([1, 0], [0, 0], [2, 0]);
+            else ringSlots.push([1, row], [0, row], [2, row]);
+        }
+        const ordered = [hub, ...rooms.filter(r => r !== hub)];
+        const sameRowTop = new Map();
+        ordered.forEach((r, i) => {
+            const [col, row] = ringSlots[i] || [i % 3, Math.floor(i / 3)];
+            const sz = boxFor(r);
+            const x = 16 + col * 110;
+            const y = 16 + row * 98;
+            // 同一行按最高房间对齐，保证墙与门能接上
+            sameRowTop.set(row, Math.max(sameRowTop.get(row) || 0, y + sz.h));
+            out.set(r, { x, y, w: sz.w, h: sz.h, row, bottom: y + sz.h });
+        });
+        for (const pos of out.values()) {
+            if (pos && pos.row != null) { pos.y = (sameRowTop.get(pos.row) || pos.bottom) - pos.h; }
+        }
+        return out;
+    }
+    // 少部分房间缺坐标：放到现有户型下方不重叠的位置
+    let maxBottom = 0;
+    for (const r of rooms) if (hasBox(r)) maxBottom = Math.max(maxBottom, Number(r.y) + Number(r.h));
+    let cursorX = 16;
+    let rowY = maxBottom + 24;
+    for (const r of missing) {
+        const sz = boxFor(r);
+        if (cursorX + sz.w > 16 + 3 * 110) { cursorX = 16; rowY += 98; }
+        out.set(r, { x: cursorX, y: rowY, w: sz.w, h: sz.h });
+        cursorX += 110;
+    }
+    return out;
+}
+
 export const mapCoord = (v, d) => (v != null && Number.isFinite(Number(v)) ? Number(v) : d);
 
 function parseRoomPoints(raw, room, def, kind) {
@@ -331,16 +383,19 @@ export function parseHudHomeMapConfig(raw) {
             promptTemplate: String(inSI.promptTemplate || defSI.promptTemplate).slice(0, 2000),
             presets,
         };
+        const defRooms = base.rooms;
+        const layout = layoutCustomRooms(obj.rooms, defRooms);
         base.rooms = obj.rooms.filter(r => r && r.name).map((r, i) => {
-            const def = base.rooms.find(d => d.id === r.id) || {};
+            const def = defRooms.find(d => d.id === r.id) || {};
             const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+            const auto = layout.get(r) || null;
             const room = {
                 id: String(r.id || def.id || `room_${i + 1}`),
                 name: String(r.name).slice(0, 16),
-                x: num(r.x, def.x ?? 12),
-                y: num(r.y, def.y ?? 14),
-                w: num(r.w, def.w ?? 60),
-                h: num(r.h, def.h ?? 40),
+                x: auto ? auto.x : num(r.x, def.x ?? 12),
+                y: auto ? auto.y : num(r.y, def.y ?? 14),
+                w: auto ? auto.w : num(r.w, def.w ?? 60),
+                h: auto ? auto.h : num(r.h, def.h ?? 40),
                 scene: String(r.scene || def.scene || r.id || 'living').slice(0, 20),
                 privacy: String(r.privacy || def.privacy || 'open').slice(0, 16),
                 privacyLabel: String(r.privacyLabel != null ? r.privacyLabel : (def.privacyLabel || '')).slice(0, 12),
