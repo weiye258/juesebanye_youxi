@@ -18,16 +18,21 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
     let hostEnabled = true;
     let fabEl = null;
     let drawerEl = null;
+    let stageEl = null;
+    let stageBodyEl = null;
     let backdropEl = null;
     let toastEl = null;
     let toastTimer = 0;
     let fabDrag = null;
     let drawerPanel = null;
+    let stagePanel = null;
     let openState = false;
+    let stageOpen = false;
     let viewerChoice = '__auto__';
     let projection = null;
     let projectionLoading = false;
     let projectionError = '';
+    let projectionSeq = 0;
 
     function toast(msg) {
         if (!toastEl) return;
@@ -60,6 +65,23 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
         drawerEl.addEventListener('change', onChange);
         doc.body.appendChild(drawerEl);
 
+        // 同房情景舞台：独立浮窗（可拖动 / 缩放 / 记忆位置），不再挤在 NTR 面板里
+        stageEl = doc.createElement('aside');
+        stageEl.id = 'yy-ntr-stage';
+        stageEl.setAttribute('aria-label', '同房情景舞台');
+        stageEl.hidden = true;
+        stageEl.innerHTML = `<div class="yy-ntr-stage-head">
+                <b>🎭 同房情景舞台</b>
+                <span class="yy-ntr-stage-badge">独立窗口</span>
+                <button type="button" data-ntr-act="refresh-stage" title="刷新舞台与投影">↻</button>
+                <button type="button" data-ntr-act="close-stage" title="收起舞台窗口">×</button>
+            </div>
+            <div class="yy-ntr-stage-body" data-ntr-stage></div>`;
+        stageBodyEl = stageEl.querySelector('[data-ntr-stage]');
+        stageEl.addEventListener('click', onClick);
+        stageEl.addEventListener('change', onChange);
+        doc.body.appendChild(stageEl);
+
         toastEl = doc.createElement('div');
         toastEl.id = 'yy-ntr-toast';
         doc.body.appendChild(toastEl);
@@ -71,6 +93,9 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
         } catch (_) { /* ignore */ }
         try {
             drawerPanel = makeFloatingPanel(drawerEl, 'mari.plugingeo.ntr.drawer', { handle: '.yy-ntr-drawer-head', minW: 320, minH: 260 });
+        } catch (_) { /* ignore */ }
+        try {
+            stagePanel = makeFloatingPanel(stageEl, 'mari.plugingeo.ntr.stage', { handle: '.yy-ntr-stage-head', minW: 320, minH: 220 });
         } catch (_) { /* ignore */ }
 
         render();
@@ -91,28 +116,62 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
 
     function open() { setOpen(true); }
 
+    function setStageOpen(v) {
+        if (!stageEl) return;
+        const open = !!v;
+        const widget = actions && actions.getWidget ? actions.getWidget() : null;
+        const state = actions && actions.getState ? actions.getState() : null;
+        if (open && (!widget || !state)) {
+            toast('当前会话还没有 NTR 情景控件');
+            return;
+        }
+        stageOpen = open;
+        stageEl.hidden = !stageOpen;
+        stageEl.classList.toggle('open', stageOpen);
+        if (!stageOpen) return;
+        try { if (stagePanel) stagePanel.restore(); } catch (_) { /* ignore */ }
+        renderStageOnly();
+        loadProjection();
+    }
+
     function setHostEnabled(on) {
         hostEnabled = !!on;
         const display = hostEnabled ? '' : 'none';
-        for (const el of [fabEl, drawerEl, backdropEl]) if (el) el.style.display = display;
-        if (hostEnabled && mounted) render();
+        for (const el of [fabEl, drawerEl, stageEl, backdropEl]) if (el) el.style.display = display;
+        if (hostEnabled && mounted) { render(); if (stageOpen) renderStageOnly(); }
     }
 
     function refresh() {
         if (!mounted) return;
         render();
-        if (openState) loadProjection();
+        if (stageOpen) renderStageOnly();
+        if (openState || stageOpen) loadProjection();
+    }
+
+    // 收到新消息 / 生成结束 / 后处理完成时调用：只刷新投影与舞台，不重建整个抽屉，避免滚动位置被顶掉
+    function refreshProjection() {
+        if (!mounted) return;
+        if (stageOpen) renderStageOnly();
+        if (openState || stageOpen) loadProjection();
     }
 
     async function loadProjection() {
         if (!actions || typeof actions.loadProjection !== 'function') return;
+        const seq = ++projectionSeq;
         projectionLoading = true;
         projectionError = '';
         renderProjectionOnly();
+        let next = null;
         try {
-            projection = await actions.loadProjection(viewerChoice);
+            next = await actions.loadProjection(viewerChoice);
         } catch (err) {
             projectionError = err && err.message ? err.message : String(err);
+        }
+        // 同时触发多次刷新时只认最后一次，避免旧请求晚回来把最新投影覆盖掉
+        if (seq !== projectionSeq) return;
+        if (next) {
+            if (next.error) projectionError = String(next.error);
+            projection = next;
         }
         projectionLoading = false;
         renderProjectionOnly();
@@ -274,12 +333,23 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
             }).join('')}</div>`;
     }
 
+    function renderStageOnly() {
+        if (!stageBodyEl) return;
+        stageBodyEl.innerHTML = stageHtml();
+        try { if (stagePanel && stageOpen) stagePanel.sync(); } catch (_) { /* ignore */ }
+    }
+
     function renderProjectionOnly() {
-        if (!drawerEl) return;
-        const box = drawerEl.querySelector('[data-ntr-projection]');
-        if (box) box.innerHTML = projectionHtml();
-        const stageBox = drawerEl.querySelector('[data-ntr-stage]');
-        if (stageBox) stageBox.innerHTML = stageHtml();
+        if (drawerEl) {
+            const box = drawerEl.querySelector('[data-ntr-projection]');
+            if (box) {
+                box.innerHTML = projectionHtml();
+                // 记录投影按时间正序展示，默认滚到最底部让最新回合始终可见
+                const list = box.querySelector('.yy-ntr-reclist');
+                if (list) list.scrollTop = list.scrollHeight;
+            }
+        }
+        renderStageOnly();
     }
 
     function render() {
@@ -287,6 +357,7 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
         const widget = actions && actions.getWidget ? actions.getWidget() : null;
         const state = actions && actions.getState ? actions.getState() : null;
         if (!widget || !state) {
+            if (stageEl) { stageOpen = false; stageEl.hidden = true; stageEl.classList.remove('open'); }
             drawerEl.innerHTML = `<div class="yy-ntr-drawer-head"><div><b>NTR 情景</b><small>依附主持 + 地图系统</small></div><button type="button" data-ntr-act="close" title="关闭">×</button></div>
                 <div class="yy-ntr-drawer-body"><div class="yy-ntr-empty">当前会话还没有 NTR 情景控件。请先在「控件」页添加「NTR 模拟」控件。</div></div>`;
             try { if (drawerPanel) drawerPanel.sync(); } catch (_) { /* ignore */ }
@@ -324,8 +395,11 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
 
                 <div class="yy-ntr-sec">
                     <h4>同房情景舞台（沙发 / 毛毯 / 磨砂玻璃 / 电视声 / 台词气泡）</h4>
-                    <div data-ntr-stage>${stageHtml()}</div>
-                    <div class="yy-ntr-hint">舞台由服务端 perception 按当前视角确定性计算：沙发 / 毛毯只露局部、磨砂玻璃模糊、电视声与轻声 / 耳语让台词漏字（□）。全知预览只改展示，不改生成。电视声源可用舞台按钮开关，也可由模型写 <code>[ambient: emitter="tv_living", on=true, volume=0.6]</code>；数值与遮挡规则在户型图控件的 JSON（emitters / effects.speech / occluders）里改。</div>
+                    <div class="yy-ntr-toolbar">
+                        <button type="button" class="yy-ntr-primary" data-ntr-act="open-stage">${stageOpen ? '聚焦情景舞台窗口' : '展开情景舞台（独立窗口）'}</button>
+                        ${stageOpen ? '<button type="button" data-ntr-act="close-stage">收起舞台</button>' : ''}
+                    </div>
+                    <div class="yy-ntr-hint">情景舞台在独立浮窗中显示，可拖动、缩放并记住位置，不再挤在本面板里。舞台由服务端 perception 按当前视角确定性计算：沙发 / 毛毯只露局部、磨砂玻璃模糊、电视声与轻声 / 耳语让台词漏字（□）。全知预览只改展示，不改生成。电视声源可用舞台按钮开关，也可由模型写 <code>[ambient: emitter="tv_living", on=true, volume=0.6]</code>；数值与遮挡规则在户型图控件的 JSON（emitters / effects.speech / occluders）里改。</div>
                 </div>
 
                 <div class="yy-ntr-sec">
@@ -353,6 +427,8 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
 
                 <div class="yy-ntr-hint">情景提示词、观察者 / 隐秘双方 / 阈值 / 标签说明都在控件的 ✎ 编辑框里改；提示词随控件归属的主持人下发。</div>
             </div>`;
+        const plist = drawerEl.querySelector('.yy-ntr-reclist');
+        if (plist) plist.scrollTop = plist.scrollHeight;
         try { if (drawerPanel) drawerPanel.sync(); } catch (_) { /* ignore */ }
     }
 
@@ -370,6 +446,9 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
         if (!btn) return;
         const act = btn.getAttribute('data-ntr-act');
         if (act === 'close') { setOpen(false); return; }
+        if (act === 'open-stage') { setStageOpen(true); render(); return; }
+        if (act === 'close-stage') { setStageOpen(false); render(); return; }
+        if (act === 'refresh-stage') { loadProjection(); return; }
         if (act === 'refresh') { refresh(); return; }
         const stat = btn.getAttribute('data-ntr-stat');
         if (stat) {
@@ -405,13 +484,16 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
     }
 
     function destroy() {
-        for (const el of [fabEl, backdropEl, drawerEl, toastEl]) {
+        for (const el of [fabEl, backdropEl, drawerEl, stageEl, toastEl]) {
             try { if (el && el.parentNode) el.parentNode.removeChild(el); } catch (_) { /* ignore */ }
         }
         mounted = false;
         openState = false;
-        fabEl = drawerEl = backdropEl = toastEl = null;
+        stageOpen = false;
+        fabEl = drawerEl = stageEl = stageBodyEl = backdropEl = toastEl = null;
+        stagePanel = null;
+        projectionSeq += 1;
     }
 
-    return { mount, open, setOpen, setHostEnabled, refresh, render, destroy };
+    return { mount, open, setOpen, setStageOpen, setHostEnabled, refresh, refreshProjection, render, destroy };
 }

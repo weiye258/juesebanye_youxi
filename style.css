@@ -2722,7 +2722,7 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
     position: fixed;
     left: 14px;
     bottom: 78px;
-    z-index: 2147483450;
+    z-index: 2147483520;
     width: min(440px, 92vw);
     background: var(--yyntr-panel);
     color: var(--yyntr-ink);
@@ -2739,6 +2739,7 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
     display: flex;
     flex-direction: column;
 }
+#yy-ntr-stage[hidden] { display: none !important; }
 .yy-ntr-stage-head {
     display: flex;
     align-items: center;

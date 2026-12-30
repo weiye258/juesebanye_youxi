@@ -20,6 +20,9 @@ export function createNtrController({
 } = {}) {
     let ui = null;
     let booted = false;
+    let chatRefreshTimer = 0;
+    let chatEventSource = null;
+    let chatEventBindings = [];
     let hostEnabled = typeof getHostEnabled === 'function' ? !!getHostEnabled() : true;
 
     function getGameState() { return (rt && rt.state) || null; }
@@ -107,6 +110,62 @@ export function createNtrController({
         return !!(res && res.ok);
     }
 
+    function refreshProjection(delay = 0) {
+        if (chatRefreshTimer) { clearTimeout(chatRefreshTimer); chatRefreshTimer = 0; }
+        const run = () => {
+            chatRefreshTimer = 0;
+            if (ui && typeof ui.refreshProjection === 'function') {
+                try { ui.refreshProjection(); } catch (_) { /* ignore */ }
+            }
+        };
+        if (delay > 0) chatRefreshTimer = setTimeout(run, delay);
+        else run();
+    }
+
+    async function bindChatEvents() {
+        if (chatEventBindings.length) return;
+        try {
+            let mod = null;
+            try { mod = await import('/scripts/events.js'); } catch (_) { mod = null; }
+            let ctx = null;
+            try {
+                const sc = await import('/scripts/st-context.js');
+                ctx = sc && typeof sc.getContext === 'function' ? sc.getContext() : null;
+            } catch (_) { ctx = null; }
+            chatEventSource = (mod && mod.eventSource) || (ctx && ctx.eventSource) || null;
+            const types = (mod && mod.event_types) || (ctx && ctx.eventTypes) || null;
+            if (!chatEventSource || !types) return;
+            const keys = [
+                'MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_EDITED', 'MESSAGE_DELETED',
+                'CHARACTER_MESSAGE_RENDERED', 'GENERATION_ENDED', 'CHAT_CHANGED', 'CHAT_LOADED',
+            ];
+            const handler = () => refreshProjection(140);
+            for (const key of keys) {
+                const name = types[key];
+                if (!name) continue;
+                try {
+                    chatEventSource.on(name, handler);
+                    chatEventBindings.push([name, handler]);
+                } catch (_) { /* ignore */ }
+            }
+        } catch (_) { /* 酒馆没有 events.js 时退化为手动刷新按钮 */ }
+    }
+
+    function unbindChatEvents() {
+        if (chatRefreshTimer) { clearTimeout(chatRefreshTimer); chatRefreshTimer = 0; }
+        const es = chatEventSource;
+        if (es) {
+            for (const [name, handler] of chatEventBindings) {
+                try {
+                    if (typeof es.removeListener === 'function') es.removeListener(name, handler);
+                    else if (typeof es.off === 'function') es.off(name, handler);
+                } catch (_) { /* ignore */ }
+            }
+        }
+        chatEventBindings = [];
+        chatEventSource = null;
+    }
+
     function buildUI() {
         ui = createNtrUI({
             doc, win,
@@ -133,6 +192,7 @@ export function createNtrController({
         if (!ui.mount()) return false;
         ui.setHostEnabled(hostEnabled);
         booted = true;
+        bindChatEvents();
         return true;
     }
 
@@ -147,7 +207,9 @@ export function createNtrController({
     }
 
     function destroy() {
+        unbindChatEvents();
         if (ui && typeof ui.destroy === 'function') { try { ui.destroy(); } catch (_) { /* ignore */ } }
+        ui = null;
         booted = false;
     }
 
@@ -159,6 +221,7 @@ export function createNtrController({
         setStage,
         adjustStat,
         loadProjection,
+        refreshProjection,
         setEmitter,
     };
 }
