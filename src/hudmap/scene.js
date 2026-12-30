@@ -1,5 +1,6 @@
 // HUD 户型图 · 房间家具后景/前景/半景遮罩/小人/漏音 SVG（P3 从 hudmap.js 拆出）
 import { esc } from '../core/dom.js';
+import { pairPoseById } from './pose.js';
 
 // 家具分「后景」和「前景遮挡」两层：后景画在人物后面，前景画在人物前面，用来挡住下半身。
 const SCENE_BASE = {
@@ -221,46 +222,88 @@ export function bubbleSvg(text, y, accent, maxChars, maxW, dx) {
     </g>`;
 }
 
-export function occupantsSvg(list, room, view, cfg, shakeOn) {
+// 双人站位：前/后两个小人贴在一起（A 前 B 后），按姿势模式调整间距与高低
+function pairTokenLayout(mode) {
+    if (mode === 'sit') return {
+        front: { dx: 2.6, dy: 2.4, s: 0.86, rot: 0 },
+        back: { dx: -3.2, dy: -0.6, s: 0.9, rot: 0 },
+    };
+    if (mode === 'kneel') return {
+        front: { dx: 2.5, dy: 2.0, s: 0.84, rot: 0 },
+        back: { dx: -3.0, dy: -0.8, s: 0.88, rot: 0 },
+    };
+    if (mode === 'lie') return {
+        front: { dx: 2.8, dy: 1.0, s: 0.82, rot: 68 },
+        back: { dx: -2.6, dy: -1.2, s: 0.84, rot: 68 },
+    };
+    if (mode === 'wall') return {
+        front: { dx: 2.0, dy: 1.3, s: 0.86, rot: 7 },
+        back: { dx: -2.8, dy: -0.9, s: 0.9, rot: 5 },
+    };
+    return {
+        front: { dx: 2.8, dy: 1.3, s: 0.88, rot: 3 },
+        back: { dx: -3.0, dy: -1.1, s: 0.93, rot: 2 },
+    };
+}
+
+export function occupantsSvg(list, room, view, cfg, shakeOn, opts = {}) {
     const shown = (list || []).slice(0, 5);
     if (!shown.length) return '';
     const slot = occupantSlots(room);
     const out = [];
     const speechCount = shown.filter(o => o && o.speech).length;
     let bubbleIdx = 0;
-    shown.forEach((o, i) => {
-        const pos = slot.items[Math.min(i, slot.items.length - 1)];
+    const pairOpts = opts && opts.pose && opts.pose.poseId ? opts.pose : null;
+    const pairFront = pairOpts ? shown.find(o => String(o && o.name) === String(pairOpts.frontName)) : null;
+    const pairBack = pairOpts ? shown.find(o => String(o && o.name) === String(pairOpts.backName)) : null;
+    const usePair = !slot.compact && !!(pairFront && pairBack && pairFront !== pairBack);
+    const pose = usePair ? pairPoseById(pairOpts.poseId, cfg && cfg.pairPoses) : null;
+    const layout = usePair ? pairTokenLayout(pose ? pose.mode : 'stand') : null;
+
+    const drawToken = (o, pos, tokenOpts = {}) => {
         if (!pos) return;
         const fill = tokenColor(o);
         const ch = String(o.name || '?').slice(0, 1);
         const opacity = o.known === false ? '.55' : '1';
         const blurBody = view === 'frosted' ? ' filter="url(#hm-blur)" opacity=".88"' : '';
-        const delay = -((i * 0.17 + 0.05) % 0.5).toFixed(2);
+        const delay = -((tokenOpts.idx * 0.17 + 0.05) % 0.5).toFixed(2);
+        const pairRole = tokenOpts.pairRole || '';
+        const pairAttrs = pairRole ? ` data-hm-pair-role="${pairRole}" data-hm-pair-pose="${esc(pairOpts.poseId)}"` : '';
         if (slot.compact) {
-            out.push(`<g class="hm-occ ${o.self ? 'self' : ''}" transform="translate(${pos.cx.toFixed(1)},${pos.cy.toFixed(1)})" opacity="${opacity}"><g>`);
-            if (shakeOn) out.push(`<animateTransform attributeName="transform" type="translate" values="0 0;${(1).toFixed(1)} ${(-0.6).toFixed(1)};${(-0.8).toFixed(1)} 0.4;0 0" dur="${cfg.effects.shakeSpeed}s" repeatCount="indefinite" begin="${delay}s"/>`);
+            out.push(`<g class="hm-occ ${o.self ? 'self' : ''}" data-hm-name="${esc(o.name)}"${pairAttrs} transform="translate(${pos.cx.toFixed(1)},${pos.cy.toFixed(1)})" opacity="${opacity}"><g>`);
+            if (shakeOn) out.push(`<animateTransform attributeName="transform" type="translate" values="0 0;1 -0.6;-0.8 0.4;0 0" dur="${cfg.effects.shakeSpeed}s" repeatCount="indefinite" begin="${delay}s"/>`);
             out.push(`<circle r="5.2" fill="${fill}" stroke="rgba(255,255,255,.64)" stroke-width="0.7"/><text y="2.1" text-anchor="middle" font-size="6" font-weight="700" fill="#fff">${esc(ch)}</text></g></g>`);
             return;
         }
         const a = Math.max(0.35, Number(cfg.effects.shakeAmplitude) || 1.15);
         const dur = Math.max(0.15, Number(cfg.effects.shakeSpeed) || 0.55);
-        const values = `0 0;${a.toFixed(2)} ${(-a * 0.55).toFixed(2)};${(-a * 0.8).toFixed(2)} ${(a * 0.45).toFixed(2)};${(a * 0.35).toFixed(2)} ${(a * 0.2).toFixed(2)};0 0`;
-        out.push(`<g class="hm-occ ${o.self ? 'self' : ''}" transform="translate(${pos.cx.toFixed(1)},${pos.base.toFixed(1)})" opacity="${opacity}"><g>`);
-        if (shakeOn) out.push(`<animateTransform attributeName="transform" type="translate" values="${values}" dur="${dur}s" repeatCount="indefinite" begin="${delay}s"/>`);
-        // 名字标签药丸（在地图上直接认出谁是谁）
+        const values = pairRole === 'back'
+            ? `0 0;${(a * 0.55).toFixed(2)} ${(-a * 0.85).toFixed(2)};${(-a * 0.2).toFixed(2)} ${(a * 0.4).toFixed(2)};0 0`
+            : pairRole === 'front'
+                ? `0 0;${(-a * 0.42).toFixed(2)} ${(a * 0.7).toFixed(2)};${(a * 0.18).toFixed(2)} ${(-a * 0.35).toFixed(2)};0 0`
+                : `0 0;${a.toFixed(2)} ${(-a * 0.55).toFixed(2)};${(-a * 0.8).toFixed(2)} ${(a * 0.45).toFixed(2)};${(a * 0.35).toFixed(2)} ${(a * 0.2).toFixed(2)};0 0`;
+        out.push(`<g class="hm-occ ${o.self ? 'self' : ''}${pairRole ? ' hm-occ-pair' : ''}" data-hm-name="${esc(o.name)}"${pairAttrs} transform="translate(${pos.cx.toFixed(1)},${pos.base.toFixed(1)})" opacity="${opacity}">`);
+        // 名字标签药丸（在地图上直接认出谁是谁）；双人时后位标签抬到头顶，避免两个药丸叠在一起
         const nameShort = Array.from(String(o.name || '?')).slice(0, 4).join('');
         const nw = Math.max(15, nameShort.length * 6.1 + 6);
-        out.push(`<g class="hm-name-tag"><rect x="${(-nw / 2).toFixed(1)}" y="1.8" width="${nw.toFixed(1)}" height="8.6" rx="3.4" fill="rgba(7,8,13,.86)" stroke="${fill}" stroke-opacity=".65" stroke-width="0.6"/><text x="0" y="8.1" text-anchor="middle" font-size="5.2" font-weight="700" fill="rgba(255,255,255,.94)">${esc(nameShort)}</text></g>`);
+        const nameShift = tokenOpts.nameShift != null ? tokenOpts.nameShift : 0;
+        out.push(`<g class="hm-name-tag"${nameShift ? ` transform="translate(0,${nameShift})"` : ''}><rect x="${(-nw / 2).toFixed(1)}" y="1.8" width="${nw.toFixed(1)}" height="8.6" rx="3.4" fill="rgba(7,8,13,.86)" stroke="${fill}" stroke-opacity=".65" stroke-width="0.6"/><text x="0" y="8.1" text-anchor="middle" font-size="5.2" font-weight="700" fill="rgba(255,255,255,.94)">${esc(nameShort)}</text></g>`);
         if (o.speech) {
             const multi = speechCount > 1;
             const cap = multi ? 9 : 16;
             const maxW = multi ? 58 : 112;
             const dx = multi ? (bubbleIdx === 0 ? -16 : (bubbleIdx === 1 ? 16 : 0)) : 0;
-            const by = bubbleIdx >= 2 ? -45 : -30.5;
+            const by = tokenOpts.bubbleY != null ? tokenOpts.bubbleY : (bubbleIdx >= 2 ? -45 : -30.5);
             out.push(bubbleSvg(o.speech, by, o.self ? 'rgba(255,150,195,.8)' : 'rgba(255,220,180,.65)', cap, maxW, dx));
             bubbleIdx += 1;
         }
-        // 小人：肩身 + 头（头里写名字首字）
+        // 小人：肩身 + 头（头里写名字首字）；双人共用一组贴靠 + 抖动动画
+        const scale = tokenOpts.scale || 1;
+        const rot = tokenOpts.rot || 0;
+        const bodyTransform = Math.abs(scale - 1) > 0.001 || rot ? ` transform="rotate(${rot}) scale(${scale})"` : '';
+        out.push(`<g class="hm-occ-body">`);
+        if (shakeOn) out.push(`<animateTransform attributeName="transform" type="translate" values="${values}" dur="${dur}s" repeatCount="indefinite" begin="${delay}s"/>`);
+        out.push(`<g${bodyTransform}>`);
         out.push(`<path d="M-6.2 -9.4 Q-6.6 -2.8 0 -1.1 Q6.6 -2.8 6.2 -9.4 Z" fill="${fill}" stroke="rgba(255,255,255,.55)" stroke-width="0.6"${blurBody}/>`);
         out.push(`<circle cx="0" cy="-13.2" r="5.1" fill="${fill}" stroke="rgba(255,255,255,.82)" stroke-width="0.85"/>`);
         out.push(`<text x="0" y="-11" text-anchor="middle" font-size="6.4" font-weight="800" fill="#fff">${esc(ch)}</text>`);
@@ -269,7 +312,29 @@ export function occupantsSvg(list, room, view, cfg, shakeOn) {
             const pulse = `dur="${(dur * 1.45).toFixed(2)}s" repeatCount="indefinite" begin="${delay}s"`;
             out.push(`<path d="M-8.8 -12.2 q-1.5 2.4 0 4.8 M8.8 -12.2 q1.5 2.4 0 4.8" fill="none" stroke="rgba(255,170,205,.78)" stroke-width="0.65" stroke-linecap="round" opacity="0"><animate attributeName="opacity" values=".1;.85;.1" ${pulse}/></path>`);
         }
-        out.push(`</g></g>`);
+        out.push(`</g></g></g>`);
+    };
+
+    if (usePair) {
+        const anchor = slot.items[Math.min(1, slot.items.length - 1)] || { cx: room.x + room.w / 2, base: room.y + room.h * 0.8 };
+        const basePos = { cx: anchor.cx, base: anchor.base };
+        drawToken(pairBack, { cx: basePos.cx + layout.back.dx, base: basePos.base + layout.back.dy }, {
+            idx: 0, pairRole: 'back', scale: layout.back.s, rot: layout.back.rot, nameShift: -28.5, bubbleY: -44.5,
+        });
+        drawToken(pairFront, { cx: basePos.cx + layout.front.dx, base: basePos.base + layout.front.dy }, {
+            idx: 1, pairRole: 'front', scale: layout.front.s, rot: layout.front.rot, nameShift: 2.2, bubbleY: -44.5,
+        });
+        const rest = shown.filter(o => o !== pairBack && o !== pairFront);
+        rest.forEach((o, j) => {
+            const pos = slot.items[Math.min(2 + j, slot.items.length - 1)];
+            drawToken(o, pos, { idx: 2 + j });
+        });
+        return out.join('');
+    }
+
+    shown.forEach((o, i) => {
+        const pos = slot.items[Math.min(i, slot.items.length - 1)];
+        drawToken(o, pos, { idx: i });
     });
     return out.join('');
 }

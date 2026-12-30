@@ -1,11 +1,11 @@
 // HUD 户型图 · 主渲染 renderHudHomeMap（P3 从 hudmap.js 拆出）
 import { esc } from '../core/dom.js';
 import { resolveHudHomeMapConfig } from './config.js';
-import { matchRoom, roomOccupants, roomView } from './occupants.js';
+import { matchRoom, roomOccupants, roomView, resolveHudPair } from './occupants.js';
 import { sceneLayers, occupantsSvg, privacyOverlay, soundLeakSvg, prefersReducedMotion } from './scene.js';
 import { findStageRiskWidget, clampStageText, stagePeepFxSvg } from './stagefx.js';
 import { getMapLive } from './live.js';
-import { roomPointsSvg, occludersSvg, roomHasBlurOccluder, doorsSvg, roomPairStickerSvg } from './roomfx.js';
+import { roomPointsSvg, occludersSvg, roomHasBlurOccluder, doorsSvg } from './roomfx.js';
 import { inferPairPoseId } from './pose.js';
 
 function readChatMessages() {
@@ -213,17 +213,21 @@ export function renderHudHomeMap(state, settings, widget) {
         const showBadge = !!badge && !peekParts && (labelW + badgeW + 8 <= w);
         const layers = sceneLayers(room);
         const shakeOn = eff.shake && !reduce && occ.length >= eff.shakeMinOccupants;
-        const occSvgRaw = occupantsSvg(occ, room, view, cfg, shakeOn);
+        // 同房双人姿势：不贴额外贴图，直接让两个角色小人前后贴靠并抖动（pairA 在前、pairB 在后）
+        const pair = resolveHudPair(occ, state);
+        const pairPose = pair ? {
+            poseId: hasExplicitPose ? explicitPairPose : inferPairPoseId(pairBaseText + ' ' + occ.map(o => `${o.speech || ''} ${o.action || ''}`).join(' '), cfg.pairPoses),
+            frontName: pair.front.name,
+            backName: pair.back.name,
+        } : null;
+        const occSvgRaw = occupantsSvg(occ, room, view, cfg, shakeOn, pairPose ? { pose: pairPose } : {});
         const blurByOccluder = roomHasBlurOccluder(room.id, cfg.occluders);
         const occSvg = blurByOccluder && occSvgRaw ? `<g filter="url(#hm-blur)" opacity=".9">${occSvgRaw}</g>` : occSvgRaw;
         const pointsSvg = roomPointsSvg(room);
         const occFrontSvg = eff.occlude ? occludersSvg(room, cfg.occluders) : '';
-        const pairSvg = occ.length >= 2
-            ? roomPairStickerSvg(room, hasExplicitPose ? explicitPairPose : inferPairPoseId(pairBaseText + ' ' + occ.map(o => `${o.speech || ''} ${o.action || ''}`).join(' '), cfg.pairPoses), cfg.pairPoses, { aName: occ[0].name, bName: occ[1].name })
-            : '';
         const layersSvg = eff.occlude
-            ? `${layers.back}${pointsSvg}${occSvg}${layers.front}${occFrontSvg}${pairSvg}`
-            : `${layers.back}${pointsSvg}${layers.front}${occSvg}${occFrontSvg}${pairSvg}`;
+            ? `${layers.back}${pointsSvg}${occSvg}${layers.front}${occFrontSvg}`
+            : `${layers.back}${pointsSvg}${layers.front}${occSvg}${occFrontSvg}`;
         return `<g class="mari-hm-room view-${esc(view)}${isCurrent ? ' current' : ''}" data-hm-room="${esc(room.id)}"${cfg.storyInject.enabled ? ' data-mari-hm-room="' + esc(room.id) + '" style="cursor:pointer"' : ''}>
             <title>${esc(room.name)}（${esc(viewLabel(view))}）${room.peek ? `：${esc(room.peek)}` : ''}${esc(occText)}${esc(soundText)}${cfg.storyInject.enabled ? ' · 点击可在这里插入剧情' : ''}</title>
             <rect class="mari-hm-room-base" x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/>

@@ -71,6 +71,34 @@ export function roomOccupants(state, rooms, currentRoom) {
     return map;
 }
 
+// 同房间双人姿势：优先用 NTR 控件里配置的 pairA / pairB（pairA 在前、pairB 在后，即女前男后）；
+// 没有配置时退回到「玩家在后、同房另一人在前」。
+export function resolveHudPair(occ, state) {
+    const list = (occ || []).filter(Boolean);
+    if (list.length < 2) return null;
+    let pairA = '', pairB = '';
+    for (const w of ((state && state.hud && state.hud.widgets) || [])) {
+        if (!w) continue;
+        const cfg = w.config && typeof w.config === 'object' ? w.config : {};
+        const a = String(w.pairA || cfg.pairA || '').trim();
+        const b = String(w.pairB || cfg.pairB || '').trim();
+        if (a && b) { pairA = a; pairB = b; break; }
+    }
+    const find = name => (name ? list.find(o => String(o.name || '').trim() === name) : null);
+    let front = find(pairA);
+    let back = find(pairB);
+    let source = 'ntr';
+    if (!front || !back || front === back) {
+        source = 'auto';
+        const selfName = String((state && state.playerName) || '').trim();
+        const self = list.find(o => o.self) || (selfName ? find(selfName) : null);
+        const other = list.find(o => o !== self) || list[1];
+        if (self && other) { front = other; back = self; }
+        else { front = list[0]; back = list[1]; }
+    }
+    return { front, back, source };
+}
+
 export function roomView(room, isCurrent, occ, hour) {
     if (isCurrent) return 'open';
     let view = String(room.privacy || 'open');

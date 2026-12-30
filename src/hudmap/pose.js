@@ -69,10 +69,14 @@ export function inferPairPoseId(text, poses) {
     if (/沙发|坐着|坐下|并坐|椅|床边坐|床沿/.test(s) && find('sit_close')) return 'sit_close';
     if (/抱|搂|环住|拥/.test(s) && find('hug')) return 'hug';
     if (/牵|十指|握手/.test(s) && find('hold_hands')) return 'hold_hands';
-    if (/背靠背|背对/.test(s) && find('back_to_back')) return 'back_to_back';
+    if (/背靠背/.test(s) && find('back_to_back')) return 'back_to_back';
     if (/靠肩|肩膀|肩上|依着|头靠/.test(s) && find('head_on_shoulder')) return 'head_on_shoulder';
     if (/站|贴|靠近|肩碰/.test(s) && find('stand_close')) return 'stand_close';
     return pick('stand_close');
+}
+
+export function pairPoseById(id, poses) {
+    return poseById(id, poses);
 }
 
 function poseById(id, poses) {

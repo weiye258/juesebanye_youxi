@@ -11,6 +11,7 @@ function kitchenState(over = {}) {
     return {
         chatId: 'map-stage-test',
         mode: 'game',
+        playerName: '峰儿',
         active: { location: '厨房', gameTime: { hour: 10, minute: 0 } },
         hud: {
             chars: [
@@ -78,7 +79,10 @@ test('只展示上下文里出现的房间，门也只在可见房间附近出�
     assert.ok(html.includes('🎬 旁白'));
     assert.ok(html.includes('厨房里水声哗哗'));
     assert.ok((html.match(/class="hm-bubble"/g) || []).length === 2, '同房两个角色头顶都有聊天气泡');
-    assert.ok((html.match(/data-hm-pair-sticker=/g) || []).length === 1, '同房两人显示双人姿势贴图');
+    assert.ok((html.match(/data-hm-pair-role=/g) || []).length === 2, '同房两人直接前后贴靠成对，不贴额外大贴图');
+    assert.ok(!html.includes('data-hm-pair-sticker'), '不再画挡住房间的双人姿势贴图');
+    assert.ok(html.includes('data-hm-pair-role="front"') && html.includes('data-hm-pair-role="back"'), '区分前位与后位');
+    assert.ok(/class="hm-occ-body"[\s\S]*?<animateTransform/.test(html), '双人小人带抖动动画');
     assert.ok((html.match(/data-hm-occluder=/g) || []).length >= 2, '厨房 / 客厅遮挡物视觉存在');
     assert.ok(!/NaN|undefined/.test(html));
     clearMapLive();
@@ -143,8 +147,30 @@ test('玩家角色档案不重复画成「你 + 峰儿」两个人', () => {
     clearMapLive();
     const state = kitchenState({ playerName: '峰儿' });
     const html = renderHudHomeMap(state, {}, state.hud.widgets[0]);
-    const tokens = [...html.matchAll(/<g class="hm-name-tag">[\s\S]*?<text[^>]*>([^<]+)<\/text>/g)].map(m => m[1]);
+    const tokens = [...html.matchAll(/<g class="hm-name-tag"[^>]*>[\s\S]*?<text[^>]*>([^<]+)<\/text>/g)].map(m => m[1]);
     assert.deepEqual(tokens.sort(), ['峰儿', '王建国', '王秀兰'].sort());
+    clearMapLive();
+});
+
+test('双人姿势：按 NTR 配置女前男后直接摆角色小人，带角色动作与抖动，不贴图遮挡', () => {
+    clearMapLive();
+    const state = kitchenState({ playerName: '峰儿' });
+    state.hud.chars = [
+        { name: '王秀兰', location: '厨房' }, { name: '峰儿', location: '厨房' },
+    ];
+    state.hud.widgets = [
+        { id: 'hm1', type: 'homemap', homeMapConfig: '' },
+        { id: 'ntr1', type: 'ntr_sim', pairA: '王秀兰', pairB: '峰儿', config: { pairA: '王秀兰', pairB: '峰儿' } },
+    ];
+    setMapLive('map-stage-test', { narration: '他从后面贴着她，两人站在灶台边轻轻晃动。', contextText: '厨房 王秀兰 峰儿' });
+    const html = renderHudHomeMap(state, {}, state.hud.widgets[0]);
+    const back = (html.match(/<g class="hm-occ[^"]*" data-hm-name="([^"]+)" data-hm-pair-role="back"/) || [])[1];
+    const front = (html.match(/<g class="hm-occ[^"]*" data-hm-name="([^"]+)" data-hm-pair-role="front"/) || [])[1];
+    assert.equal(front, '王秀兰', '女在前');
+    assert.equal(back, '峰儿', '男在后');
+    assert.equal((html.match(/data-hm-pair-sticker/g) || []).length, 0);
+    assert.ok(html.includes('data-hm-pair-pose="stand_close"'), '默认女前男后站贴');
+    assert.ok(html.includes('class="hm-occ-body"'));
     clearMapLive();
 });
 
