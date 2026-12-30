@@ -937,6 +937,15 @@ body.mari-game-open #mari-panel{z-index:var(--yy-z-game-panel)}
 .mari-game-stream{margin:0 12px 10px;padding:10px 12px;max-height:24vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:15px;line-height:1.8;color:#f6edf4;background:rgba(255,138,181,.08);border:1px solid rgba(255,138,181,.28);border-radius:10px;user-select:text}
 .mari-game-stream[hidden]{display:none}
 .mari-game-narr.collapsed .mari-game-narr-body,.mari-game-narr.collapsed .mari-game-stream,.mari-game-narr.collapsed .mari-game-choices{display:none}
+/* 收起叙述 → 地图最大化铺满上方区域，靠地图顶部旁白 + 角色头顶气泡继续读剧情 */
+body.mari-game-open.mari-game-narr-collapsed .mari-game-mapbox{left:12px;right:12px;top:10px;bottom:116px;width:auto;overflow:hidden}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-nodemap,
+body.mari-game-open.mari-game-narr-collapsed .mari-game-pairstage{display:none!important}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-homemap{display:flex!important;flex:1 1 auto;min-height:0;max-height:none}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-homemap .mari-hm-card{width:100%;height:100%}
+body.mari-game-open.mari-game-narr-collapsed .mari-hm-stage{flex:1 1 auto;min-height:0}
+body.mari-game-open.mari-game-narr-collapsed .mari-hm-svg{width:100%;height:100%;max-height:none;aspect-ratio:auto}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-narr{max-height:none}
 .mari-game-narr.typing .mari-seg:last-child::after{content:'▌';margin-left:2px;color:#ff8ab5;animation:mariGameBlink .8s steps(2) infinite}
 @keyframes mariGameBlink{50%{opacity:0}}
 .mari-seg{margin:0}

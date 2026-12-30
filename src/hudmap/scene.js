@@ -2,9 +2,21 @@
 import { esc } from '../core/dom.js';
 
 // 家具分「后景」和「前景遮挡」两层：后景画在人物后面，前景画在人物前面，用来挡住下半身。
+const SCENE_BASE = {
+    parents: [88, 62], bath: [50, 62], mine: [74, 62], balcony: [50, 62], hall: [400, 18],
+    toilet: [46, 84], kitchen: [64, 84], living: [96, 84], cloak: [46, 62], study: [72, 62],
+    dining: [70, 84], entry: [48, 84], storage: [64, 62], laundry: [60, 62], den: [82, 62], garage: [52, 62],
+};
+function sceneBase(room) {
+    const scene = room.scene || room.id;
+    const [bw, bh] = SCENE_BASE[scene] || [64, 56];
+    return { bw, bh, sx: room.w / bw, sy: room.h / bh };
+}
+
 export function sceneLayers(room) {
     const { x, y, w, h } = room;
     const scene = room.scene || room.id;
+    const base = sceneBase(room);
     const back = [];
     const front = [];
     if (scene === 'parents') {
@@ -104,7 +116,10 @@ export function sceneLayers(room) {
         back.push(`<rect x="${x + 8}" y="${y + 38}" width="${w - 16}" height="13" rx="3" fill="rgba(100,140,190,.2)" stroke="rgba(210,235,255,.32)" stroke-width="0.7"/>`);
         front.push(`<rect x="${x + 8}" y="${y + 45}" width="${w - 16}" height="9" rx="3" fill="rgba(38,44,62,.96)" stroke="rgba(210,235,255,.28)" stroke-width="0.7"/>`);
     }
-    return { back: back.join(''), front: front.join('') };
+    return {
+        back: back.length ? `<g transform="translate(${x},${y}) scale(${base.sx.toFixed(3)},${base.sy.toFixed(3)}) translate(${-x},${-y})">${back.join('')}</g>` : '',
+        front: front.length ? `<g transform="translate(${x},${y}) scale(${base.sx.toFixed(3)},${base.sy.toFixed(3)}) translate(${-x},${-y})">${front.join('')}</g>` : '',
+    };
 }
 
 export function privacyOverlay(room, view) {
@@ -142,27 +157,36 @@ export function privacyOverlay(room, view) {
 export function occupantSlots(room) {
     const { x, y, w, h } = room;
     const scene = room.scene || room.id;
+    const base = sceneBase(room);
+    const sx = base.sx, sy = base.sy;
     if (h < 26) {
-        return { compact: true, items: [0, 1, 2].map(i => ({ cx: x + w * 0.45 + i * 16, cy: y + h - 4 })) };
+        return { compact: true, items: [0, 1, 2, 3, 4].map(i => ({ cx: x + w * 0.36 + i * w * 0.13, cy: y + h - Math.max(4, h * 0.22) })) };
     }
-    const mk = (base, xs) => ({ compact: false, items: xs.map(cx => ({ cx, base })) });
-    if (scene === 'parents') return mk(y + 44, [x + w * 0.36, x + w * 0.64, x + w * 0.50]);
-    if (scene === 'bath') return mk(y + 41, [x + w * 0.38, x + w * 0.62]);
-    if (scene === 'mine') return mk(y + 43, [x + 24, x + 38, x + 52]);
-    if (scene === 'balcony') return mk(y + 47, [x + w * 0.64, x + w * 0.80, x + w * 0.55]);
-    if (scene === 'toilet') return mk(y + 58, [x + w * 0.42, x + w * 0.62]);
-    if (scene === 'kitchen') return mk(y + 68, [x + 16, x + 30]);
-    if (scene === 'living') return mk(y + 54, [x + 28, x + 48, x + 62]);
-    if (scene === 'cloak') return mk(y + 48, [x + 28, x + 36]);
-    if (scene === 'study') return mk(y + 52, [x + 22, x + 38]);
-    if (scene === 'dining') return mk(y + 58, [x + 24, x + 46]);
-    if (scene === 'entry') return mk(y + 64, [x + 18, x + 32]);
-    if (scene === 'storage') return mk(y + 54, [x + 20, x + 36]);
-    if (scene === 'laundry') return mk(y + 56, [x + 22, x + 40]);
-    if (scene === 'den') return mk(y + 56, [x + 26, x + 48]);
-    if (scene === 'garage') return mk(y + 55, [x + 18, x + 34]);
-    const start = x + 11;
-    return mk(y + h - 9, [start, start + 15, start + 30]);
+    // 先在「设计基准坐标」里摆放（与家具位置匹配），再按房间实际宽高缩放到房间里
+    const mk = (localBaseY, localXs) => ({
+        compact: false,
+        items: localXs.map(lx => ({ cx: x + lx * sx, base: y + localBaseY * sy })),
+    });
+    // 坐标为房间基准宽高的比例，便于放大 / 缩小房间时人物仍站在家具旁
+    const rw = v => v * base.bw;
+    const rh = v => v * base.bh;
+    if (scene === 'parents') return mk(rh(0.71), [rw(0.36), rw(0.64), rw(0.5), rw(0.18), rw(0.82)]);
+    if (scene === 'bath') return mk(rh(0.66), [rw(0.38), rw(0.62), rw(0.5), rw(0.2), rw(0.8)]);
+    if (scene === 'mine') return mk(rh(0.69), [rw(0.3), rw(0.5), rw(0.7), rw(0.18), rw(0.82)]);
+    if (scene === 'balcony') return mk(rh(0.76), [rw(0.64), rw(0.8), rw(0.55), rw(0.28), rw(0.42)]);
+    if (scene === 'toilet') return mk(rh(0.7), [rw(0.42), rw(0.62), rw(0.28), rw(0.75), rw(0.5)]);
+    if (scene === 'kitchen') return mk(rh(0.8), [rw(0.26), rw(0.48), rw(0.7), rw(0.36), rw(0.84)]);
+    if (scene === 'living') return mk(rh(0.65), [rw(0.3), rw(0.5), rw(0.66), rw(0.18), rw(0.82)]);
+    if (scene === 'cloak') return mk(rh(0.77), [rw(0.54), rw(0.74), rw(0.36), rw(0.22), rw(0.86)]);
+    if (scene === 'study') return mk(rh(0.84), [rw(0.36), rw(0.62), rw(0.5), rw(0.22), rw(0.82)]);
+    if (scene === 'dining') return mk(rh(0.7), [rw(0.34), rw(0.66), rw(0.5), rw(0.2), rw(0.82)]);
+    if (scene === 'entry') return mk(rh(0.76), [rw(0.36), rw(0.62), rw(0.5), rw(0.22), rw(0.78)]);
+    if (scene === 'storage') return mk(rh(0.86), [rw(0.34), rw(0.6), rw(0.48), rw(0.2), rw(0.78)]);
+    if (scene === 'laundry') return mk(rh(0.86), [rw(0.4), rw(0.68), rw(0.54), rw(0.24), rw(0.84)]);
+    if (scene === 'den') return mk(rh(0.9), [rw(0.38), rw(0.64), rw(0.52), rw(0.22), rw(0.82)]);
+    if (scene === 'garage') return mk(rh(0.88), [rw(0.42), rw(0.68), rw(0.55), rw(0.24), rw(0.84)]);
+    const localStart = base.bw * 0.22;
+    return mk(base.bh - 9, [localStart, localStart + base.bw * 0.16, localStart + base.bw * 0.32, localStart + base.bw * 0.02, localStart + base.bw * 0.46]);
 }
 
 export function prefersReducedMotion() {
@@ -180,14 +204,17 @@ export function tokenColor(o) {
     return palette[hashPct(o.name || '?', 7) % palette.length];
 }
 
-export function bubbleSvg(text, y, accent) {
+export function bubbleSvg(text, y, accent, maxChars, maxW, dx) {
     const raw = String(text || '').trim();
     if (!raw) return '';
+    const capChars = Math.max(4, Math.round(Number(maxChars) || 18));
+    const widthCap = Math.max(24, Number(maxW) || 126);
     const chars = Array.from(raw);
-    const short = chars.length > 18 ? chars.slice(0, 17).join('') + '…' : raw;
-    const tw = Math.max(24, Math.min(126, Array.from(short).length * 6.05 + 10));
+    const short = chars.length > capChars ? chars.slice(0, Math.max(1, capChars - 1)).join('') + '…' : raw;
+    const tw = Math.max(24, Math.min(widthCap, Array.from(short).length * 6.05 + 10));
     const ty = y == null ? -30.5 : y;
-    return `<g class="hm-bubble" filter="url(#hm-shadow)">
+    const ox = Number(dx) || 0;
+    return `<g class="hm-bubble" transform="translate(${ox.toFixed(1)},0)" filter="url(#hm-shadow)">
         <rect x="${(-tw / 2).toFixed(1)}" y="${ty}" width="${tw.toFixed(1)}" height="12" rx="4.5" fill="rgba(9,10,16,.94)" stroke="${accent || 'rgba(255,210,230,.55)'}" stroke-width="0.8"/>
         <path d="M-3 ${ty + 12} L0 ${ty + 16.5} L3 ${ty + 12} Z" fill="rgba(9,10,16,.94)" stroke="${accent || 'rgba(255,210,230,.55)'}" stroke-width="0.6"/>
         <text x="0" y="${ty + 8.3}" text-anchor="middle" font-size="6.1" font-weight="600" fill="#fff6fa">${esc(short)}</text>
@@ -195,12 +222,12 @@ export function bubbleSvg(text, y, accent) {
 }
 
 export function occupantsSvg(list, room, view, cfg, shakeOn) {
-    const shown = (list || []).slice(0, 3);
+    const shown = (list || []).slice(0, 5);
     if (!shown.length) return '';
     const slot = occupantSlots(room);
     const out = [];
-    // 同一间房只显示一个对话气泡（优先显示非玩家角色），避免两个人气泡在窄房间里叠成一团
-    const speechOwner = shown.find(o => !o.self && o.speech) || shown.find(o => o.speech) || null;
+    const speechCount = shown.filter(o => o && o.speech).length;
+    let bubbleIdx = 0;
     shown.forEach((o, i) => {
         const pos = slot.items[Math.min(i, slot.items.length - 1)];
         if (!pos) return;
@@ -224,7 +251,15 @@ export function occupantsSvg(list, room, view, cfg, shakeOn) {
         const nameShort = Array.from(String(o.name || '?')).slice(0, 4).join('');
         const nw = Math.max(15, nameShort.length * 6.1 + 6);
         out.push(`<g class="hm-name-tag"><rect x="${(-nw / 2).toFixed(1)}" y="1.8" width="${nw.toFixed(1)}" height="8.6" rx="3.4" fill="rgba(7,8,13,.86)" stroke="${fill}" stroke-opacity=".65" stroke-width="0.6"/><text x="0" y="8.1" text-anchor="middle" font-size="5.2" font-weight="700" fill="rgba(255,255,255,.94)">${esc(nameShort)}</text></g>`);
-        if (o === speechOwner && o.speech) out.push(bubbleSvg(o.speech, -30.5, o.self ? 'rgba(255,150,195,.8)' : 'rgba(255,220,180,.65)'));
+        if (o.speech) {
+            const multi = speechCount > 1;
+            const cap = multi ? 9 : 16;
+            const maxW = multi ? 58 : 112;
+            const dx = multi ? (bubbleIdx === 0 ? -16 : (bubbleIdx === 1 ? 16 : 0)) : 0;
+            const by = bubbleIdx >= 2 ? -45 : -30.5;
+            out.push(bubbleSvg(o.speech, by, o.self ? 'rgba(255,150,195,.8)' : 'rgba(255,220,180,.65)', cap, maxW, dx));
+            bubbleIdx += 1;
+        }
         // 小人：肩身 + 头（头里写名字首字）
         out.push(`<path d="M-6.2 -9.4 Q-6.6 -2.8 0 -1.1 Q6.6 -2.8 6.2 -9.4 Z" fill="${fill}" stroke="rgba(255,255,255,.55)" stroke-width="0.6"${blurBody}/>`);
         out.push(`<circle cx="0" cy="-13.2" r="5.1" fill="${fill}" stroke="rgba(255,255,255,.82)" stroke-width="0.85"/>`);

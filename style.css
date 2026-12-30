@@ -1117,6 +1117,15 @@ body.mari-game-open #mari-panel{z-index:var(--yy-z-game-panel)}
 .mari-game-stream{margin:0 12px 10px;padding:10px 12px;max-height:24vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:15px;line-height:1.8;color:#f6edf4;background:rgba(255,138,181,.08);border:1px solid rgba(255,138,181,.28);border-radius:10px;user-select:text}
 .mari-game-stream[hidden]{display:none}
 .mari-game-narr.collapsed .mari-game-narr-body,.mari-game-narr.collapsed .mari-game-stream,.mari-game-narr.collapsed .mari-game-choices{display:none}
+/* 收起叙述 → 地图最大化铺满上方区域，靠地图顶部旁白 + 角色头顶气泡继续读剧情 */
+body.mari-game-open.mari-game-narr-collapsed .mari-game-mapbox{left:12px;right:12px;top:10px;bottom:116px;width:auto;overflow:hidden}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-nodemap,
+body.mari-game-open.mari-game-narr-collapsed .mari-game-pairstage{display:none!important}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-homemap{display:flex!important;flex:1 1 auto;min-height:0;max-height:none}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-homemap .mari-hm-card{width:100%;height:100%}
+body.mari-game-open.mari-game-narr-collapsed .mari-hm-stage{flex:1 1 auto;min-height:0}
+body.mari-game-open.mari-game-narr-collapsed .mari-hm-svg{width:100%;height:100%;max-height:none;aspect-ratio:auto}
+body.mari-game-open.mari-game-narr-collapsed .mari-game-narr{max-height:none}
 .mari-game-narr.typing .mari-seg:last-child::after{content:'▌';margin-left:2px;color:#ff8ab5;animation:mariGameBlink .8s steps(2) infinite}
 @keyframes mariGameBlink{50%{opacity:0}}
 .mari-seg{margin:0}
@@ -2875,6 +2884,12 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
 .yy-ntr-sstage-room.light-dim { background: linear-gradient(180deg, rgba(24, 26, 42, 0.92), rgba(10, 11, 18, 0.96)); }
 .yy-ntr-sstage-room.light-off { background: linear-gradient(180deg, rgba(8, 10, 20, 0.98), rgba(3, 4, 8, 1)); }
 .yy-ntr-sstage-actors { display: flex; align-items: flex-end; justify-content: center; gap: 12px; flex-wrap: wrap; }
+/* 双人姿势图（站贴 / 坐贴 / 躺贴……姿势表在户型图配置 pairPoses 里可扩展） */
+.yy-ntr-pairstage { max-width: 286px; margin: 0 auto 8px; padding: 5px 8px 6px; border-radius: 10px; border: 1px solid rgba(255, 150, 200, 0.28); background: linear-gradient(180deg, rgba(48, 28, 62, 0.6), rgba(18, 14, 28, 0.74)); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22); }
+.yy-ntr-pairstage-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.yy-ntr-pairstage-head b { font-size: 10.5px; color: #ffd6ea; font-weight: 700; }
+.yy-ntr-pairstage-head span { font-size: 9.5px; color: var(--yyntr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.yy-ntr-pair-svg { display: block; width: 100%; max-width: 260px; height: auto; aspect-ratio: 160 / 92; margin: 0 auto; }
 .yy-ntr-actor { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 118px; min-width: 0; }
 .yy-ntr-figure { position: relative; width: 72px; height: 98px; border-radius: 34px 34px 18px 18px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.24); background: linear-gradient(180deg, #4b5578 0%, #2c3249 56%, #1c2030 100%); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; align-items: center; padding-top: 12px; gap: 4px; }
 .yy-ntr-actor.is-player .yy-ntr-figure { border-color: rgba(125, 211, 252, 0.65); background: linear-gradient(180deg, #324b70 0%, #23324c 60%, #141d2e 100%); }

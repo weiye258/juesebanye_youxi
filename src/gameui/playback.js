@@ -5,10 +5,46 @@ import { esc } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { parseGameSegments, exprZh } from '../segments.js';
 import { nl2br } from './util.js';
+import { setMapLive } from '../hudmap/live.js';
 
 export function createPlayback(gs, deps = {}) {
     const { handlers, getSettings, getState, getChat } = gs;
-    const { closePop, setOpen } = deps;
+    const { closePop, setOpen, refreshMap } = deps;
+    let lastMapLiveSig = '';
+
+    // 把当前播放到的旁白 / 角色台词实时同步给户型图舞台：地图顶部旁白 + 角色头顶气泡
+    function syncMapLive() {
+        const state = gs.lastState || getState() || {};
+        const chatId = state.chatId || 'global';
+        const segs = gs.segments.slice(0, gs.activeIndex + 1);
+        const speeches = {};
+        const contextParts = [];
+        let narration = '';
+        for (const seg of segs) {
+            if (!seg) continue;
+            const text = String(seg.content || '').replace(/\s+/g, ' ').trim();
+            if (!text) continue;
+            contextParts.push(text);
+            if (seg.type === 'dialogue' && seg.speaker) speeches[String(seg.speaker)] = text.slice(0, 42);
+            if (seg.type === 'narration') narration = text;
+        }
+        const active = segs[segs.length - 1] || null;
+        if (active && active.type === 'narration') narration = String(active.content || '').replace(/\s+/g, ' ').trim();
+        else if (active && active.type === 'dialogue' && active.speaker) {
+            const line = `${active.speaker}：“${String(active.content || '').replace(/\s+/g, ' ').trim()}”`;
+            narration = narration ? `${narration} ${line}` : line;
+        }
+        narration = narration || contextParts.slice(-2).join(' ');
+        const sig = `${chatId}|${gs.activeIndex}|${narration.slice(0, 220)}|${JSON.stringify(speeches)}|${contextParts.join('').length}`;
+        if (sig === lastMapLiveSig) return;
+        lastMapLiveSig = sig;
+        setMapLive(chatId, {
+            narration: narration.slice(0, 240),
+            speeches,
+            contextText: contextParts.slice(-12).join(' ').slice(0, 900),
+        });
+        if (typeof refreshMap === 'function') { try { refreshMap(); } catch (_) { /* ignore */ } }
+    }
 
     // ── 消息/分段播放 ──
     function lastAiIndex() {
@@ -66,6 +102,7 @@ export function createPlayback(gs, deps = {}) {
         }
         gs.els.narr.classList.toggle('typing', !!gs.typing);
         try { gs.els.body.scrollTop = gs.els.body.scrollHeight; } catch (_) { /* ignore */ }
+        syncMapLive();
     }
 
     function renderProgress() {

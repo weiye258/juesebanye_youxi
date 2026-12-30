@@ -1,4 +1,5 @@
 // HUD 家庭户型图（半景）· 配置常量与解析（P3 从 hudmap.js 拆出）
+import { DEFAULT_MAP_PAIR_POSES, normalizePairPoses } from './pose.js';
 
 // HUD 家庭户型图插件（半景）
 // 纯前端：读当前 state（当前地点 / 在场角色 / NPC 位置 / 时间）画一张家庭剖面户型图。
@@ -52,6 +53,18 @@ export const DEFAULT_HUD_HOME_MAP = {
             { label: '玄关门响', room: '玄关', text: '玄关的入户门“咔哒”响了一声，有人推门进来。' },
         ],
     },
+    // 地图只展示「上下文里出现过的房间」：当前房间 / 在场角色所在房间 / 本回合移动经过的房间 /
+    // 窥视点两端 / 最近 N 条聊天消息里提到的房间。切到 all 才展示整张户型图。
+    visibility: {
+        mode: 'context',          // context | all
+        recentMessages: 8,        // 扫描最近几条聊天消息里的房间名 / 关键词
+        includeCurrent: true,
+        includeOccupants: true,
+        includeMoves: true,
+        includePeeps: true,
+    },
+    // 可扩展双人姿势图（NTR 情景舞台 + 户型图同房双人）：改 id / label / mode / 站位即可新增姿势。
+    pairPoses: DEFAULT_MAP_PAIR_POSES,
     // 物理感知（扮演模式）：门、遮挡物、窥视点都由这里配置；程序按这些数据算「谁能看到什么、听到什么」。
     doors: [
         { id: 'd_entry_hall', a: 'entry', b: 'hall', state: 'open', label: '玄关-走廊' },
@@ -136,6 +149,59 @@ export const DEFAULT_HUD_HOME_MAP = {
     ],
 };
 
+// ── 默认户型图放大 + 每个房间补齐 NTR 点 / 第三者站位点（都写进配置对象，可在控件 JSON 里改）──
+const DEFAULT_MAP_SCALE = 1.35;
+const NTR_POINT_LABELS = {
+    parents: ['床边暗角', '衣柜后', '床尾侧'], living: ['沙发后', '屏风边', '茶几侧'], kitchen: ['冰箱旁', '灶台后', '餐桌边'],
+    dining: ['餐边柜后', '桌下侧', '酒柜旁'], bath: ['浴帘后', '洗手台侧', '门后'], toilet: ['门后', '洗手台侧', '角落'],
+    study: ['书架后', '书桌侧', '门后'], mine: ['床后', '书桌下', '衣柜旁'], guest: ['床侧', '窗帘后', '门后'],
+    cloak: ['衣柜深处', '试衣镜后', '衣架间'], balcony: ['晾衣架后', '窗帘边', '角落'], hall: ['转角', '门后', '灯影下'],
+    entry: ['鞋柜后', '门厅暗处', '楼梯口'], storage: ['纸箱堆后', '架子侧', '角落'], laundry: ['洗衣机后', '晾衣架下', '门帘后'],
+    den: ['沙发后', '幕布旁', '设备柜侧'], maid: ['床侧', '衣柜旁', '门后'], backporch: ['晾衣架后', '后门边', '栏杆角'],
+    garage: ['车后', '工具架旁', '卷帘门侧'],
+};
+const BYSTANDER_POINT_LABELS = {
+    parents: ['卧室门口', '窗边', '床尾过道'], living: ['客厅入口', '电视旁', '沙发边'], kitchen: ['厨房门口', '冰箱边', '水槽旁'],
+    dining: ['餐厅入口', '餐桌旁', '厨房口'], bath: ['主卫门口', '镜前', '浴缸边'], toilet: ['客卫门口', '洗手台旁', '门边'],
+    study: ['书房门口', '书桌旁', '窗边'], mine: ['卧室门口', '书桌旁', '床边'], guest: ['客房门边', '床尾', '窗边'],
+    cloak: ['衣帽间门口', '镜前', '衣柜边'], balcony: ['阳台门口', '栏杆边', '窗边'], hall: ['走廊中段', '拐角', '门边'],
+    entry: ['玄关门口', '鞋柜边', '换鞋凳旁'], storage: ['储物间门口', '纸箱边', '架子旁'], laundry: ['洗衣房门口', '水盆边', '洗衣机旁'],
+    den: ['影音室门口', '地毯边', '音响旁'], maid: ['佣人房门口', '床尾', '窗边'], backporch: ['后廊入口', '栏杆边', '后门旁'],
+    garage: ['车库门口', '车头旁', '工具架边'],
+};
+const NTR_POINT_SLOTS = [[0.2, 0.68], [0.82, 0.32], [0.5, 0.8]];
+const BYSTANDER_POINT_SLOTS = [[0.14, 0.84], [0.86, 0.78], [0.5, 0.16]];
+
+function makeRoomPointList(room, kind) {
+    const labels = (kind === 'ntr' ? NTR_POINT_LABELS : BYSTANDER_POINT_LABELS);
+    const slots = kind === 'ntr' ? NTR_POINT_SLOTS : BYSTANDER_POINT_SLOTS;
+    const names = labels[room.scene] || labels[room.id] || (kind === 'ntr' ? ['暗角', '门后', '窗边'] : ['门口', '角落', '过道']);
+    return slots.map(([rx, ry], i) => ({
+        id: `${kind}_${room.id}_${i + 1}`,
+        label: names[i] || `点${i + 1}`,
+        rx, ry,
+    }));
+}
+
+function scaleDefaultLayout(map) {
+    for (const r of map.rooms || []) {
+        r.x = Math.round(r.x * DEFAULT_MAP_SCALE);
+        r.y = Math.round(r.y * DEFAULT_MAP_SCALE);
+        r.w = Math.round(r.w * DEFAULT_MAP_SCALE);
+        r.h = Math.round(r.h * DEFAULT_MAP_SCALE);
+        if (r.h < 30) r.h = 30;
+    }
+    for (const p of map.peepPoints || []) {
+        if (Number.isFinite(Number(p.x))) p.x = Math.round(Number(p.x) * DEFAULT_MAP_SCALE);
+        if (Number.isFinite(Number(p.y))) p.y = Math.round(Number(p.y) * DEFAULT_MAP_SCALE);
+    }
+    for (const r of map.rooms || []) {
+        r.ntrPoints = makeRoomPointList(r, 'ntr');
+        r.bystanderPoints = makeRoomPointList(r, 'bystander');
+    }
+}
+scaleDefaultLayout(DEFAULT_HUD_HOME_MAP);
+
 export const DEFAULT_NODEMAP_PROMPT = '用 [map_update: new_location="地点名", connected_to="相邻地点", node_emoji="📍", description="一句话"] 更新/补全当前区域的节点地图（最多 6 个节点，名字尽量短）；玩家移动到新地点时在旁白里写清地点，并把新发现的地点连到已有节点上。';
 
 // 找一个会话里正在使用的「节点地图」控件（type=nodemap）
@@ -175,6 +241,27 @@ export const clampNum = (v, d, min, max) => {
 // 宽/高/坐标的兜底数字（parseHudHomeMapConfig 的 rooms 与 peepPoints 都要用，不能只定义在 rooms.map 里）
 export const mapCoord = (v, d) => (v != null && Number.isFinite(Number(v)) ? Number(v) : d);
 
+function parseRoomPoints(raw, room, def, kind) {
+    if (Array.isArray(raw) && raw.length) {
+        return raw.filter(p => p && (p.label || p.name || p.rx != null || p.x != null)).map((p, i) => {
+            const slot = (kind === 'ntr' ? NTR_POINT_SLOTS : BYSTANDER_POINT_SLOTS)[i % 3];
+            const rxRaw = p.rx != null ? p.rx : (p.x != null && room.w ? Number(p.x) / room.w : null);
+            const ryRaw = p.ry != null ? p.ry : (p.y != null && room.h ? Number(p.y) / room.h : null);
+            return {
+                id: String(p.id || `${kind}_${room.id}_${i + 1}`).slice(0, 48),
+                label: String(p.label || p.name || `点${i + 1}`).slice(0, 20),
+                rx: rxRaw != null && Number.isFinite(Number(rxRaw)) ? clampNum(rxRaw, slot[0], 0.04, 0.96) : slot[0],
+                ry: ryRaw != null && Number.isFinite(Number(ryRaw)) ? clampNum(ryRaw, slot[1], 0.06, 0.94) : slot[1],
+            };
+        }).slice(0, 12);
+    }
+    const defList = def && Array.isArray(def[kind === 'ntr' ? 'ntrPoints' : 'bystanderPoints'])
+        ? def[kind === 'ntr' ? 'ntrPoints' : 'bystanderPoints']
+        : null;
+    if (defList && defList.length) return defList.map(p => Object.assign({}, p));
+    return makeRoomPointList({ id: room.id, scene: room.scene }, kind);
+}
+
 export function parseHudHomeMapConfig(raw) {
     if (!raw) return cloneDefault();
     try {
@@ -184,12 +271,24 @@ export function parseHudHomeMapConfig(raw) {
         base.title = String(obj.title || base.title);
         base.subtitle = String(obj.subtitle || base.subtitle);
         const defEff = base.effects;
+        const defPairPoses = base.pairPoses;
         const inEff = obj.effects && typeof obj.effects === 'object' ? obj.effects : {};
         const inClarity = inEff.hearClarity && typeof inEff.hearClarity === 'object' ? inEff.hearClarity : {};
         const clarity = {};
         for (const k of ['open', 'ajar', 'frosted', 'half', 'curtain', 'dark']) {
             clarity[k] = clampNum(inClarity[k], defEff.hearClarity[k], 0, 1);
         }
+        const defVis = base.visibility;
+        const inVis = obj.visibility && typeof obj.visibility === 'object' ? obj.visibility : {};
+        base.visibility = {
+            mode: String(inVis.mode || defVis.mode) === 'all' ? 'all' : 'context',
+            recentMessages: Math.round(clampNum(inVis.recentMessages, defVis.recentMessages, 1, 40)),
+            includeCurrent: inVis.includeCurrent !== false,
+            includeOccupants: inVis.includeOccupants !== false,
+            includeMoves: inVis.includeMoves !== false,
+            includePeeps: inVis.includePeeps !== false,
+        };
+        base.pairPoses = normalizePairPoses(obj.pairPoses && Array.isArray(obj.pairPoses) ? obj.pairPoses : defPairPoses);
         base.effects = {
             occlude: inEff.occlude !== false,
             shake: inEff.shake !== false,
@@ -235,7 +334,7 @@ export function parseHudHomeMapConfig(raw) {
         base.rooms = obj.rooms.filter(r => r && r.name).map((r, i) => {
             const def = base.rooms.find(d => d.id === r.id) || {};
             const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
-            return {
+            const room = {
                 id: String(r.id || def.id || `room_${i + 1}`),
                 name: String(r.name).slice(0, 16),
                 x: num(r.x, def.x ?? 12),
@@ -250,6 +349,9 @@ export function parseHudHomeMapConfig(raw) {
                 sound: String(r.sound != null ? r.sound : (def.sound || '')).slice(0, 30),
                 light: ['on', 'dim', 'off'].includes(String(r.light || '')) ? String(r.light) : 'on',
             };
+            room.ntrPoints = parseRoomPoints(r.ntrPoints, room, def, 'ntr');
+            room.bystanderPoints = parseRoomPoints(r.bystanderPoints, room, def, 'bystander');
+            return room;
         });
         if (!base.rooms.length) return cloneDefault();
         // 旧版自定义户型没有这些字段时不套用新默认（避免引用不存在的房间）
@@ -317,6 +419,11 @@ export function parseHudHomeMapConfig(raw) {
                 targets: targets.map(String).filter(Boolean).slice(0, 12),
                 text: String(o.text || d.text || o.note || '').slice(0, 240),
                 note: String(o.note || d.note || '').slice(0, 160),
+                // 相对房间的遮挡物矩形（0~1）；不填时由渲染器按 kind 给默认位置
+                rx: o.rx != null && Number.isFinite(Number(o.rx)) ? clampNum(o.rx, 0, 0, 0.9) : null,
+                ry: o.ry != null && Number.isFinite(Number(o.ry)) ? clampNum(o.ry, 0, 0, 0.9) : null,
+                rw: o.rw != null && Number.isFinite(Number(o.rw)) ? clampNum(o.rw, 0, 0.05, 1) : null,
+                rh: o.rh != null && Number.isFinite(Number(o.rh)) ? clampNum(o.rh, 0, 0.05, 1) : null,
             };
         }).slice(0, 40);
         return base;

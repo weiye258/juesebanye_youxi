@@ -329,6 +329,12 @@
 .yy-ntr-sstage-room.light-dim { background: linear-gradient(180deg, rgba(24, 26, 42, 0.92), rgba(10, 11, 18, 0.96)); }
 .yy-ntr-sstage-room.light-off { background: linear-gradient(180deg, rgba(8, 10, 20, 0.98), rgba(3, 4, 8, 1)); }
 .yy-ntr-sstage-actors { display: flex; align-items: flex-end; justify-content: center; gap: 12px; flex-wrap: wrap; }
+/* 双人姿势图（站贴 / 坐贴 / 躺贴……姿势表在户型图配置 pairPoses 里可扩展） */
+.yy-ntr-pairstage { max-width: 286px; margin: 0 auto 8px; padding: 5px 8px 6px; border-radius: 10px; border: 1px solid rgba(255, 150, 200, 0.28); background: linear-gradient(180deg, rgba(48, 28, 62, 0.6), rgba(18, 14, 28, 0.74)); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22); }
+.yy-ntr-pairstage-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.yy-ntr-pairstage-head b { font-size: 10.5px; color: #ffd6ea; font-weight: 700; }
+.yy-ntr-pairstage-head span { font-size: 9.5px; color: var(--yyntr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.yy-ntr-pair-svg { display: block; width: 100%; max-width: 260px; height: auto; aspect-ratio: 160 / 92; margin: 0 auto; }
 .yy-ntr-actor { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 118px; min-width: 0; }
 .yy-ntr-figure { position: relative; width: 72px; height: 98px; border-radius: 34px 34px 18px 18px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.24); background: linear-gradient(180deg, #4b5578 0%, #2c3249 56%, #1c2030 100%); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; align-items: center; padding-top: 12px; gap: 4px; }
 .yy-ntr-actor.is-player .yy-ntr-figure { border-color: rgba(125, 211, 252, 0.65); background: linear-gradient(180deg, #324b70 0%, #23324c 60%, #141d2e 100%); }
