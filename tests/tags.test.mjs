@@ -7,11 +7,13 @@ import {
 } from '../src/domains/tags.js';
 import { rt } from '../src/state/store.js';
 
-test('hasRawExecTags: 识别 [choices: / 【dice： 等指令标签，普通正文不误报', () => {
+test('hasRawExecTags: 识别 [choices: / 【dice： 以及未知名字的机器指令，普通正文不误报', () => {
     assert.equal(hasRawExecTags('一段普通叙事。'), false);
     assert.equal(hasRawExecTags('[choices: "A"|"B"]'), true);
     assert.equal(hasRawExecTags('【dice：1d20】'), true);
-    assert.equal(hasRawExecTags('文本 [not_a_tag: x]'), false);
+    // 未知标签名同样按机器指令形状识别（不靠别名表），普通中文方括号不误报
+    assert.equal(hasRawExecTags('文本 [not_a_tag: x]'), true);
+    assert.equal(hasRawExecTags('文本 [微笑] 和 [注：明天再来]'), false);
 });
 
 test('stripKnownTagsFallback: 去掉指令标签与 emote，压缩多余空行', () => {

@@ -6625,15 +6625,12 @@ const rulesets = require('./rulesets');
 const stateUtil = require('./state');
 const ntr = require('./ntr');
 
-// 模型偶尔会把标签写成全角符号（例如 [choices: "A"|"B"］、【dice：1d20】），
-// 或漏掉冒号直接写 [char who="…" mood="…"]；这里冒号改为可选（有冒号或空白分隔都认）。
-// 所以开括号兼容 [ 和【、冒号兼容 : 和 ：、闭括号兼容 ] ］ 和 】。标签名仍要求小写英文，不会误伤正文里的【注：…】。
-const TAG_RE = /[[【]\s*([a-z_]+)\s*(?:[:：]\s*|\s+)([^\]］】]*?)\s*[\]］】]/gi;
-// 模型常见的标签拼写漂移：把 [choices: …] 写成 [codes: …] / [options: …]
-const TAG_ALIASES = {
-    codes: 'choices', code: 'choices', choice: 'choices',
-    options: 'choices', option: 'choices', opts: 'choices',
-};
+// 模型不可能永远按格式写标签：全角标点、漏冒号、写错标签名、参数换行、写成 /widget_xxx……
+// 这里不再维护「别名表」（兼容 choices/codes 这种枚举毫无意义），而是按机器指令的形状兜底识别：
+// 小写英文指令头 + 冒号/等号/key=value/竖线选项，不论名字认不认识都从正文剥离；认识的交给执行器，不认识的静默丢弃。
+const TAG_RE = /[[【]\s*([a-z_][a-z0-9_-]*)\s*(?:[:：]\s*|\s+)([^\]］】]*?)\s*[\]］】]/gi;
+const BRACKET_BLOCK_RE = /[[【]([^\]】］]*?)[\]】］]/g;
+const DIRECTIVE_HEAD_RE = /^([a-z_][a-z0-9_-]*)\s*([\s\S]*)$/;
 const PLACEHOLDER_RE = /\[\[roll\s*[:：]\s*([^\]］]+)\s*[\]］]{2}/gi;
 const KNOWN_TAGS = new Set([
     'skill_check', 'dice', 'roll', 'sheet', 'inventory', 'state', 'reputation', 'party_change',
@@ -6645,20 +6642,79 @@ const KNOWN_TAGS = new Set([
     'ntr',
 ]);
 
-function canonicalTagName(name) {
-    const k = String(name || '').toLowerCase();
-    return TAG_ALIASES[k] || k;
+// 判断方括号里的内容是否像模型输出的机器指令（而不是正文里的 [微笑] / [注：…]）
+function isDirectiveLike(inner) {
+    const s = String(inner || '').trim();
+    const m = DIRECTIVE_HEAD_RE.exec(s);
+    if (!m) return false;
+    const rest = m[2];
+    if (!rest.trim()) return false;
+    // 冒号 / 等号开头（[whatever: …] / [foo=…]）
+    if (/^\s*[:：=]/.test(rest)) return true;
+    // key="value" / key=value（包括漏冒号的 [char who="…"]、跨行参数、[time advance=]）
+    if (/(?:^|\s)[a-z_][a-z0-9_-]*\s*=/.test(rest)) return true;
+    // 漏冒号的选项列表：[任意词 "A"|"B"] / [任意词 A|B]
+    const choices = choicesFromDirective(s);
+    return Array.isArray(choices) && choices.length >= 2;
 }
 
-// 模型把指令标签写残时（漏冒号、漏闭括号、写成 /widget_xxx 命令行）也不能让它露进正文/记录。
-function stripMalformedDirectives(text) {
-    const src = String(text || '');
-    if (!src) return '';
-    const names = Array.from(new Set([...KNOWN_TAGS, ...Object.keys(TAG_ALIASES)])).join('|');
-    const strayLine = new RegExp(`^[ \\t]*[[【]\\s*(?:${names})\\b[^\\n]*$`, 'gi');
-    return src
-        .replace(/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)[^\n]*$/gim, '')
-        .replace(strayLine, '')
+// 不依赖标签名，从「竖线分隔的选项负载」里提取选项（[choices: …] / [codes: …] / [随便写什么: …] 都行）
+function choicesFromDirective(inner) {
+    const s = String(inner || '').trim();
+    const m = DIRECTIVE_HEAD_RE.exec(s);
+    if (!m) return null;
+    const rest = m[2].trim();
+    if (!rest) return null;
+    const payload = rest.replace(/^[:：]\s*/, '').trim();
+    if (!payload || !/[|｜]/.test(payload)) return null;
+    if (/(?:^|\s)[a-z_][a-z0-9_-]*\s*=/.test(payload)) return null;
+    const parts = payload.split(/[|｜]/)
+        .map(x => String(x).trim()
+            .replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '')
+            .replace(/^\s*(?:\d+\s*[.、)）:：]|[-*•])\s*/, '')
+            .trim())
+        .filter(Boolean);
+    if (parts.length < 2) return null;
+    return parts.slice(0, 8);
+}
+
+function isParamContinuation(line) {
+    return /^[a-z_][a-z0-9_-]*\s*=/.test(String(line || '').trim()) || /^[\]】］]+$/.test(String(line || '').trim());
+}
+
+// 模型把指令标签写残时（漏冒号、漏闭括号、未知标签名、写成 /widget_xxx 命令行）也不能让它露进正文/记录。
+function stripMalformedDirectives(text, result) {
+    let rest = String(text || '');
+    if (!rest) return '';
+    // 行内机器指令 / 单独成行的命令（不要求认得出标签名）
+    rest = rest.replace(/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)[^\n]*$/gim, '');
+    rest = rest.replace(BRACKET_BLOCK_RE, (full, inner) => {
+        if (!isDirectiveLike(inner)) return full;
+        const choices = choicesFromDirective(inner);
+        if (choices && result && !(Array.isArray(result.choices) && result.choices.length)) {
+            result.choices = choices;
+            if (!result.tagsSeen.includes('choices')) result.tagsSeen.push('choices');
+        }
+        return '';
+    });
+    // 漏闭括号的残指令：丢掉指令起始行，并吞掉后面的 key="value" 参数续行，直到闭括号或正文恢复
+    const out = [];
+    let inUnclosed = false;
+    for (const line of rest.split('\n')) {
+        const trimmed = line.trim();
+        if (inUnclosed) {
+            if (!trimmed) { inUnclosed = false; out.push(line); continue; }
+            if (isParamContinuation(trimmed)) continue;
+            inUnclosed = false;
+        }
+        const open = /^\s*[[【]\s*([\s\S]*)$/.exec(line);
+        if (open && isDirectiveLike(open[1].replace(/[\]】］]\s*$/, ''))) {
+            if (!/[\]】］]/.test(line)) inUnclosed = true;
+            continue;
+        }
+        out.push(line);
+    }
+    return out.join('\n')
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
@@ -7438,7 +7494,7 @@ function processTurn(state, text, options = {}) {
     result.text = result.text.replace(/\[emote\s+([^\]]+)\]/gi, '[emote: $1]');
     const execCtx = { seed: options.seed == null ? null : Number(options.seed), cursor: Number(options.cursor) || 0 };
     result.text = result.text.replace(TAG_RE, (full, name, raw) => {
-        const tag = canonicalTagName(name);
+        const tag = String(name || '').toLowerCase();
         if (!KNOWN_TAGS.has(tag)) return full;
         result.tagsSeen.push(tag);
         try {
@@ -7452,8 +7508,8 @@ function processTurn(state, text, options = {}) {
 
     // 3. Clean up excessive whitespace left by removed tags.
     result.text = result.text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    // 3.1 模型写残的标签 / 命令行（漏冒号也已被 TAG_RE 正常解析；这里兜底清理未闭合或 /widget_xxx 形式）
-    result.text = stripMalformedDirectives(result.text);
+    // 3.1 模型写残的标签 / 未知标签 / 命令行（不依赖标签名，按指令形状兜底清理，并尽量把选项捞回来）
+    result.text = stripMalformedDirectives(result.text, result);
     // 3.5 还原台词行：普通聊天正文用干净格式（不带 [main]/[smug] 标签），
     // 同时另存一份标准标签源文本 stageText，专供全屏叙述界面分段与舞台表情使用。
     if (speakerLines.length) {

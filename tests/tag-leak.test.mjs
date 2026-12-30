@@ -17,12 +17,30 @@ function makeState() {
     return st;
 }
 
-test('[codes:…] 别名解析成 choices，并从正文里移除', () => {
+test('任意写错的选项标签名（不靠别名表）都按竖线选项解析并从正文移除', () => {
     const st = makeState();
     const res = tags.processTurn(st, '她把剪刀放下。\n[codes:"先把剪洞的位置和法子商量定"|"隔着门板听一眼客厅动静"]');
     assert.deepEqual(res.choices, ['先把剪洞的位置和法子商量定', '隔着门板听一眼客厅动静']);
     assert.equal(res.text, '她把剪刀放下。');
     assert.ok(!res.text.includes('codes'));
+
+    const st2 = makeState();
+    const res2 = tags.processTurn(st2, '她笑了。\n[quux:"甲选项"|"乙选项"]');
+    assert.deepEqual(res2.choices, ['甲选项', '乙选项']);
+    assert.equal(res2.text, '她笑了。');
+});
+
+test('未知指令标签、漏闭括号残指令与普通方括号互不干扰', () => {
+    const st = makeState();
+    const raw = `她把[微笑]挂在脸上，又说[注：明天再来]。
+[frobnicate who="刘成" mood="冷静"]
+[oops broken=
+foo="bar"]
+[unclosed who="林婉秋"
+mood="安静"
+正文最后一句。`;
+    const res = tags.processTurn(st, raw);
+    assert.equal(res.text, '她把[微笑]挂在脸上，又说[注：明天再来]。\n\n正文最后一句。');
 });
 
 test('漏冒号 + 多行参数的 [char who=…] 也能解析并清理', () => {
@@ -67,11 +85,14 @@ note=""]
     assert.deepEqual(res.choices, ['推开卧室门', '先回客厅']);
 });
 
-test('前端兜底同样清理 codes / 漏冒号标签 / slash widget，并能兜底提取选项', () => {
-    const raw = '正文行\n[codes:"A"|"B"]\n[char who="刘成" mood="平静"]\n/widget_risk value=84\n[time advance=]';
+test('前端兜底按指令形状清理（不靠别名表）并兜底提取选项', () => {
+    const raw = '正文行\n[codes:"A"|"B"]\n[chices:"甲"|"乙"]\n[char who="刘成" mood="平静"]\n[mystery foo="x"]\n/widget_risk value=84\n[time advance=]';
     const cleaned = stripKnownTagsFallback(raw);
     assert.equal(cleaned, '正文行');
     assert.equal(hasRawExecTags(raw), true);
     assert.deepEqual(extractFallbackChoices('[codes:"A"|"B"]'), ['A', 'B']);
     assert.deepEqual(extractFallbackChoices('[choices: "甲"|"乙"]'), ['甲', '乙']);
+    assert.deepEqual(extractFallbackChoices('[whatever "一"|"二"]'), ['一', '二']);
+    assert.equal(stripKnownTagsFallback('保留[微笑]和[注：说明]'), '保留[微笑]和[注：说明]');
+    assert.equal(hasRawExecTags('保留[微笑]和[注：说明]'), false);
 });

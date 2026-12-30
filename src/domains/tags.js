@@ -35,30 +35,96 @@ export function gmGroupNudge(who, st) {
 }
 
 
-export const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|codes|code|choice|options|option|opts|next|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest|ntr';
+export const KNOWN_EXEC_TAGS_SRC = 'skill_check|dice|roll|sheet|inventory|state|reputation|party_change|map_update|map_move|clock|choices|next|qte|session_end|bg|sfx|ambient|widget|whisper|notes|illustrate|html|interrupt|emote|combat|document|char|bond|presence|time|quest|ntr';
 // 冒号后可为空；模型漏写冒号（[char who="…"]）也识别为需要清理的指令标签
 export const RAW_EXEC_TAG_TEST = new RegExp(`[[【]\\s*(?:${KNOWN_EXEC_TAGS_SRC})\\s*(?:[:：]|\\s)`, 'i');
 export const RAW_EXEC_TAG_STRIP = new RegExp(`[[【]\\s*(?:${KNOWN_EXEC_TAGS_SRC})(?:\\s*(?:[:：]\\s*|\\s+))[^\\]］】]*[\\]］】]`, 'gi');
 
+// 不依赖标签名的机器指令兜底：小写英文指令头 + 冒号/等号/key=value/竖线选项。
+// 模型写错标签名（例如把 choices 写成 codes）、漏冒号、跨行参数或漏闭括号，都按「形状」清理，不做别名枚举。
+const BRACKET_BLOCK_RE = /[[【]([^\]】］]*?)[\]】］]/g;
+const DIRECTIVE_HEAD_RE = /^([a-z_][a-z0-9_-]*)\s*([\s\S]*)$/;
+
+function choicesFromDirective(inner) {
+    const m = DIRECTIVE_HEAD_RE.exec(String(inner || '').trim());
+    if (!m) return null;
+    const rest = m[2].trim();
+    if (!rest) return null;
+    const payload = rest.replace(/^[:：]\s*/, '').trim();
+    if (!payload || !/[|｜]/.test(payload) || /(?:^|\s)[a-z_][a-z0-9_-]*\s*=/.test(payload)) return null;
+    const parts = payload.split(/[|｜]/)
+        .map(x => String(x).trim().replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '').trim())
+        .filter(Boolean);
+    return parts.length >= 2 ? parts.slice(0, 8) : null;
+}
+
+function isDirectiveLike(inner) {
+    const m = DIRECTIVE_HEAD_RE.exec(String(inner || '').trim());
+    if (!m) return false;
+    const rest = m[2];
+    if (!rest.trim()) return false;
+    if (/^\s*[:：=]/.test(rest)) return true;
+    if (/(?:^|\s)[a-z_][a-z0-9_-]*\s*=/.test(rest)) return true;
+    const c = choicesFromDirective(inner);
+    return !!(c && c.length >= 2);
+}
+
+function stripMachineDirectives(text) {
+    let s = String(text || '');
+    if (!s) return '';
+    s = s.replace(/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)[^\n]*$/gim, '');
+    s = s.replace(BRACKET_BLOCK_RE, (full, inner) => (isDirectiveLike(inner) ? '' : full));
+    const out = [];
+    let inUnclosed = false;
+    for (const line of s.split('\n')) {
+        const trimmed = line.trim();
+        if (inUnclosed) {
+            if (!trimmed) { inUnclosed = false; out.push(line); continue; }
+            if (/^[a-z_][a-z0-9_-]*\s*=/.test(trimmed) || /^[\]】］]+$/.test(trimmed)) continue;
+            inUnclosed = false;
+        }
+        const open = /^\s*[[【]\s*([\s\S]*)$/.exec(line);
+        if (open && isDirectiveLike(open[1].replace(/[\]】］]\s*$/, ''))) {
+            if (!/[\]】］]/.test(line)) inUnclosed = true;
+            continue;
+        }
+        out.push(line);
+    }
+    return out.join('\n');
+}
+
 // 引擎解析失败时的兜底：至少把指令标签从可见正文里去掉，避免原始 [choices] / [codes] / [char who=…] 或 /widget_xxx 直接露在故事里
 export function stripKnownTagsFallback(text) {
-    const strayLine = new RegExp(`^[ \\t]*[[【]\\s*(?:${KNOWN_EXEC_TAGS_SRC})\\b[^\\n]*$`, 'gi');
-    return String(text || '')
-        .replace(RAW_EXEC_TAG_STRIP, '')
-        .replace(/\[emote\s+([^\]]+)\]/gi, '')
-        .replace(/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)[^\n]*$/gim, '')
-        .replace(strayLine, '')
+    return stripMachineDirectives(String(text || '').replace(RAW_EXEC_TAG_STRIP, '').replace(/\[emote\s+([^\]]+)\]/gi, ''))
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
 
 export function hasRawExecTags(text) {
-    return RAW_EXEC_TAG_TEST.test(String(text || ''));
+    const src = String(text || '');
+    if (!src) return false;
+    if (RAW_EXEC_TAG_TEST.test(src)) return true;
+    if (/^[ \t]*\/widget(?:_[A-Za-z0-9_-]+|\s+)/im.test(src)) return true;
+    BRACKET_BLOCK_RE.lastIndex = 0;
+    let m;
+    while ((m = BRACKET_BLOCK_RE.exec(src)) !== null) {
+        if (isDirectiveLike(m[1])) return true;
+    }
+    // 漏闭括号的残指令
+    return src.split(/\r?\n/).some(line => {
+        const open = /^\s*[[【]\s*([\s\S]*)$/.exec(line);
+        return !!(open && isDirectiveLike(open[1].replace(/[\]】］]\s*$/, '')));
+    });
 }
 
 export function extractFallbackChoices(text) {
-    const m = /[[【](?:choices|codes?|choice|options?|opts)\s*(?:[:：]\s*|\s+)([^\]］】]*)[\]］】]/i.exec(String(text || ''));
-    if (!m) return [];
-    return m[1].split(/[|｜]/).map(s => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()).filter(Boolean).slice(0, 8);
+    const src = String(text || '');
+    BRACKET_BLOCK_RE.lastIndex = 0;
+    let m;
+    while ((m = BRACKET_BLOCK_RE.exec(src)) !== null) {
+        const choices = choicesFromDirective(m[1]);
+        if (choices) return choices;
+    }
+    return [];
 }
