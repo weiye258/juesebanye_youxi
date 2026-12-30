@@ -117,49 +117,62 @@ export function renderHudHomeMap(state, settings, widget) {
     for (const item of activePeekItems) activeByToRoom.set(item.toRoom.id, item);
     const occFor = id => (occMap.get(id) || []).filter(o => !watcherNames.has(String(o.name)));
 
-    // ── 只展示「上下文出现过的房间」──────────────────────────────────────────
+    // ── 可见房间：当前房 + 主要角色所在房，最多 maxRooms 间（默认 2）；都同屋时只展示 1 间 ──
     const chatMessages = readChatMessages();
     const recentCount = Math.max(1, Number(cfg.visibility && cfg.visibility.recentMessages) || 8);
     const recentChat = chatMessages.slice(-recentCount).join('\n');
-    const contextText = [
-        state && state.mapCaption, state && state.stageBeat,
-        live && live.contextText, live && live.narration,
-        recentChat,
-    ].filter(Boolean).join('\n');
-    const charNames = new Set();
-    for (const c of ((state && state.hud && state.hud.chars) || [])) if (c && c.name) charNames.add(String(c.name).trim().toLowerCase());
-    for (const n of ((state && state.world && state.world.npcs) || [])) if (n && n.name) charNames.add(String(n.name).trim().toLowerCase());
-    if (state && state.playerName) charNames.add(String(state.playerName).trim().toLowerCase());
-    charNames.add('你');
 
     const vis = cfg.visibility || {};
+    const maxRooms = Math.max(1, Math.min(6, Math.floor(Number(vis.maxRooms) || 2)));
     const visibleIds = new Set();
+    let compacted = false;
     if (vis.mode === 'all') {
         for (const r of cfg.rooms) visibleIds.add(r.id);
     } else {
-        if (vis.includeCurrent !== false && currentRoom) visibleIds.add(currentRoom.id);
+        const addVisible = id => {
+            if (!id || visibleIds.has(id) || visibleIds.size >= maxRooms) return;
+            if (cfg.rooms.some(r => r.id === id)) visibleIds.add(id);
+        };
+        // 1) 当前所在房间最优先
+        if (vis.includeCurrent !== false && currentRoom) addVisible(currentRoom.id);
+        // 2) 主要角色所在的房间（按户型顺序补入；远处背景 NPC 不把地图拉远）
         if (vis.includeOccupants !== false) {
-            // 只因为「主角/在场主要角色」展开房间；远处背景 NPC（如楼下夜市的刘婶小赵）不把地图拉远
-            for (const [rid, list] of occMap.entries()) {
-                if (Array.isArray(list) && list.some(o => o && o.main)) visibleIds.add(rid);
+            for (const r of cfg.rooms) {
+                const list = occMap.get(r.id);
+                if (Array.isArray(list) && list.some(o => o && o.main)) addVisible(r.id);
             }
         }
-        if (vis.includeMoves !== false) {
+        // 3) 本回合有移动路径 / 正在发生的窥视，在名额内补入
+        if (visibleIds.size < maxRooms && vis.includeMoves !== false) {
             for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
                 if (!m) continue;
-                for (const key of ['fromRoom', 'toRoom']) if (m[key] && cfg.rooms.some(r => r.id === m[key])) visibleIds.add(m[key]);
+                for (const key of ['fromRoom', 'toRoom']) if (m[key]) addVisible(m[key]);
             }
         }
-        if (vis.includePeeps !== false) {
-            for (const p of (cfg.peepPoints || [])) {
+        if (visibleIds.size < maxRooms && vis.includePeeps !== false) {
+            const orderedPeeps = [...(cfg.peepPoints || [])].sort((a, b) => Number(activePeepIds.has(b.id)) - Number(activePeepIds.has(a.id)));
+            for (const p of orderedPeeps) {
                 if (peekList.some(a => a && a.peepId === p.id) || activePeepIds.has(p.id)) {
-                    if (cfg.rooms.some(r => r.id === p.from)) visibleIds.add(p.from);
-                    if (cfg.rooms.some(r => r.id === p.to)) visibleIds.add(p.to);
+                    addVisible(p.from);
+                    addVisible(p.to);
                 }
             }
         }
-        if (contextText) {
-            for (const r of cfg.rooms) if (mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
+        // 4) 正文仅提到房间名不再默认把房间拉出来（避免旁白提到「楼下夜市」就多一间）
+        if (visibleIds.size < maxRooms && vis.includeMentions === true) {
+            const contextText = [
+                state && state.mapCaption, state && state.stageBeat,
+                live && live.contextText, live && live.narration,
+                recentChat,
+            ].filter(Boolean).join('\n');
+            const charNames = new Set();
+            for (const c of ((state && state.hud && state.hud.chars) || [])) if (c && c.name) charNames.add(String(c.name).trim().toLowerCase());
+            for (const n of ((state && state.world && state.world.npcs) || [])) if (n && n.name) charNames.add(String(n.name).trim().toLowerCase());
+            if (state && state.playerName) charNames.add(String(state.playerName).trim().toLowerCase());
+            charNames.add('你');
+            if (contextText) {
+                for (const r of cfg.rooms) if (!visibleIds.has(r.id) && visibleIds.size < maxRooms && mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
+            }
         }
         // 没开局 / 空上下文时仍给出整张预览，避免地图空白
         if (!visibleIds.size) for (const r of cfg.rooms) visibleIds.add(r.id);
@@ -167,15 +180,60 @@ export function renderHudHomeMap(state, settings, widget) {
     for (const id of Array.from(visibleIds)) if (!cfg.rooms.some(r => r.id === id)) visibleIds.delete(id);
     if (!visibleIds.size) for (const r of cfg.rooms) visibleIds.add(r.id);
     const visibleRooms = cfg.rooms.filter(r => visibleIds.has(r.id));
-    const minX = Math.min(...visibleRooms.map(r => Number(r.x) || 0));
-    const minY = Math.min(...visibleRooms.map(r => Number(r.y) || 0));
-    const maxX = Math.max(...visibleRooms.map(r => Number(r.x) + Number(r.w)));
-    const maxY = Math.max(...visibleRooms.map(r => Number(r.y) + Number(r.h)));
+    // 两间房若原本相距很远或上下相隔，横向紧凑贴合，避免中间出现大片空白
+    let displayRooms = visibleRooms;
+    if (vis.mode !== 'all' && vis.compact !== false && visibleRooms.length === 2) {
+        const sorted = [...visibleRooms].sort((a, b) => (Number(a.x) - Number(b.x)) || (Number(a.y) - Number(b.y)));
+        const [a, b] = sorted;
+        const tightRow = Math.abs((Number(a.y) || 0) - (Number(b.y) || 0)) <= 8
+            && (Number(b.x) || 0) >= (Number(a.x) || 0) + (Number(a.w) || 0) - 4
+            && (Number(b.x) || 0) - ((Number(a.x) || 0) + (Number(a.w) || 0)) <= 24;
+        if (!tightRow) {
+            const H = Math.max(a.h, b.h);
+            const gap = 10;
+            displayRooms = [
+                { ...a, x: 0, y: (H - a.h) / 2 },
+                { ...b, x: a.w + gap, y: (H - b.h) / 2 },
+            ];
+            compacted = true;
+        }
+    }
+    const originalById = new Map(cfg.rooms.map(r => [r.id, r]));
+    const displayById = new Map(displayRooms.map(r => [r.id, r]));
+    const remapPeepPoint = p => {
+        if (!compacted) return p;
+        const origFrom = originalById.get(p.from), origTo = originalById.get(p.to);
+        const nf = displayById.get(p.from), nt = displayById.get(p.to);
+        if (!origFrom || !nf) return null;
+        const x0 = Number(p.x), y0 = Number(p.y);
+        const inside = r => !!r && x0 >= r.x - 3 && x0 <= r.x + r.w + 3 && y0 >= r.y - 3 && y0 <= r.y + r.h + 3;
+        if (!inside(origFrom) && origTo && nt && inside(origTo)) {
+            return { ...p, x: nt.x + ((x0 - origTo.x) / (origTo.w || 1)) * nt.w, y: nt.y + ((y0 - origTo.y) / (origTo.h || 1)) * nt.h };
+        }
+        if (!inside(origFrom) && origTo && nt) {
+            const ox1 = origFrom.x + origFrom.w / 2, oy1 = origFrom.y + origFrom.h / 2;
+            const ox2 = origTo.x + origTo.w / 2, oy2 = origTo.y + origTo.h / 2;
+            const nx1 = nf.x + nf.w / 2, ny1 = nf.y + nf.h / 2;
+            const nx2 = nt.x + nt.w / 2, ny2 = nt.y + nt.h / 2;
+            const dx = ox2 - ox1, dy = oy2 - oy1, len2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((x0 - ox1) * dx + (y0 - oy1) * dy) / len2));
+            return { ...p, x: nx1 + (nx2 - nx1) * t, y: ny1 + (ny2 - ny1) * t };
+        }
+        return { ...p, x: nf.x + ((x0 - origFrom.x) / (origFrom.w || 1)) * nf.w, y: nf.y + ((y0 - origFrom.y) / (origFrom.h || 1)) * nf.h };
+    };
+    const displayCfg = compacted ? { ...cfg, rooms: displayRooms, peepPoints: (cfg.peepPoints || []).map(remapPeepPoint).filter(Boolean) } : cfg;
+    const displayPeekItems = compacted
+        ? activePeekItems.map(item => ({ ...item, p: remapPeepPoint(item.p) || item.p, fromRoom: displayById.get(item.fromRoom.id) || item.fromRoom, toRoom: displayById.get(item.toRoom.id) || item.toRoom }))
+        : activePeekItems;
+    const minX = Math.min(...displayRooms.map(r => Number(r.x) || 0));
+    const minY = Math.min(...displayRooms.map(r => Number(r.y) || 0));
+    const maxX = Math.max(...displayRooms.map(r => Number(r.x) + Number(r.w)));
+    const maxY = Math.max(...displayRooms.map(r => Number(r.y) + Number(r.h)));
     const contentW = Math.max(20, maxX - minX);
     const contentH = Math.max(20, maxY - minY);
     const pad = 12;
-    const vbW = Math.max(268, Math.round(contentW + pad * 2));
-    const vbH = Math.max(176, Math.round(contentH + pad * 2));
+    const vbW = Math.max(232, Math.round(contentW + pad * 2));
+    const vbH = Math.max(162, Math.round(contentH + pad * 2));
     const offX = pad + Math.max(0, (vbW - contentW - pad * 2) / 2) - minX;
     const offY = pad + Math.max(0, (vbH - contentH - pad * 2) / 2) - minY;
 
@@ -195,7 +253,7 @@ export function renderHudHomeMap(state, settings, widget) {
     const explicitPairPose = state && (state.pairPose || (state.active && state.active.pairPose));
     const hasExplicitPose = !!explicitPairPose && (cfg.pairPoses || []).some(p => p.id === explicitPairPose);
 
-    const roomsHtml = visibleRooms.map(room => {
+    const roomsHtml = displayRooms.map(room => {
         const isCurrent = !!(currentRoom && currentRoom.id === room.id);
         const occ = occFor(room.id);
         const view = roomView(room, isCurrent, occ, hh);
@@ -258,15 +316,14 @@ export function renderHudHomeMap(state, settings, widget) {
     const TOP = 70;
     const BOTTOM = 28;
     const totalH = vbH + TOP + BOTTOM;
-    const doorsHtml = doorsSvg(visibleIds, cfg);
-    const peeksHtml = (cfg.peepPoints || []).filter(p => Number(p.x) > 0 && Number(p.y) > 0 && visibleIds.has(p.from) && visibleIds.has(p.to) && !activePeepIds.has(p.id)).map(p => {
-        const from = cfg.rooms.find(r => r.id === p.from);
-        const to = cfg.rooms.find(r => r.id === p.to);
+    const doorsHtml = doorsSvg(visibleIds, displayCfg, compacted ? { rooms: displayRooms, origRooms: cfg.rooms } : undefined);
+    const peeksHtml = (displayCfg.peepPoints || []).filter(p => Number(p.x) > 0 && Number(p.y) > 0 && visibleIds.has(p.from) && visibleIds.has(p.to) && !activePeepIds.has(p.id)).map(p => {
+        const from = displayById.get(p.from), to = displayById.get(p.to);
         const title = `👁 窥视点 · ${p.name}：${from ? from.name : p.from} → ${to ? to.name : p.to}（${viewLabel(p.level)}）${p.visible ? '｜' + p.visible : ''}`;
         return `<g class="mari-hm-peep" data-hm-peep="${esc(p.id)}"><circle cx="${Number(p.x)}" cy="${Number(p.y)}" r="3.8" fill="rgba(255,138,181,.12)" stroke="rgba(255,170,205,.48)" stroke-width="0.55"/><text x="${Number(p.x)}" y="${Number(p.y) + 1.5}" text-anchor="middle" font-size="4.8" fill="rgba(255,208,229,.8)">◉</text><title>${esc(title)}</title></g>`;
     }).join('');
-    const stageFxHtml = activePeekItems.map(item => stagePeepFxSvg(item, cfg, state, eff)).join('');
-    const firstPeek = activePeekItems[0] || null;
+    const stageFxHtml = displayPeekItems.map(item => stagePeepFxSvg(item, displayCfg, state, eff)).join('');
+    const firstPeek = displayPeekItems[0] || null;
     const alertText = firstPeek
         ? `⚠ ${riskVal != null && riskAlert ? `${risk.label} ${riskVal} · ` : ''}${firstPeek.whoNames} 贴在${firstPeek.fromRoom ? firstPeek.fromRoom.name : ''}·${firstPeek.p.name}偷看！`
         : (riskVal != null && riskAlert ? `⚠ ${risk.label} ${riskVal} / ${risk.max} · 气氛紧张` : `🕯 ${curText} · 暂时风平浪静`);

@@ -75,9 +75,11 @@ function doorAnchorOnRoom(room, other) {
 
 // 门：按相邻房间的共享边界画在墙上（开 / 虚掩 / 半开 / 关 / 锁 有不同颜色和门扇）
 // 只要门的一侧房间在当前上下文里可见，就把门画在可见房间的墙上，被隐藏房间那一侧也看得出「这里有一扇门」。
-export function doorsSvg(visibleRoomIds, cfg) {
-    const rooms = cfg.rooms || [];
+export function doorsSvg(visibleRoomIds, cfg, opts = {}) {
+    const rooms = opts.rooms || cfg.rooms || [];
     const byId = new Map(rooms.map(r => [r.id, r]));
+    const origById = new Map((opts.origRooms || cfg.rooms || []).map(r => [r.id, r]));
+    const compacted = !!opts.origRooms;
     const out = [];
     for (const d of (cfg.doors || [])) {
         if (!d) continue;
@@ -85,7 +87,28 @@ export function doorsSvg(visibleRoomIds, cfg) {
         if (!a || !b) continue;
         const visA = visibleRoomIds.has(d.a), visB = visibleRoomIds.has(d.b);
         if (!visA && !visB) continue;
-        const pos = visA && visB ? doorAnchor(a, b) : (visA ? doorAnchorOnRoom(a, b) : doorAnchorOnRoom(b, a));
+        let pos;
+        if (visA && visB) {
+            pos = doorAnchor(a, b);
+        } else if (compacted) {
+            // 紧凑排版后可见房间已移位；通往隐藏房间的门按原来两间房的相对方向画在可见房间当前墙上
+            const visId = visA ? d.a : d.b, hidId = visA ? d.b : d.a;
+            const ori = origById.get(visId), hid = origById.get(hidId);
+            const cur = visA ? a : b;
+            if (ori && hid) {
+                const dx = (hid.x + hid.w / 2) - (ori.x + ori.w / 2);
+                const dy = (hid.y + hid.h / 2) - (ori.y + ori.h / 2);
+                if (Math.abs(dx) >= Math.abs(dy)) {
+                    pos = { x: dx >= 0 ? cur.x + cur.w : cur.x, y: Math.max(cur.y + 8, Math.min(cur.y + cur.h - 8, cur.y + cur.h / 2)), horiz: false };
+                } else {
+                    pos = { x: Math.max(cur.x + 8, Math.min(cur.x + cur.w - 8, cur.x + cur.w / 2)), y: dy >= 0 ? cur.y + cur.h : cur.y, horiz: true };
+                }
+            } else {
+                pos = visA ? doorAnchorOnRoom(a, b) : doorAnchorOnRoom(b, a);
+            }
+        } else {
+            pos = visA ? doorAnchorOnRoom(a, b) : doorAnchorOnRoom(b, a);
+        }
         const state = String(d.state || 'closed');
         const color = state === 'open' ? '#8fe6c2' : state === 'ajar' ? '#ffd166' : state === 'half' ? '#ffb15c' : state === 'locked' ? '#ff5c80' : '#ff9dbd';
         const g = [];

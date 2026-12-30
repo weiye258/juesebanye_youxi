@@ -59,6 +59,9 @@ export const DEFAULT_HUD_HOME_MAP = {
     // 窥视点两端 / 最近 N 条聊天消息里提到的房间。切到 all 才展示整张户型图。
     visibility: {
         mode: 'context',          // context | all
+        maxRooms: 2,              // 上下文模式最多展示几个房间（默认 2；角色都同屋时只展示 1 间并铺满）
+        compact: true,            // 多间可见但原本相距很远时，横向紧凑贴合铺满画布
+        includeMentions: false,   // 是否因为最近正文提到房间名就额外展示（默认关，避免旁白提到的远处地点把地图拉散）
         recentMessages: 8,        // 扫描最近几条聊天消息里的房间名 / 关键词
         includeCurrent: true,
         includeOccupants: true,
@@ -424,6 +427,9 @@ export function parseHudHomeMapConfig(raw) {
         const inVis = obj.visibility && typeof obj.visibility === 'object' ? obj.visibility : {};
         base.visibility = {
             mode: String(inVis.mode || defVis.mode) === 'all' ? 'all' : 'context',
+            maxRooms: Math.round(clampNum(inVis.maxRooms, defVis.maxRooms, 1, 6)),
+            compact: inVis.compact !== false,
+            includeMentions: inVis.includeMentions === true,
             recentMessages: Math.round(clampNum(inVis.recentMessages, defVis.recentMessages, 1, 40)),
             includeCurrent: inVis.includeCurrent !== false,
             includeOccupants: inVis.includeOccupants !== false,

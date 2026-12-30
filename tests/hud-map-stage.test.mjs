@@ -185,6 +185,82 @@ test('只有主角所在 / 上下文提到的房间才显示，远处背景 NPC 
     clearMapLive();
 });
 
+test('可见房间最多两间、同屋只展示一间并紧凑铺满（旁白提到楼下夜市也不拉出）', () => {
+    clearMapLive();
+    const raw = {
+        title: '半景大宅',
+        rooms: [
+            { id: 'living', name: '客厅' }, { id: 'dining', name: '餐厅' }, { id: 'kitchen', name: '厨房' },
+            { id: 'master', name: '主卧' }, { id: 'mine', name: '峰儿房间' },
+            { id: 'master_bath', name: '主卫' }, { id: 'guest_bath', name: '客卫' }, { id: 'guest', name: '客房' },
+            { id: 'study', name: '书房' }, { id: 'market', name: '楼下夜市' }, { id: 'tree', name: '楼下老槐树' },
+        ],
+        doors: [{ id: 'd1', a: 'kitchen', b: 'living', state: 'open' }],
+        peepPoints: [],
+    };
+    const state = kitchenState({
+        active: { location: '厨房', gameTime: { hour: 20, minute: 0 } },
+        hud: {
+            chars: [
+                { name: '王秀兰', location: '厨房' }, { name: '峰儿', location: '厨房' }, { name: '王建国', location: '厨房' },
+            ],
+            widgets: [{ id: 'hm1', type: 'homemap', homeMapConfig: JSON.stringify(raw) }],
+        },
+    });
+    setMapLive('map-stage-test', {
+        narration: '厨房里锅还在咕嘟响，楼下的夜市正热闹，客厅的电视没关。',
+        contextText: '厨房 客厅 楼下夜市',
+        speeches: { '王秀兰': '小点声。' },
+    });
+    const html = renderHudHomeMap(state, {}, state.hud.widgets[0]);
+    assert.equal((html.match(/data-hm-room=/g) || []).length, 1, '三人都只在厨房，只展示厨房一间');
+    assert.ok(html.includes('data-hm-room="kitchen"'));
+    assert.ok(!html.includes('data-hm-room="market"'), '旁白提到楼下夜市也不展示');
+    assert.ok(!html.includes('data-hm-room="tree"'), '旁白提到楼下老槐树也不展示');
+    assert.ok(!html.includes('data-hm-room="living"'), '客厅没人不在当前房，不因正文提到而展示');
+    // 单间铺满：viewBox 仅包住这一间标准房（198×135 + 边距），不留远处空档
+    assert.match(html, /viewBox="0 0 232 260"/);
+    clearMapLive();
+});
+
+test('主要角色分处两间远房时只展示这两间并横向紧凑贴合，不留大片空白', () => {
+    clearMapLive();
+    const raw = {
+        title: '半景大宅',
+        rooms: [
+            { id: 'living', name: '客厅' }, { id: 'dining', name: '餐厅' }, { id: 'kitchen', name: '厨房' },
+            { id: 'master', name: '主卧' }, { id: 'mine', name: '峰儿房间' },
+            { id: 'master_bath', name: '主卫' }, { id: 'guest_bath', name: '客卫' }, { id: 'guest', name: '客房' },
+            { id: 'study', name: '书房' }, { id: 'market', name: '楼下夜市' }, { id: 'tree', name: '楼下老槐树' },
+        ],
+        doors: [{ id: 'd1', a: 'kitchen', b: 'master', state: 'closed' }],
+        peepPoints: [],
+    };
+    const state = kitchenState({
+        active: { location: '厨房', gameTime: { hour: 21, minute: 0 } },
+        hud: {
+            chars: [
+                { name: '王秀兰', location: '主卧' }, { name: '峰儿', location: '厨房' }, { name: '王建国', location: '厨房' },
+            ],
+            widgets: [{ id: 'hm1', type: 'homemap', homeMapConfig: JSON.stringify(raw) }],
+        },
+    });
+    setMapLive('map-stage-test', { narration: '楼下夜市传来叫卖声。', contextText: '厨房 主卧 楼下夜市' });
+    const html = renderHudHomeMap(state, {}, state.hud.widgets[0]);
+    assert.equal((html.match(/data-hm-room=/g) || []).length, 2, '只展示厨房和主卧');
+    assert.ok(html.includes('data-hm-room="kitchen"') && html.includes('data-hm-room="master"'));
+    assert.ok(!html.includes('data-hm-room="market"') && !html.includes('data-hm-room="living"'));
+    // 两间标准房横向紧凑：内容宽 198+10+198=406，加 24 边距 = 430
+    assert.match(html, /viewBox="0 0 430 260"/);
+    const bases = [...html.matchAll(/<rect class="mari-hm-room-base" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+        .map(m => ({ x: Number(m[1]), y: Number(m[2]), w: Number(m[3]) })).sort((a, b) => a.x - b.x);
+    assert.equal(bases.length, 2);
+    assert.ok(Math.abs(bases[0].y - bases[1].y) < 1, '两间房对齐同一行');
+    const gap = bases[1].x - (bases[0].x + bases[0].w);
+    assert.ok(gap >= 0 && gap <= 14, `两间房紧贴（间隙 ${gap}），没有原户型的远距离空档`);
+    clearMapLive();
+});
+
 test('玩家角色档案不重复画成「你 + 峰儿」两个人', () => {
     clearMapLive();
     const state = kitchenState({ playerName: '峰儿' });
