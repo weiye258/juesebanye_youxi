@@ -225,9 +225,10 @@ export function renderHudHomeMap(state, settings, widget) {
         const occSvg = blurByOccluder && occSvgRaw ? `<g filter="url(#hm-blur)" opacity=".9">${occSvgRaw}</g>` : occSvgRaw;
         const pointsSvg = roomPointsSvg(room);
         const occFrontSvg = eff.occlude ? occludersSvg(room, cfg.occluders) : '';
+        // 家具/遮挡都画在角色小人下面，避免沙发前座、厨房台面之类把角色整个人盖住
         const layersSvg = eff.occlude
-            ? `${layers.back}${pointsSvg}${occFrontSvg}${occSvg}${layers.front}`
-            : `${layers.back}${pointsSvg}${layers.front}${occSvg}`;
+            ? `${layers.back}${layers.front}${pointsSvg}${occFrontSvg}${occSvg}`
+            : `${layers.back}${layers.front}${pointsSvg}${occSvg}`;
         return `<g class="mari-hm-room view-${esc(view)}${isCurrent ? ' current' : ''}" data-hm-room="${esc(room.id)}"${cfg.storyInject.enabled ? ' data-mari-hm-room="' + esc(room.id) + '" style="cursor:pointer"' : ''}>
             <title>${esc(room.name)}（${esc(viewLabel(view))}）${room.peek ? `：${esc(room.peek)}` : ''}${esc(occText)}${esc(soundText)}${cfg.storyInject.enabled ? ' · 点击可在这里插入剧情' : ''}</title>
             <rect class="mari-hm-room-base" x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/>

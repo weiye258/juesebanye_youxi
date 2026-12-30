@@ -88,6 +88,15 @@ test('只展示上下文里出现的房间，门也只在可见房间附近出�
     assert.ok(occGroup.includes('<line'), '遮挡物改为小竖线');
     assert.ok(!occGroup.includes('<rect'), '遮挡物不再铺大矩形家具');
     assert.ok(!occGroup.includes('遮挡</text>'), '不再画会压住角色的文字标签');
+    assert.ok(html.indexOf('hm-occluder-line') < html.indexOf('hm-occ '), '遮挡线画在角色下面');
+    assert.ok((html.match(/class="hm-occ /g) || []).length >= 2, '厨房角色小人正常渲染');
+    const kStart = html.indexOf('data-hm-room="kitchen"');
+    const kEnd = html.indexOf('data-hm-room=', kStart + 1);
+    const kitchenSvg = kStart >= 0 ? html.slice(kStart, kEnd > kStart ? kEnd : html.length) : '';
+    const frontFurnitureIdx = kitchenSvg.indexOf('rgba(42,32,26');
+    const kitchenOccIdx = kitchenSvg.indexOf('hm-occ ');
+    assert.ok(frontFurnitureIdx >= 0 && kitchenOccIdx >= 0, '厨房前景家具和角色都存在');
+    assert.ok(frontFurnitureIdx < kitchenOccIdx, '房间前景家具也在角色下面');
     assert.ok(!/NaN|undefined/.test(html));
     clearMapLive();
 });
