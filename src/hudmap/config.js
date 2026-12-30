@@ -323,19 +323,15 @@ export const clampNum = (v, d, min, max) => {
 // 宽/高/坐标的兜底数字（parseHudHomeMapConfig 的 rooms 与 peepPoints 都要用，不能只定义在 rooms.map 里）
 // 自定义 / 测试户型 JSON 里如果房间没写坐标，不能全部叠在 (12,14)：
 // 全部没写时按「客厅居中、其他房间环绕」的网格自动排一张紧凑户型图；只少部分没写时把缺的放到不重叠的空位。
-function layoutCustomRooms(rawRooms, defRooms) {
+function layoutCustomRooms(rawRooms, _defRooms) {
     const out = new Map();
     const rooms = (rawRooms || []).filter(r => r && r.name);
     const hasBox = r => ['x', 'y', 'w', 'h'].every(k => r[k] != null && Number.isFinite(Number(r[k])));
     const missing = rooms.filter(r => !hasBox(r));
     if (!missing.length) return out;
-    const defFor = r => (defRooms || []).find(d => d.id === r.id) || {};
-    const boxFor = r => {
-        const def = defFor(r);
-        const scene = String(r.scene || def.scene || r.id || '');
-        const portrait = /kitchen|bath|toilet|dining|entry|卫|厨|餐厅|玄关/.test(scene + String(r.name || ''));
-        return { w: portrait ? 74 : 98, h: portrait ? 88 : 68 };
-    };
+    // 统一房型：自定义户型缺坐标时也按 22×15 格（198×135）标准房间排布，不再缩成小格子
+    // 统一房型：自定义户型缺坐标时也按 22×15 格（198×135）标准房间排布，不再缩成小格子
+    const boxFor = () => ({ w: STD_W, h: STD_H });
     if (missing.length >= rooms.length * 0.5) {
         const hub = rooms.find(r => /客厅|living/i.test(`${r.id || ''} ${r.name || ''}`)) || rooms[0];
         const ringSlots = [];
@@ -345,11 +341,13 @@ function layoutCustomRooms(rawRooms, defRooms) {
         }
         const ordered = [hub, ...rooms.filter(r => r !== hub)];
         const sameRowTop = new Map();
+        const colStep = STD_W;
+        const rowStep = STD_H + STD_CORRIDOR + 6;
         ordered.forEach((r, i) => {
             const [col, row] = ringSlots[i] || [i % 3, Math.floor(i / 3)];
             const sz = boxFor(r);
-            const x = 16 + col * 110;
-            const y = 16 + row * 98;
+            const x = 16 + col * colStep;
+            const y = 16 + row * rowStep;
             // 同一行按最高房间对齐，保证墙与门能接上
             sameRowTop.set(row, Math.max(sameRowTop.get(row) || 0, y + sz.h));
             out.set(r, { x, y, w: sz.w, h: sz.h, row, bottom: y + sz.h });
@@ -366,9 +364,9 @@ function layoutCustomRooms(rawRooms, defRooms) {
     let rowY = maxBottom + 24;
     for (const r of missing) {
         const sz = boxFor(r);
-        if (cursorX + sz.w > 16 + 3 * 110) { cursorX = 16; rowY += 98; }
+        if (cursorX + sz.w > 16 + 3 * STD_W) { cursorX = 16; rowY += STD_H + STD_CORRIDOR + 6; }
         out.set(r, { x: cursorX, y: rowY, w: sz.w, h: sz.h });
-        cursorX += 110;
+        cursorX += STD_W;
     }
     return out;
 }
