@@ -108,7 +108,7 @@ if [ -f "$ST/config.yaml" ] && ! grep -Eq "^[[:space:]]*enableServerPlugins:[[:s
   echo "⚠️ 提示：酒馆 config.yaml 里 enableServerPlugins 未开启。开启为 true 并重启酒馆后，3D 资源服务才会随酒馆自动启动。"
 fi
 
-echo "安装完成！若本次新增了「yanyuantai-3d-res」服务端插件，请先重启一次 SillyTavern 让它加载。"
+echo "安装完成！⚠️ 每次更新后都必须先彻底停掉并重新启动 SillyTavern 进程（Ctrl+C 后重新运行启动命令），再刷新浏览器；只刷新页面不会加载新的服务端插件。"
 echo "手机资源包位置：把 yanyuantai-3d 文件夹（里面有 models/ 等）放到手机根目录（/sdcard/yanyuantai-3d 或 Termux ~/yanyuantai-3d）即可自动识别（旧名 house-state-3d 目录也兼容）。"
-echo "请手动刷新一次酒馆页面（若手机上有残留缓存或多账号，重启一次 SillyTavern 更稳妥）。"
+echo "若页面提示「前后端版本不一致」，说明酒馆进程还是旧版，请重启酒馆进程后再刷新页面。"
 echo "秘语 Hub 档案仍在浏览器 localStorage（yyhub_v1）里，不会因更新扩展而丢失。"

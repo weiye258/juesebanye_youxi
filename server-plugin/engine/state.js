@@ -197,19 +197,19 @@ function loadState(chatId) {
         const mig = migrations.migrateState(parsed.data);
         const raw = mig.state;
         const base = defaultState(chatId);
-        const merged = Object.assign(base, raw);
-        merged.world = Object.assign(base.world, raw.world || {});
-        merged.active = Object.assign(base.active, raw.active || {});
-        merged.active.map = Object.assign(base.active.map, (raw.active && raw.active.map) || {});
-        merged.active.gameTime = Object.assign(base.active.gameTime, (raw.active && raw.active.gameTime) || {});
-        merged.journal = Object.assign(base.journal, raw.journal || {});
+        const merged = Object.assign({}, base, raw);
+        merged.world = Object.assign({}, base.world, raw.world || {});
+        merged.active = Object.assign({}, base.active, raw.active || {});
+        merged.active.map = Object.assign({}, base.active.map || {}, (raw.active && raw.active.map) || {});
+        merged.active.gameTime = Object.assign({}, base.active.gameTime || {}, (raw.active && raw.active.gameTime) || {});
+        merged.journal = Object.assign({}, base.journal, raw.journal || {});
         if (!Array.isArray(merged.journal.quests)) merged.journal.quests = [];
         if (!Array.isArray(merged.journal.entries)) merged.journal.entries = [];
         if (!Array.isArray(merged.journal.playerNotes)) merged.journal.playerNotes = [];
         if (!Array.isArray(merged.journal.whispers)) merged.journal.whispers = [];
         merged.roster = Object.assign({}, base.roster, raw.roster || {});
         if (!Array.isArray(merged.roster.members)) merged.roster.members = [];
-        merged.hud = Object.assign(base.hud, raw.hud || {});
+        merged.hud = Object.assign({}, base.hud, raw.hud || {});
         merged.hud.trackers = Object.assign({}, (raw.hud && raw.hud.trackers) || {});
         if (!Array.isArray(merged.hud.chars)) merged.hud.chars = [];
         merged.hud.persona = Object.assign({}, base.hud.persona, (raw.hud && raw.hud.persona) || {});
@@ -220,9 +220,9 @@ function loadState(chatId) {
             if (!raw.world || raw.world.rating == null) merged.world.rating = 'nsfw';
         }
         merged.diceEnabled = raw.diceEnabled === true;
-        merged.director = Object.assign(base.director, raw.director || {});
-        merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
-        merged.stage = Object.assign(base.stage, raw.stage || {});
+        merged.director = Object.assign({}, base.director, raw.director || {});
+        merged.director.secretPlot = Object.assign({}, base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
+        merged.stage = Object.assign({}, base.stage, raw.stage || {});
         // NTR 情景插件并入主持 + 地图系统：旧存档里的 NTR 控件自动升级到 v2 配置（不再使用 localStorage 独立状态）
         try {
             if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
@@ -251,7 +251,7 @@ function loadState(chatId) {
         if (mig.changed && !repairedHomeMap) saveState(merged);
         return merged;
     } catch (err) {
-        console.error('[marinara-engine] Failed to load state for', chatId, err.message);
+        console.error('[marinara-engine] Failed to load state for', chatId, err && err.stack ? err.stack : err.message);
         return defaultState(chatId);
     }
 }

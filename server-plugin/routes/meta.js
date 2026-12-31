@@ -8,10 +8,18 @@ const { listRulesets } = require('./rulesets');
 const stateUtil = require('../engine/state');
 const prompts = require('../engine/prompts');
 const { modeLabel } = require('../engine/report');
+const buildInfo = require('../engine/buildInfo');
 
 function registerMetaRoutes(router) {
     router.get('/status', guard((_req, res) => {
-        res.json({ ok: true, id: 'marinara-engine', version: '1.0.0', rulesets: listRulesets() });
+        res.json({
+            ok: true,
+            id: 'marinara-engine',
+            version: '1.0.0',
+            build: buildInfo.BUILD_ID,
+            stateVersion: buildInfo.STATE_SCHEMA_VERSION,
+            rulesets: listRulesets(),
+        });
     }));
 
     router.get('/state', guard((req, res) => {

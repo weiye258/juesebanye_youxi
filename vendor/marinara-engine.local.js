@@ -760,6 +760,20 @@ module.exports = {
 };
 });
 
+__def("engine/buildInfo.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 前后端版本自检用：与前端 src/version.js 保持一致（单测会比对两边常量）。
+// 更新了扩展 / 服务端插件但忘记重启酒馆进程时，前端会比较 /status 返回的 build 并弹提示。
+const BUILD_ID = '2026-12-31.3';
+const migrations = require('./migrations');
+
+module.exports = {
+    BUILD_ID,
+    STATE_SCHEMA_VERSION: migrations.CURRENT_VERSION,
+};
+});
+
 __def("engine/dice.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -990,6 +1004,7 @@ function normalizeWidget(raw, idx = 0) {
     const label = String(raw.label || raw.name || raw.id || `控件${idx + 1}`).slice(0, 80);
     const id = String(raw.id || label).trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || `widget_${idx + 1}`;
     const isCustom = raw.custom === true || raw.kind === 'custom' || cfg.custom === true || cfg.kind === 'custom';
+    let preserveCustom = false;
     let type = String(raw.type || '').toLowerCase();
     if (isCustom) {
         type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
@@ -997,7 +1012,11 @@ function normalizeWidget(raw, idx = 0) {
         const inferred = inferLegacyWidgetType(raw, label, type);
         if (inferred && WIDGET_TYPES.has(inferred)) type = inferred;
         if (!WIDGET_TYPES.has(type)) {
-            if (cfg.items || raw.items) type = 'list';
+            if (type) {
+                // 来自更新版本 / 第三方、当前服务端还不认识的类型：不要静默降级成 counter 写坏数据，按自定义控件原样保留
+                type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
+                preserveCustom = true;
+            } else if (cfg.items || raw.items) type = 'list';
             else if (cfg.stats || raw.stats) type = 'stat_block';
             else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
             else if (cfg.count != null || raw.count != null) type = 'counter';
@@ -1005,6 +1024,7 @@ function normalizeWidget(raw, idx = 0) {
             else type = 'counter';
         }
     }
+    const customMode = isCustom || preserveCustom;
     const w = {
         id,
         type,
@@ -1145,7 +1165,7 @@ function normalizeWidget(raw, idx = 0) {
     if (type === 'timer') {
         if (w.seconds == null) w.seconds = 0;
     }
-    if (isCustom) {
+    if (customMode) {
         const cfgObj = sanitizeCustomConfig(cfg);
         const extra = {};
         for (const [k, v] of Object.entries(raw)) {
@@ -1639,7 +1659,7 @@ __def("engine/migrations.js", function (module, exports, require, __dirname, Buf
 // 读取旧存档时按版本逐级升级：每个迁移器只负责把一个旧版本推进到对应版本，输入/输出都是普通对象。
 // 规则：迁移器必须幂等（重复执行结果一致）、不得删除用户已有字段，只做补齐与格式规整。
 
-const CURRENT_VERSION = 2;
+const CURRENT_VERSION = 3;
 
 const MIGRATIONS = [
     {
@@ -1653,6 +1673,20 @@ const MIGRATIONS = [
                 raw.world.rating = 'nsfw';
             }
             if (!Array.isArray(raw.checkpoints)) raw.checkpoints = [];
+            return raw;
+        },
+    },
+    {
+        version: 3,
+        title: 'v2 → v3：修复被旧版服务端退化成 counter 的事件规则 / 家庭户型图等 HUD 控件，并合并重复空壳规则',
+        up(raw) {
+            if (!raw.hud || typeof raw.hud !== 'object') raw.hud = {};
+            if (!Array.isArray(raw.hud.widgets)) raw.hud.widgets = [];
+            try {
+                const hud = require('./hud');
+                const fixed = hud.normalizeLegacyWidgetTypes(raw.hud.widgets);
+                raw.hud.widgets = fixed.widgets;
+            } catch (_) { /* 保留原始控件，交给上层兜底 */ }
             return raw;
         },
     },
@@ -8668,19 +8702,19 @@ function loadState(chatId) {
         const mig = migrations.migrateState(parsed.data);
         const raw = mig.state;
         const base = defaultState(chatId);
-        const merged = Object.assign(base, raw);
-        merged.world = Object.assign(base.world, raw.world || {});
-        merged.active = Object.assign(base.active, raw.active || {});
-        merged.active.map = Object.assign(base.active.map, (raw.active && raw.active.map) || {});
-        merged.active.gameTime = Object.assign(base.active.gameTime, (raw.active && raw.active.gameTime) || {});
-        merged.journal = Object.assign(base.journal, raw.journal || {});
+        const merged = Object.assign({}, base, raw);
+        merged.world = Object.assign({}, base.world, raw.world || {});
+        merged.active = Object.assign({}, base.active, raw.active || {});
+        merged.active.map = Object.assign({}, base.active.map || {}, (raw.active && raw.active.map) || {});
+        merged.active.gameTime = Object.assign({}, base.active.gameTime || {}, (raw.active && raw.active.gameTime) || {});
+        merged.journal = Object.assign({}, base.journal, raw.journal || {});
         if (!Array.isArray(merged.journal.quests)) merged.journal.quests = [];
         if (!Array.isArray(merged.journal.entries)) merged.journal.entries = [];
         if (!Array.isArray(merged.journal.playerNotes)) merged.journal.playerNotes = [];
         if (!Array.isArray(merged.journal.whispers)) merged.journal.whispers = [];
         merged.roster = Object.assign({}, base.roster, raw.roster || {});
         if (!Array.isArray(merged.roster.members)) merged.roster.members = [];
-        merged.hud = Object.assign(base.hud, raw.hud || {});
+        merged.hud = Object.assign({}, base.hud, raw.hud || {});
         merged.hud.trackers = Object.assign({}, (raw.hud && raw.hud.trackers) || {});
         if (!Array.isArray(merged.hud.chars)) merged.hud.chars = [];
         merged.hud.persona = Object.assign({}, base.hud.persona, (raw.hud && raw.hud.persona) || {});
@@ -8691,9 +8725,9 @@ function loadState(chatId) {
             if (!raw.world || raw.world.rating == null) merged.world.rating = 'nsfw';
         }
         merged.diceEnabled = raw.diceEnabled === true;
-        merged.director = Object.assign(base.director, raw.director || {});
-        merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
-        merged.stage = Object.assign(base.stage, raw.stage || {});
+        merged.director = Object.assign({}, base.director, raw.director || {});
+        merged.director.secretPlot = Object.assign({}, base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
+        merged.stage = Object.assign({}, base.stage, raw.stage || {});
         // NTR 情景插件并入主持 + 地图系统：旧存档里的 NTR 控件自动升级到 v2 配置（不再使用 localStorage 独立状态）
         try {
             if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
@@ -8722,7 +8756,7 @@ function loadState(chatId) {
         if (mig.changed && !repairedHomeMap) saveState(merged);
         return merged;
     } catch (err) {
-        console.error('[marinara-engine] Failed to load state for', chatId, err.message);
+        console.error('[marinara-engine] Failed to load state for', chatId, err && err.stack ? err.stack : err.message);
         return defaultState(chatId);
     }
 }
@@ -11872,10 +11906,18 @@ const { listRulesets } = require('./rulesets');
 const stateUtil = require('../engine/state');
 const prompts = require('../engine/prompts');
 const { modeLabel } = require('../engine/report');
+const buildInfo = require('../engine/buildInfo');
 
 function registerMetaRoutes(router) {
     router.get('/status', guard((_req, res) => {
-        res.json({ ok: true, id: 'marinara-engine', version: '1.0.0', rulesets: listRulesets() });
+        res.json({
+            ok: true,
+            id: 'marinara-engine',
+            version: '1.0.0',
+            build: buildInfo.BUILD_ID,
+            stateVersion: buildInfo.STATE_SCHEMA_VERSION,
+            rulesets: listRulesets(),
+        });
     }));
 
     router.get('/state', guard((req, res) => {

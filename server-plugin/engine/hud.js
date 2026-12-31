@@ -117,6 +117,7 @@ function normalizeWidget(raw, idx = 0) {
     const label = String(raw.label || raw.name || raw.id || `控件${idx + 1}`).slice(0, 80);
     const id = String(raw.id || label).trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || `widget_${idx + 1}`;
     const isCustom = raw.custom === true || raw.kind === 'custom' || cfg.custom === true || cfg.kind === 'custom';
+    let preserveCustom = false;
     let type = String(raw.type || '').toLowerCase();
     if (isCustom) {
         type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
@@ -124,7 +125,11 @@ function normalizeWidget(raw, idx = 0) {
         const inferred = inferLegacyWidgetType(raw, label, type);
         if (inferred && WIDGET_TYPES.has(inferred)) type = inferred;
         if (!WIDGET_TYPES.has(type)) {
-            if (cfg.items || raw.items) type = 'list';
+            if (type) {
+                // 来自更新版本 / 第三方、当前服务端还不认识的类型：不要静默降级成 counter 写坏数据，按自定义控件原样保留
+                type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
+                preserveCustom = true;
+            } else if (cfg.items || raw.items) type = 'list';
             else if (cfg.stats || raw.stats) type = 'stat_block';
             else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
             else if (cfg.count != null || raw.count != null) type = 'counter';
@@ -132,6 +137,7 @@ function normalizeWidget(raw, idx = 0) {
             else type = 'counter';
         }
     }
+    const customMode = isCustom || preserveCustom;
     const w = {
         id,
         type,
@@ -272,7 +278,7 @@ function normalizeWidget(raw, idx = 0) {
     if (type === 'timer') {
         if (w.seconds == null) w.seconds = 0;
     }
-    if (isCustom) {
+    if (customMode) {
         const cfgObj = sanitizeCustomConfig(cfg);
         const extra = {};
         for (const [k, v] of Object.entries(raw)) {

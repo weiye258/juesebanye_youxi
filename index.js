@@ -82,6 +82,7 @@ import { resolveHudHomeMapConfig } from './src/hudmap.js';
 import { resolveHudRuleConfig } from './src/rules.js';
 import { applyTheme } from './src/ui/theme.js';
 import { hasDuplicateInstances } from './src/core/conflict.js';
+import { checkRuntimeVersion } from './src/core/version-check.js';
 import { rt } from './src/state/store.js';
 import { showDuoConflictModal } from './src/core/conflict-modal.js';
 import { applySettingsMigrations } from './src/core/settings-migrate.js';
@@ -606,6 +607,8 @@ async function bootOnce() {
     try {
         setupSettingsBlock();
         setupGameToggle();
+        // 启动即自检：磁盘已更新但酒馆进程没重启导致前后端版本不一致时，页面直接提示重启
+        try { checkRuntimeVersion(); } catch (_) { /* ignore */ }
         // 功能插件注册表：初始化所有已注册功能（内置秘语 Hub + 第三方 window.YanyuantaiFeatures.register 的功能）
         await initFeatures({ rt, settings, handlers, showToast });
         await refreshPresetCache();

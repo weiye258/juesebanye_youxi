@@ -4,7 +4,7 @@
 // 读取旧存档时按版本逐级升级：每个迁移器只负责把一个旧版本推进到对应版本，输入/输出都是普通对象。
 // 规则：迁移器必须幂等（重复执行结果一致）、不得删除用户已有字段，只做补齐与格式规整。
 
-const CURRENT_VERSION = 2;
+const CURRENT_VERSION = 3;
 
 const MIGRATIONS = [
     {
@@ -18,6 +18,20 @@ const MIGRATIONS = [
                 raw.world.rating = 'nsfw';
             }
             if (!Array.isArray(raw.checkpoints)) raw.checkpoints = [];
+            return raw;
+        },
+    },
+    {
+        version: 3,
+        title: 'v2 → v3：修复被旧版服务端退化成 counter 的事件规则 / 家庭户型图等 HUD 控件，并合并重复空壳规则',
+        up(raw) {
+            if (!raw.hud || typeof raw.hud !== 'object') raw.hud = {};
+            if (!Array.isArray(raw.hud.widgets)) raw.hud.widgets = [];
+            try {
+                const hud = require('./hud');
+                const fixed = hud.normalizeLegacyWidgetTypes(raw.hud.widgets);
+                raw.hud.widgets = fixed.widgets;
+            } catch (_) { /* 保留原始控件，交给上层兜底 */ }
             return raw;
         },
     },
