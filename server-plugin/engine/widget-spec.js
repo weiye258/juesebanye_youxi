@@ -301,6 +301,10 @@ module.exports = {
                     "supportHostName": "配角主持",
                     "supportHostPrompt": "",
                     "supportScope": "",
+                    "supportDynamic": true,
+                    "supportChatContext": true,
+                    "supportChatMaxChars": 1200,
+                    "supportChatActors": 4,
                     "lockPrompt": "",
                     "nextPrompt": "结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。"
                 }

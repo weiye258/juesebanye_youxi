@@ -88,8 +88,8 @@ async function injectPrompt(chat) {
             } catch (_) { /* ignore */ }
         }
     }
-    // 扮演模式，或主持模式且地图声音开启：把要发给模型的历史消息交给服务端按「当前角色能否听到」处理。
-    if ((rt.state.mode === 'roleplay' || mapSound || rpLockEnabled) && Array.isArray(clean)) {
+    // 扮演模式，或主持模式（含地图声音 / 配角主持聊天上下文）：把要发给模型的历史消息带给服务端。
+    if ((rt.state.mode === 'game' || rt.state.mode === 'roleplay' || mapSound || rpLockEnabled) && Array.isArray(clean)) {
         extra.history = clean;
         // 插件自己的静默生成（旁白推进 / 导演指令 / 锁定角色静默生成）没有酒馆「只以某角色回复」群推，不叠旧群推
         if (rt.quietDepth > 0 || rt.activeRpSpeaker) extra.quietMode = true;

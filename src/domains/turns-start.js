@@ -4,6 +4,7 @@ import { rt } from '../state/store.js';
 import { nextTurnPrompt, playerTurnPrompt, roleplayTurnPrompt, roleplayContinuePrompt } from './prompts.js';
 import { extractFallbackChoices, stripKnownTagsFallback } from './tags.js';
 import { splitHostReply } from './split-reply.js';
+import { hostDirectorIsSupport } from './host-director.js';
 import { showStartScreen, hideStartScreen } from '../start.js';
 import { resolveSelectedPresetWidgets, installPresetWidgets } from '../session-launcher.js';
 import { defaultPresetWidgets } from '../widget-presets.js';
@@ -28,10 +29,7 @@ function currentHostName(st) {
     if (cfg.hostControl === false) return '旁白';
     const next = String((st.active && st.active.nextSpeaker) || '').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
-    const scope = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
-    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
-    const campSupport = next && (camps[next] === 'support' || camps[next] === '配角阵营');
-    const isSupport = !!next && (next === support || scope.includes(next) || campSupport);
+    const isSupport = !!next && hostDirectorIsSupport(cfg, next, st);
     return String((isSupport ? support : (cfg.mainHostName || '主主持')) || (isSupport ? '配角主持' : '主主持')).trim();
 }
 

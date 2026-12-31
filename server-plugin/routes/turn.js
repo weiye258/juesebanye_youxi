@@ -221,6 +221,15 @@ function registerTurnRoutes(router) {
         const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
         const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
         const viewerRoom = (ctxMeta && ctxMeta.viewerRoom) || '';
+        // 配角主持回合：把地图/在场检测到的配角（不要求预先绑定名单）自己的历史聊天与状态存进本拍上下文。
+        let supportContext = '';
+        if (mode === 'game') {
+            try {
+                supportContext = prompts.buildSupportContextBlock(state, { history: rawHistory || [] });
+            } catch (err) {
+                logEvent(`配角聊天上下文注入失败：${err && err.message ? err.message : err}`);
+            }
+        }
         const turnParts = [];
         if (speakerLockActive && targetSpeaker) {
             const spDecision = turnPolicy.resolveNextSpeaker(state, { history: rawHistory || [], preferredName: targetSpeaker });
@@ -234,6 +243,7 @@ function registerTurnRoutes(router) {
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
             includeRuleEvents,
+            supportContextBlock: supportContext,
         }));
         if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
@@ -253,7 +263,7 @@ function registerTurnRoutes(router) {
                 logEvent(`听觉上下文隔离 → ${ctxMeta.viewer ? `视角 ${ctxMeta.viewer}` : `在场 ${(ctxMeta.audience || []).join('、')}`}｜改写 ${ctxMeta.changed || 0} 段（模糊 ${ctxMeta.masked || 0}，听不到 ${ctxMeta.hidden || 0}，漏字「${ctxMeta.missingChar || '□'}」）`);
             }
         }
-        logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」`);
+        logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」${supportContext ? '｜已注入配角聊天上下文' : ''}`);
         res.json({
             ok: true,
             mode,

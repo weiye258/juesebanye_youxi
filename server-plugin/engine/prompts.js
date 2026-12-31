@@ -23,14 +23,129 @@ function hostDirectorWidget(state) {
     return widgets.find(w => w && w.type === 'host_director' && w.enabled !== false) || null;
 }
 
-function hostDirectorIsSupport(cfg, name) {
-    const n = String(name || '').trim();
+function hostSupportScopeList(cfg) {
+    return String((cfg && cfg.supportScope) || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+}
+
+function hostCharCamps(cfg) {
+    return (cfg && cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
+}
+
+function hostTrim(v) { return String(v == null ? '' : v).trim(); }
+
+// 动态配角识别（默认开启，可在「下一拍调度」控件里关掉）：
+// 副主持不必预先绑定配角名单——地图/在场角色里凡是不属于主阵营的（模型临时编出来的街坊、路人、店家等），
+// 轮到他们接话时自动交给配角主持；主角团（群聊登场角色 / 阵营标了主阵营）仍归主主持。
+const HOST_NON_CHAR_NAMES = new Set(['旁白', 'narrator', '系统', 'system', '玩家', '我', '你', '大家', '众人', '无', '—', '-', '所有人']);
+
+function hostRosterNameSet(state) {
+    const set = new Set();
+    const members = (state && state.roster && Array.isArray(state.roster.members)) ? state.roster.members : [];
+    for (const m of members) {
+        const n = hostTrim(m && m.name);
+        if (n) set.add(n);
+    }
+    return set;
+}
+
+function hostMainCampNameSet(state, cfg) {
+    const camps = hostCharCamps(cfg);
+    const set = new Set();
+    for (const n of Object.keys(camps)) {
+        const c = hostTrim(camps[n]);
+        if (c === 'main' || c === '主阵营') set.add(n);
+    }
+    // 群聊登场角色默认是主阵营（除非阵营明确标成配角）；没有阵营字段的老存档也按主阵营算
+    for (const n of hostRosterNameSet(state)) {
+        const c = hostTrim(camps[n]);
+        if (c !== 'support' && c !== '配角阵营') set.add(n);
+    }
+    return set;
+}
+
+function hostIsDynamicSupportOn(cfg) {
+    return !(cfg && cfg.supportDynamic === false);
+}
+
+function hostIsDynamicSupport(state, cfg, name) {
+    if (!hostIsDynamicSupportOn(cfg)) return false;
+    const n = hostTrim(name);
     if (!n) return false;
-    if (n === String(cfg.supportHostName || '配角主持').trim()) return true;
-    const list = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
-    if (list.includes(n)) return true;
-    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
-    return camps[n] === 'support' || camps[n] === '配角阵营';
+    const camps = hostCharCamps(cfg);
+    const camp = hostTrim(camps[n]);
+    if (camp === 'main' || camp === '主阵营') return false;
+    if (camp === 'support' || camp === '配角阵营') return true;
+    if (hostSupportScopeList(cfg).includes(n)) return true;
+    const supportHost = hostTrim(cfg.supportHostName) || '配角主持';
+    const mainHost = hostTrim(cfg.mainHostName) || '主主持';
+    const player = hostTrim(state && state.playerName);
+    if (n === supportHost || n === mainHost || n === player) return false;
+    if (HOST_NON_CHAR_NAMES.has(n)) return false;
+    const mainCamp = hostMainCampNameSet(state, cfg);
+    if (mainCamp.has(n)) return false;
+    // 剩下的（不在主阵营 / 未入群聊角色表的临时配角）自动归配角主持
+    return true;
+}
+
+function hostDirectorIsSupport(cfg, name, state) {
+    const n = hostTrim(name);
+    if (!n) return false;
+    if (n === (hostTrim(cfg && cfg.supportHostName) || '配角主持')) return true;
+    if (hostSupportScopeList(cfg).includes(n)) return true;
+    const camps = hostCharCamps(cfg);
+    const camp = hostTrim(camps[n]);
+    if (camp === 'support' || camp === '配角阵营') return true;
+    if (state && hostIsDynamicSupport(state, cfg, n)) return true;
+    return false;
+}
+
+// 本拍在地图/在场数据里检测到的配角（供提示词与配角聊天上下文用）。
+// 只取「当前在场」的角色（hud.chars 里 present !== false），且不属于主阵营；若本拍锁定的接话人本身就是配角但还没进地图，也补进来。
+function hostDetectedSupportActors(state, cfg) {
+    const out = [];
+    const seen = new Set();
+    const player = hostTrim(state && state.playerName);
+    const mainHost = hostTrim(cfg && cfg.mainHostName) || '主主持';
+    const supportHost = hostTrim(cfg && cfg.supportHostName) || '配角主持';
+    const camps = hostCharCamps(cfg);
+    const mainCamp = hostMainCampNameSet(state, cfg);
+    const scope = hostSupportScopeList(cfg);
+    const dynamicOn = hostIsDynamicSupportOn(cfg);
+    const pick = c => ({
+        name: hostTrim(c.name),
+        room: hostTrim(c.location),
+        mood: hostTrim(c.mood),
+        look: hostTrim(c.look),
+        outfit: hostTrim(c.outfit),
+        thinks: hostTrim(c.thinks),
+        present: c.present !== false,
+        source: 'map',
+    });
+    const add = a => {
+        if (!a || !a.name || seen.has(a.name)) return;
+        seen.add(a.name);
+        out.push(a);
+    };
+    const chars = (state && state.hud && Array.isArray(state.hud.chars)) ? state.hud.chars : [];
+    for (const c of chars) {
+        const n = hostTrim(c && c.name);
+        if (!n || n === player || n === mainHost || n === supportHost) continue;
+        if (c.present === false) continue;
+        if (HOST_NON_CHAR_NAMES.has(n)) continue;
+        const camp = hostTrim(camps[n]);
+        if (camp === 'main' || camp === '主阵营') continue;
+        const explicit = camp === 'support' || camp === '配角阵营' || scope.includes(n);
+        if (!explicit && !dynamicOn) continue;
+        if (!explicit && mainCamp.has(n)) continue;
+        add(pick(c));
+    }
+    const next = hostTrim(state && state.active && state.active.nextSpeaker);
+    if (next && !seen.has(next) && hostDirectorIsSupport(cfg, next, state)) {
+        const hc = chars.find(c => c && hostTrim(c.name) === next);
+        if (hc) add(pick(hc));
+        else add({ name: next, room: '', mood: '', look: '', outfit: '', thinks: '', present: true, source: 'next' });
+    }
+    return out;
 }
 
 // 当前这一拍实际接话的主持人（用于写入消息署名 + 提示词）。
@@ -39,11 +154,88 @@ function currentHostInfo(state) {
     if (!widget) return null;
     const cfg = (widget.config && typeof widget.config === 'object') ? widget.config : {};
     if (cfg.hostControl === false) return null;
-    const next = String((state.active && state.active.nextSpeaker) || '').trim();
-    const isSupport = hostDirectorIsSupport(cfg, next);
+    const next = hostTrim(state.active && state.active.nextSpeaker);
+    const isSupport = hostDirectorIsSupport(cfg, next, state);
     const name = String((isSupport ? cfg.supportHostName : cfg.mainHostName) || (isSupport ? '配角主持' : '主主持')).trim();
     const prompt = String((isSupport ? cfg.supportHostPrompt : cfg.mainHostPrompt) || '').trim();
-    return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim() };
+    const detected = hostDetectedSupportActors(state, cfg);
+    return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim(), detected };
+}
+
+// 解析一条配角历史聊天（只取该角色自己的发言，不把别人的秘密带进来）
+function hostPlainLine(s) {
+    return String(s == null ? '' : s)
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+}
+
+function hostActorChatLines(history, name, maxChars) {
+    const n = hostTrim(name);
+    if (!n || !Array.isArray(history)) return '';
+    const prefixes = [`[${n}]`, `[${n} `, `【${n}】`, `${n}:`, `${n}：`, `${n} `];
+    const out = [];
+    for (const m of history) {
+        if (!m) continue;
+        if (m.is_user || m.role === 'user') continue;
+        const raw = typeof m.content === 'string' ? m.content : (typeof m.mes === 'string' ? m.mes : '');
+        if (!raw) continue;
+        const mname = hostTrim(m.name || m.speaker);
+        if (mname === n) {
+            const txt = hostPlainLine(raw);
+            if (txt) out.push(txt);
+            continue;
+        }
+        for (const ln0 of String(raw).split(/\r?\n/)) {
+            const ln = hostPlainLine(ln0);
+            if (!ln) continue;
+            if (!prefixes.some(p => ln.startsWith(p))) continue;
+            // 跳过纯标签行（[char ...] / [next ...] 等）
+            if (/^\[(?:next|char|presence|time|widget|stage|choice)\b/i.test(ln)) continue;
+            out.push(ln);
+        }
+    }
+    let text = out.join('\n');
+    if (maxChars > 0 && text.length > maxChars) text = text.slice(-maxChars);
+    return text;
+}
+
+function buildSupportContextBlock(state, opts = {}) {
+    const widget = hostDirectorWidget(state);
+    if (!widget) return '';
+    const cfg = (widget.config && typeof widget.config === 'object') ? widget.config : {};
+    if (cfg.hostControl === false) return '';
+    if (cfg.supportChatContext === false) return '';
+    const info = currentHostInfo(state);
+    if (!info || !info.isSupport) return '';
+    const actors = Array.isArray(info.detected) ? info.detected.slice() : [];
+    if (!actors.length) return '';
+    const next = hostTrim(info.next);
+    actors.sort((a, b) => (a.name === next ? -1 : 0) - (b.name === next ? -1 : 0));
+    const maxActors = Math.max(1, Math.min(6, Math.round(Number(cfg.supportChatActors) || 4)));
+    const maxChars = Math.max(200, Math.min(4000, Math.round(Number(cfg.supportChatMaxChars) || 1200)));
+    const history = Array.isArray(opts && opts.history) ? opts.history : [];
+    const picked = actors.slice(0, maxActors);
+    const lines = ['<support_context>'];
+    lines.push(`【配角聊天上下文】本拍由配角主持「${info.name}」接手下列在地图/在场检测到的配角（不要求预先绑定名单）：${picked.map(a => `${a.name}${a.room ? `（${a.room}）` : ''}`).join('、')}。`);
+    lines.push('下面只记录这些配角自己的状态与历史聊天，用来保持人设、口吻和记忆连续；不要把配角私下知道的事写成主阵营角色已经知道。');
+    for (const a of picked) {
+        lines.push(`—— 配角「${a.name}」——`);
+        const meta = [];
+        if (a.room) meta.push(`位置：${a.room}`);
+        if (a.mood) meta.push(`心情：${a.mood}`);
+        if (a.look) meta.push(`状态：${a.look}`);
+        if (a.outfit) meta.push(`衣着：${a.outfit}`);
+        if (a.thinks) meta.push(`内心：${a.thinks}`);
+        if (meta.length) lines.push(`当前状态：${meta.join('｜')}`);
+        const chat = hostActorChatLines(history, a.name, maxChars);
+        if (chat) lines.push(`历史聊天节选：\n${chat}`);
+        else lines.push('历史聊天节选：（暂无该配角的历史聊天，按当前场景自然演绎）');
+    }
+    lines.push('</support_context>');
+    return lines.join('\n');
 }
 
 const HOST_LOCK_PROMPT_DEFAULT = '【本拍硬锁定】本拍唯一允许接话和行动的角色是「{{next}}」。本拍只写玩家本轮输入的动作，以及「{{next}}」的台词、动作与神态；其他角色一律不得新增台词、动作、心理、进场、靠近、递东西或打断，只能保持上一拍的位置与状态，即使同处一室也只作为静止背景。玩家本轮明确说某人已经睡着、离开、不在场时，这句话就是既成事实，优先级高于上一拍的任何预告（例如“马上端面过来”这类尚未发生的事一律作废）：不得让他醒来、出现、进屋、出声或被选为下一拍，并写 [presence: who="角色名" present="no"] 记录；只有玩家明确叫醒 / 召回才能再出场。';
@@ -73,25 +265,35 @@ function hostDirectorBlock(state) {
     if (!info) return '';
     const cfg = info.cfg;
     const lines = [];
+    const detected = Array.isArray(info.detected) ? info.detected : [];
+    const detectedNames = detected.map(a => a.name);
+    const dynamicOn = hostIsDynamicSupportOn(cfg);
     lines.push('<host_director>');
-    lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + (info.scope || info.name) + '）' : '（主主持）'}`);
+    const scopeDisplay = info.scope || (detectedNames.length ? detectedNames.join('、') : info.name);
+    lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + scopeDisplay + '）' : '（主主持）'}`);
     if (info.next) lines.push(`上一拍调度已指定本拍接话 / 行动对象：${info.next}`);
     if (info.prompt) lines.push(`主持人提示词：\n${info.prompt.slice(0, 3000)}`);
     const main = String(cfg.mainHostName || '主主持').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
-    lines.push(`主持人分工：主主持「${main}」负责主线与大部分剧情；配角主持「${support}」负责配角范围（${info.scope || '未配置'}），只在轮到这些角色接话时由本拍临时获得发言资格。`);
+    lines.push(`主持人分工：主主持「${main}」负责主线与大部分剧情；配角主持「${support}」负责配角范围（${info.scope || '未配置'}），只在轮到这些角色接话时由本拍临时获得发言资格。${dynamicOn ? '未预先写入名单的临时配角由地图/在场自动检测，轮到他们时同样交给配角主持接手。' : ''}`);
     const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
     const mainCamp = Object.keys(camps).filter(n => camps[n] === 'main' || camps[n] === '主阵营');
     const supportCamp = Object.keys(camps).filter(n => camps[n] === 'support' || camps[n] === '配角阵营');
     if (mainCamp.length || supportCamp.length) {
         lines.push(`阵营分开（不要混用两边的角色与信息）：主阵营「${main}」：${mainCamp.join('、') || '无'}；配角阵营「${support}」：${supportCamp.join('、') || '无'}。`);
     }
+    if (detected.length) {
+        lines.push(`地图/在场检测到的配角（未归主阵营，不需预先绑定名单）：${detected.map(a => `${a.name}${a.room ? `（${a.room}）` : ''}`).join('、')}。轮到他们接话时由配角主持「${support}」接手，不在主主持笔下代写。`);
+    }
     const scopeNames = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
-    const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp] : mainCamp)];
+    const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp, ...detectedNames] : mainCamp)];
     if (info.isSupport && allowed.length) {
         lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为静止背景，本拍不能让他们开口、做新动作、靠近、递东西或打断。`);
     } else if (!info.isSupport && allowed.length) {
         lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营角色（${supportCamp.join('、') || '未配置'}）不归主主持代笔：严禁写他们的台词、动作、神态、心理，也不要安排他们进屋、靠近、递东西、开口或打断本拍；他们只能保持上一拍的位置与状态。除非玩家本回合明确点名召见某个配角，否则本拍不能让他出场。`);
+    }
+    if (!info.isSupport && detectedNames.length) {
+        lines.push(`【主主持本拍范围·动态配角】地图/在场检测到的配角：${detectedNames.join('、')} 由配角主持「${support}」负责；本拍不归主主持代笔，严禁写他们的台词、动作、神态或心理，也不要让他们开口、做新动作、靠近、递东西或打断（只能保持上一拍的位置与状态）。除非玩家本回合明确点名召见某个配角。`);
     }
     if (info.next) {
         const lockPrompt = String(cfg.lockPrompt || '').trim() || HOST_LOCK_PROMPT_DEFAULT;
@@ -391,6 +593,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
     }
     const hostBlock = hostDirectorBlock(state);
     if (hostBlock) lines.push(hostBlock);
+    const supportContext = (opts && opts.supportContextBlock) ? String(opts.supportContextBlock) : '';
+    if (supportContext) lines.push(supportContext);
     const stageFacts = stageFactsBlock(state, viewer);
     if (stageFacts) lines.push(stageFacts);
     lines.push('</scene_state>');
@@ -429,6 +633,9 @@ function buildDirectorInjection(state, opts = {}) {
 module.exports = {
     speakerLinesBlock,
     currentHostInfo,
+    hostDirectorIsSupport,
+    hostDetectedSupportActors,
+    buildSupportContextBlock,
     hudWidgetsForHost,
     hostDirectorBlock,
     normalizeHeat,

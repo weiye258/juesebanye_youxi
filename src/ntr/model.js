@@ -1,6 +1,7 @@
 // NTR 情景插件（已并入主持 + 地图系统）· 前端数据模型
 // 唯一数据源：当前游戏 state（角色、位置、主持下一拍、户型感知）+ 本 HUD 控件的 config。
 // 这里只做展示归一化与文案；不再维护独立场景 / 记录账本 / 视角过滤 / localStorage 状态。
+import { hostDirectorIsSupport } from '../domains/host-director.js';
 
 export const STAGE_ORDER = ['hidden', 'hinted', 'glimpse', 'suspected', 'confront'];
 export const STAGE_NAMES = {
@@ -139,12 +140,7 @@ export function hostInfoNow(state) {
     const main = String(cfg.mainHostName || '主主持').trim() || '主主持';
     const support = String(cfg.supportHostName || '配角主持').trim() || '配角主持';
     const next = String((state && state.active && state.active.nextSpeaker) || '').trim();
-    let isSupport = false;
-    if (next) {
-        if (next === support) isSupport = true;
-        else if (String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).includes(next)) isSupport = true;
-        else isSupport = ((cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps[next] : '') === 'support';
-    }
+    const isSupport = !!next && hostDirectorIsSupport(cfg, next, state);
     return { main, support, next, isSupport, hostName: isSupport ? support : main };
 }
 

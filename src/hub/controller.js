@@ -8,6 +8,7 @@ import { createBridge } from './bridge.js';
 import { createHubUI } from './ui.js';
 import { parseSecretTags } from './tag.js';
 import { registerFeatureHook } from '../core/features.js';
+import { hostDirectorIsSupport } from '../domains/host-director.js';
 
 function getLocalStorage() {
     try {
@@ -64,9 +65,8 @@ export function createHubController({
         const main = String(cfg.mainHostName || '主主持').trim() || '主主持';
         const support = String(cfg.supportHostName || '配角主持').trim() || '配角主持';
         const next = String((st.active && st.active.nextSpeaker) || '').trim();
-        const scope = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
         const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
-        const isSupport = !!next && (next === support || scope.includes(next) || camps[next] === 'support' || camps[next] === '配角阵营');
+        const isSupport = !!next && hostDirectorIsSupport(cfg, next, st);
         const hubW = widgets.find(w => w && w.type === 'hub');
         const owner = String((hubW && hubW.owner) || '').trim();
         const ownerIsSupport = owner === support || owner === '配角主持' || owner === '副主持' || owner.startsWith('配角')
