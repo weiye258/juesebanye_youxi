@@ -170,7 +170,8 @@ async function refreshPresetCache() {
 function syncGameScreen(opts = {}) {
     if (!rt.gameUI) return;
     const chatId = currentChatId();
-    const ok = settings.enabled && rt.state && hasGameScreenMode(rt.state) && settings.gameScreen !== false && chatId && rt.state.chatId === chatId && !rt.gameScreenDismissed;
+    const rpScreenOk = rt.state && rt.state.mode === 'game' ? true : (settings.roleplayGameScreen === true || opts.force === true);
+    const ok = settings.enabled && rt.state && hasGameScreenMode(rt.state) && rpScreenOk && settings.gameScreen !== false && chatId && rt.state.chatId === chatId && !rt.gameScreenDismissed;
     if (!ok) { try { rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } return; }
     if (rt.openingBusy || isStartScreenOpen() || startScreenEligible()) { try { rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } return; }
     rt.gameUI.setOpen(true);
@@ -187,7 +188,7 @@ function setupGameToggle() {
     b.addEventListener('click', () => {
         if (!hasGameScreenMode(rt.state)) { showToast('只有主持模式 / 扮演模式才有全屏游戏界面'); return; }
         rt.gameScreenDismissed = false;
-        syncGameScreen({ static: true });
+        syncGameScreen({ static: true, force: true });
     });
     document.body.appendChild(b);
 }
@@ -355,6 +356,7 @@ const turns = createTurns({
     // post / presetLib 在本行之后才创建：箭头延迟转发，避免 TDZ
     applyProcessedResult: (...args) => post.applyProcessedResult(...args),
     preProcessGeneratedText: (...args) => post.preProcessGeneratedText(...args),
+    generateWorldData: (...args) => generateWorldData(...args),
     openPromptPresetsModal: (...args) => presetLib.openPromptPresetsModal(...args),
 });
 const { startScreenEligible, maybeShowStartScreen, interruptGeneration, runDirective, continueNextTurn, playerTurn, chooseNextTurn, runStoryInject, openHudMapInjectDialog, handleHistoryAction, rollbackLastTurn, refreshNextBar, maybeAutoAssets } = turns;
@@ -365,7 +367,8 @@ const { setMode, checkpoint, restore, endSession, startSession, pushStory, setPl
 
 // 世界域（润色 / 生成 / 预置控件库导入 / 创建会话）已搬到 src/domains/world.js
 const world = createWorld({
-    getContext, doNewChat, llm,
+    getContext, doNewChat, llm, addOneMessage, deleteLastMessage,
+    generateContinueMessage: (...args) => turns.generateContinueMessage(...args),
     currentChatId, presetTpl, refresh, refreshPresetCache, saveSettings, settings, showToast,
     // presetLib 在本行之后才创建：用箭头延迟转发，避免 TDZ
     notifyPresetWidgetsChanged: (...args) => presetLib.notifyPresetWidgetsChanged(...args),
@@ -396,6 +399,10 @@ const wizard = createWizard({
     getPresetWidgets: () => (Array.isArray(settings.presetWidgets) ? JSON.parse(JSON.stringify(settings.presetWidgets)) : []),
     savePresetWidgets: list => savePluginPresetWidgets(list),
     onOpenPresetWidgets: () => openPresetWidgetsModal(),
+    getPresetDefaults: () => ({
+        gameDefaultPresetIds: settings.gameDefaultPresetIds || ['preset_bond', 'preset_homemap'],
+        roleplayDefaultPresetIds: settings.roleplayDefaultPresetIds || ['preset_bond', 'preset_homemap'],
+    }),
     toast: msg => showToast(msg),
 });
 
@@ -413,7 +420,7 @@ const handlers = {
     openHudMapInject: (roomId) => openHudMapInjectDialog(roomId || ''),
     runStoryInject,
     setMode,
-    openWizard: () => { try { if (rt.gameUI) rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } wizard.open(); },
+    openWizard: (mode) => { try { if (rt.gameUI) rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } wizard.open(mode); },
     openPresetWidgets: () => openPresetWidgetsModal(),
     openPromptPresets: (focusHudGroup) => openPromptPresetsModal(!!focusHudGroup),
     savePresetWidgets: list => savePluginPresetWidgets(list),
@@ -436,7 +443,7 @@ const handlers = {
             out = await llm.quietGenerate({
                 quietPrompt: text,
                 quietName: 'Marinara 作息生成',
-                responseLength: 8192,
+                responseLength: null,
                 skipWIAN: true,
                 removeReasoning: true,
             });
@@ -650,12 +657,13 @@ ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_COMBINE_PROMPTS, async data => 
     try { llm.captureFinalRequest('prompt', data.prompt); } catch (_) { /* ignore */ }
 });
 // 酒馆全局「回复长度（tokens）」默认只有 300——推理型模型会把额度全花在思考里，正文变空（空回复）。
-// 主持模式下把请求的 max_tokens 兜底提升到「主持回合回复长度」（设置项 gameReplyTokens，默认 4096）。
+// 主持模式下仅在用户显式把 gameReplyTokens 填成正数时才抬升 max_tokens；默认 0 = 完全跟随酒馆回复长度设置。
 ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_SETTINGS_READY, data => {
     try {
         if (!data || !settings.enabled || !rt.state) return;
-        if (rt.state.mode === 'game') {
-            const want = Math.max(256, Number(settings.gameReplyTokens) || 4096);
+        if (rt.state.mode === 'game' && Number(settings.gameReplyTokens) > 0) {
+            // 默认 gameReplyTokens = 0：完全跟随酒馆全局「回复长度」，不擅自修改 max_tokens；用户显式填正数才按填的值抬升
+            const want = Math.max(256, Number(settings.gameReplyTokens) || 0);
             if (typeof data.max_tokens === 'number' && data.max_tokens > 0 && data.max_tokens < want) data.max_tokens = want;
             if (typeof data.max_completion_tokens === 'number' && data.max_completion_tokens > 0 && data.max_completion_tokens < want) data.max_completion_tokens = want;
         } else if (rt.state.mode === 'roleplay') {

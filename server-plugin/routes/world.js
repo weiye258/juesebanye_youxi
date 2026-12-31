@@ -12,7 +12,7 @@ function registerWorldRoutes(router) {
         const state = getState(req, res);
         if (!state) return;
         const input = (req.body && (req.body.world ?? req.body.jsonText)) || {};
-        world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex });
+        world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex, reset: !!(req.body && req.body.reset) });
         const w = state.world;
         logEvent(`界面设置已保存 → ${settingsLine(state)}`);
         res.json({ ok: true, state: publicSummary(state) });

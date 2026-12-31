@@ -15,7 +15,7 @@ import { createWizardWorldgen } from './wizard/worldgen.js';
 import { createWizardBuild } from './wizard/build.js';
 import { createWizardFlow } from './wizard/flow.js';
 
-export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWorld, onGenerateWorld, onOpenPresets, getPresetWidgets, savePresetWidgets, onOpenPresetWidgets, toast }) {
+export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWorld, onGenerateWorld, onOpenPresets, getPresetWidgets, savePresetWidgets, onOpenPresetWidgets, getPresetDefaults, toast }) {
     const wz = createWizardState();
 
     const presets = createWizardPresets({ wz, getPresetWidgets, savePresetWidgets });
@@ -34,12 +34,13 @@ export function createWizard({ getCharacters, getRulesets, onCreate, onPolishWor
     let buildFn = null;
     const flow = createWizardFlow({
         wz, render, setErr, steps, restoreWizOffset, getCharacters, getRulesets, readPresetWidgets, persistPresetWidgetsNow,
-        wizardWidgets, generateWorld, build: (...a) => buildFn(...a), onCreate, toast,
+        wizardWidgets, generateWorld, build: (...a) => buildFn(...a), onCreate, getPresetDefaults, toast,
     });
     const builder = createWizardBuild({
         wz, bindWizardDrag, close: flow.close, render, toggleChar: flow.toggleChar, polishWorld, generateWorld,
         persistPresetWidgetsNow, readPresetWidgets, schedulePresetWidgetsSave, wizardWidgets, next: flow.next, toast,
         onOpenPresets, onOpenPresetWidgets,
+        switchMode: flow.switchMode, resetDraft: flow.resetDraft, persistDraft: flow.persistDraft,
     });
     buildFn = builder.build;
 

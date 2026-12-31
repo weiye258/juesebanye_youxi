@@ -92,6 +92,19 @@ function buildMapFromWorld(src, w) {
 
 function initWorld(state, input, opts = {}) {
     const obj = extractJson(input) || {};
+    const resetWorld = opts.reset === true;
+    const keepSnapshot = resetWorld ? {
+        name: state.world && state.world.name,
+    } : null;
+    if (resetWorld) {
+        // 干净写入新蓝图：重置世界 / 进度 / HUD / 任务 / 时钟 / 背包，保留 roster 与玩家 / GM 基础身份
+        const base = stateUtil.defaultState(state.chatId);
+        for (const k of ['world', 'active', 'party', 'inventory', 'coins', 'journal', 'hud', 'clocks', 'story']) {
+            state[k] = base[k];
+        }
+        state.active.turnNumber = 0;
+        state.active.sessionNumber = 1;
+    }
     const w = state.world;
     const src = obj.world && typeof obj.world === 'object' ? obj.world : obj;
     // 兼容 Marinara 原生 setup JSON（blueprint.campaignPlan / blueprint.hudWidgets 等）与扁平写法。
@@ -99,9 +112,9 @@ function initWorld(state, input, opts = {}) {
     const plan = (bp.campaignPlan && typeof bp.campaignPlan === 'object' && !Array.isArray(bp.campaignPlan)) ? bp.campaignPlan
         : ((src.campaignPlan && typeof src.campaignPlan === 'object' && !Array.isArray(src.campaignPlan)) ? src.campaignPlan : {});
     w.name = String(src.name || src.worldName || w.name || '未命名世界').slice(0, 120);
-    w.genre = String(src.genre || w.genre || '奇幻').slice(0, 60);
+    w.genre = String(src.genre != null ? src.genre : (resetWorld ? '' : (w.genre || ''))).slice(0, 60);
     w.setting = String(src.setting || '').slice(0, 3000);
-    w.tone = String(src.tone || w.tone || '英雄冒险').slice(0, 60);
+    w.tone = String(src.tone != null ? src.tone : (resetWorld ? '' : (w.tone || ''))).slice(0, 60);
     w.difficulty = String(src.difficulty || w.difficulty || '普通').slice(0, 30);
     // 尺度：heat = plain | warm | adult | intense；rating 保持 Marinara 的 sfw / nsfw 二值。
     const heat = String(src.heat || w.heat || 'adult').toLowerCase();

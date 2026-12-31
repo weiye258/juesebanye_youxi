@@ -29,7 +29,8 @@ function registerSessionRoutes(router) {
             })).filter(m => m.name)
             : [];
         let inherited = null;
-        if (!existed && isGroup) {
+        // 默认干净开局：不再因同群名自动继承旧聊天的世界 / 模式（避免旧剧情串进新档）；只有用户显式勾选「继承模板」才继承
+        if (!existed && isGroup && b.inheritTemplate === true) {
             const donor = findTemplateState(groupName, groupId, chatId);
             if (donor) {
                 applyTemplateState(state, donor);

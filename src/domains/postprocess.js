@@ -31,9 +31,22 @@ async function injectPrompt(chat) {
         return plain;
     }
     if (!rt.state || rt.state.chatId !== chatId) await refresh();
-    if (!rt.state || rt.state.mode === 'conversation') {
-        // 对话模式也允许功能插件（如 NTR 模拟）在发送前接管上下文
+    if (!rt.state) {
         const plain = stripInjected(chat);
+        try { const h = await runFeatureHooks('beforePrompt', { chat: plain, chatId }); if (h && Array.isArray(h.chat)) return h.chat; } catch (_) { /* ignore */ }
+        return plain;
+    }
+    // 对话模式（Conversation）：默认只注入对话专用提示词（不跑游戏标签、不跑世界/感知/地图），保留功能插件钩子与设置开关
+    if (rt.state.mode === 'conversation') {
+        let plain = stripInjected(chat);
+        if (rt.state.conversationPromptEnabled !== false) {
+            try {
+                const prepConv = await api.prepare(chatId, {});
+                if (prepConv && prepConv.ok && !prepConv.disabled && prepConv.stable) {
+                    plain = [{ role: 'system', content: prepConv.stable, _mari: 'conv-stable' }, ...plain];
+                }
+            } catch (_) { /* ignore */ }
+        }
         try {
             const h = await runFeatureHooks('beforePrompt', { chat: plain, chatId });
             if (h && Array.isArray(h.chat)) return h.chat;
@@ -56,11 +69,30 @@ async function injectPrompt(chat) {
         } catch (_) { mapSound = false; }
     }
     if (rt.state.mode === 'game' && mapSound) extra.mapSound = true;
+    // 扮演发言锁定：本拍锁定的角色（插件静默生成时用 rt.activeRpSpeaker；酒馆原生触发时询问调度器）
+    const rpLockEnabled = rt.state.mode === 'roleplay' && settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false;
+    if (rpLockEnabled) {
+        extra.speakerLock = true;
+        if (rt.activeRpSpeaker) {
+            extra.targetSpeaker = rt.activeRpSpeaker;
+        } else {
+            try {
+                const chArr = ctx.chat || [];
+                let lu = '';
+                for (let i = chArr.length - 1; i >= 0; i--) {
+                    if (chArr[i] && chArr[i].is_user && String(chArr[i].mes || '').trim()) { lu = String(chArr[i].mes || '').trim(); break; }
+                }
+                const ph = chArr.filter(m => m && !m.is_system).map(m => ({ role: m.is_user ? 'user' : 'assistant', name: m.name || '', content: String(m.mes || ''), is_user: !!m.is_user }));
+                const pr = await api.turnPolicy(chatId, { history: ph, lastUserText: rt.rpSpeakerManualOnce ? '' : lu, preferredName: rt.rpSpeakerManualOnce || '' });
+                if (pr && pr.decision && pr.decision.speaker) extra.targetSpeaker = pr.decision.speaker;
+            } catch (_) { /* ignore */ }
+        }
+    }
     // 扮演模式，或主持模式且地图声音开启：把要发给模型的历史消息交给服务端按「当前角色能否听到」处理。
-    if ((rt.state.mode === 'roleplay' || mapSound) && Array.isArray(clean)) {
+    if ((rt.state.mode === 'roleplay' || mapSound || rpLockEnabled) && Array.isArray(clean)) {
         extra.history = clean;
-        // 插件自己的静默生成（旁白推进 / 导演指令）没有「只以某个角色回复」的群推，不能让残留的旧群推把视角锁成某个 NPC。
-        if (rt.quietDepth > 0) extra.quietMode = true;
+        // 插件自己的静默生成（旁白推进 / 导演指令 / 锁定角色静默生成）没有酒馆「只以某角色回复」群推，不叠旧群推
+        if (rt.quietDepth > 0 || rt.activeRpSpeaker) extra.quietMode = true;
     }
     const prep = await api.prepare(chatId, extra);
     if ((rt.state.mode === 'roleplay' || mapSound) && prep && Array.isArray(prep.history)) {
@@ -68,14 +100,16 @@ async function injectPrompt(chat) {
         clean = prep.history.slice();
     }
     // 主持模式 + 群聊：改写酒馆的群推提示（不然模型只写当前被抽中的那个角色、不按 GM 指令走）
-    if (rt.state.mode === 'game' && clean.length) {
+    if ((rt.state.mode === 'game' || (rpLockEnabled && extra.targetSpeaker)) && clean.length) {
         for (let i = clean.length - 1; i >= 0; i--) {
             const m = clean[i];
             if (!m) continue;
             const content = messageText(m);
             if (!content.trim()) continue;
             const hit = GROUP_NUDGE_RE.exec(content);
-            if (hit) m.content = gmGroupNudge(hit[1] || hit[2], rt.state);
+            if (hit) m.content = (rpLockEnabled && extra.targetSpeaker)
+                ? `[系统调度] 本拍只准以「${extra.targetSpeaker}」的身份、视角与口吻回应；其它角色本拍不接话、不插嘴，禁止替玩家行动或说话。`
+                : gmGroupNudge(hit[1] || hit[2], rt.state);
             break;
         }
     }
@@ -85,9 +119,14 @@ async function injectPrompt(chat) {
     const stableMsg = { role: 'system', content: prep.stable + strict, _mari: 'stable' };
     const turnMsg = { role: 'system', content: prep.turn, _mari: 'turn' };
     // Stable instructions go to the system tier; turn state goes right before the latest user message.
-    const lastUser = clean.map((m, i) => m.role === 'user' ? i : -1).filter(i => i >= 0).pop();
-    const insertAt = lastUser >= 0 ? lastUser : clean.length;
-    clean.splice(insertAt, 0, turnMsg);
+    if (rpLockEnabled) {
+        // 发言锁定时回合提示（含 <speaker_lock>）放在消息序列最末尾，离生成点最近，模型最不容易串角色
+        clean.push(turnMsg);
+    } else {
+        const lastUser = clean.map((m, i) => m.role === 'user' ? i : -1).filter(i => i >= 0).pop();
+        const insertAt = lastUser >= 0 ? lastUser : clean.length;
+        clean.splice(insertAt, 0, turnMsg);
+    }
     clean.unshift(stableMsg);
     // 通用功能插件发送前钩子（第三方 / 其他插件用；NTR 情景已并入主持 + 地图感知，不再在这里二次过滤历史）
     try {
@@ -261,6 +300,7 @@ async function processReply(messageId, opts = {}) {
     const chatId = currentChatId();
     if (!chatId || !settings.enabled) return;
     const force = !!(opts && opts.force);
+    if (!force && rt.state && rt.state.mode === 'conversation' && !settings.conversationParseTags) return;
     if (!force && !settings.autoProcess) return;
     const msg = ctx.chat && ctx.chat[messageId];
     if (!msg || msg.is_user || msg.is_system) return;

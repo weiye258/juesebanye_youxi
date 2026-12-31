@@ -58,7 +58,7 @@ async function polishWorld(input = {}) {
         out = await llm.quietGenerate({
             quietPrompt,
             quietName: 'Marinara 世界观润色',
-            responseLength: 800,
+            responseLength: null,
             skipWIAN: true,
             removeReasoning: true,
         });

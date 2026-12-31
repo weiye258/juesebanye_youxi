@@ -30,6 +30,21 @@ export const api = {
             return data && data.ok ? data : { ok: true, widgets: [] };
         } catch (_) { return { ok: true, widgets: [] }; }
     },
+    async launchSetup(chatId, payload) {
+        return request('POST', '/session/launch-setup', Object.assign({ chatId }, payload || {}));
+    },
+    async applyBlueprint(chatId, blueprint) {
+        return request('POST', '/session/apply-blueprint', { chatId, blueprint, chatIndex: await chatIndexNow() });
+    },
+    async markReady(chatId) {
+        return request('POST', '/session/mark-ready', { chatId });
+    },
+    async claimStart(chatId, opts = {}) {
+        return request('POST', '/session/claim-start', Object.assign({ chatId }, opts || {}));
+    },
+    async turnPolicy(chatId, payload = {}) {
+        return request('POST', '/turn/policy', Object.assign({ chatId }, payload || {}));
+    },
     async syncRoster(chatId, roster) {
         return request('POST', '/roster/sync', Object.assign({ chatId }, roster || {}));
     },
