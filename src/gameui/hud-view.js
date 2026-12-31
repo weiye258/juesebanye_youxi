@@ -13,6 +13,13 @@ import { clamp100, fmtTimer, periodLabel } from './util.js';
 import { widgetKindOf } from '../widgets/definitions.js';
 import { isWidgetHidden } from '../domains/widget-tree.js';
 
+// 角落入口是否显示：事件规则是可选控件，会话里没有添加（或已隐藏/禁用）时不能显示空入口
+export function shouldShowCornerButton(kind, widgets) {
+    const n = Array.isArray(widgets) ? widgets.length : 0;
+    if (kind === 'rules') return n > 0;
+    return true;
+}
+
 export function groupCornerWidgets(widgets) {
     const groups = { bond: [], foot: [], heat: [], timer: [], schedule: [], rules: [], plugins: [] };
     for (const w of (Array.isArray(widgets) ? widgets : [])) {
@@ -178,7 +185,7 @@ export function createHudView(gs) {
                 summary: () => w.label || w.type,
             })),
         ];
-        gs.els.corners.innerHTML = defined.map(d => {
+        gs.els.corners.innerHTML = defined.filter(d => shouldShowCornerButton(d.kind, d.widgets)).map(d => {
             const summary = typeof d.summary === 'function' ? d.summary(d.widgets, state) : (d.widgets.length ? widgetSummary(d.widgets[0], state) : d.fallback);
             const extra = d.widgets.length > 1 ? `<i>+${d.widgets.length - 1}</i>` : '';
             const triggered = d.kind === 'rules' && d.widgets.some(w => ruleWidgetStatus(state, w).active);
@@ -304,6 +311,7 @@ export function createHudView(gs) {
             const w0 = widgets[0];
             headTitle = w0 ? `${esc(w0.icon || '✨')} ${esc(w0.label || w0.type || '插件')}` : '插件';
         }
+        if (gs.popKind === 'rules' && !widgets.length) { gs.els.pop.hidden = true; return; }
         if (gs.popKind === 'schedule' && !widgets.length) {
             gs.els.pop.innerHTML = `<div class="mari-game-pop-head"><span>${titles.schedule}</span><button data-g="closepop">${icon('x')}</button></div><div class="mari-game-pop-empty">当前会话还没有作息调度台。</div>`;
             gs.els.pop.hidden = false;
