@@ -6,6 +6,7 @@ import { extractFallbackChoices, stripKnownTagsFallback } from './tags.js';
 import { splitHostReply } from './split-reply.js';
 import { hostDirectorIsSupport } from './host-director.js';
 import { showStartScreen, hideStartScreen } from '../start.js';
+import { startScreenAllowed, startPhaseOf } from './start-guard.js';
 import { resolveSelectedPresetWidgets, installPresetWidgets } from '../session-launcher.js';
 import { defaultPresetWidgets } from '../widget-presets.js';
 
@@ -33,18 +34,17 @@ function currentHostName(st) {
     return String((isSupport ? support : (cfg.mainHostName || '主主持')) || (isSupport ? '配角主持' : '主主持')).trim();
 }
 
-function phaseOf(st) {
-    if (st && st.phase) return st.phase;
-    if (st && st.mode === 'game') return ((st.active && Number(st.active.turnNumber) > 0) || st.startClaimed) ? 'active' : 'ready';
-    return 'active';
-}
-
 function startScreenEligible() {
-    if (!settings.enabled) return false; // 总开关关了就不弹开局画面
-    if (rt.openingBusy || !rt.state || rt.state.mode !== 'game') return false;
-    const chatId = currentChatId();
-    if (!chatId || dismissedStart.has(chatId)) return false;
-    return phaseOf(rt.state) === 'setup' || phaseOf(rt.state) === 'ready';
+    let chat = null;
+    try { chat = getContext().chat; } catch (_) { /* ignore */ }
+    return startScreenAllowed({
+        enabled: settings.enabled,
+        openingBusy: rt.openingBusy,
+        state: rt.state,
+        chatId: currentChatId(),
+        dismissed: dismissedStart,
+        chat,
+    });
 }
 
 // 当前设置下 Game 默认加入的预置控件包（预置控件库解析 + 作息角色名替换）
@@ -66,7 +66,7 @@ async function syncStateAndUi(chatId) {
 function maybeShowStartScreen(force = false) {
     if (!startScreenEligible()) { lastStartScreenKey = ''; hideStartScreen(); return; }
     const chatId = currentChatId();
-    const phase = phaseOf(rt.state);
+    const phase = startPhaseOf(rt.state);
     const key = chatId + ':' + phase;
     // 同一聊天同一阶段不重复重建 DOM：避免玩家正在编辑蓝图 JSON 时光标被重置
     if (!force && isStartScreenOpenSafe() && lastStartScreenKey === key) return;

@@ -5,7 +5,9 @@ function publicSummary(state) {
     return {
         chatId: state.chatId,
         mode: state.mode,
-        phase: state.phase || (state.mode === 'game' ? ((state.active && state.active.turnNumber > 0) ? 'active' : 'ready') : 'active'),
+        // 旧存档（没有 phase 字段）一律按已进入会话处理：不能按 turn=0 猜成 ready，
+        // 否则刷新后打开该聊天会弹出标题为「未命名世界」的 Ready 开局画面（空世界名）。
+        phase: state.phase || 'active',
         startClaimed: !!state.startClaimed,
         presenceFacts: state.presenceFacts || {},
         conversationPrompt: state.conversationPrompt || '',

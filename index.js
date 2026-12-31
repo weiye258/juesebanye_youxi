@@ -321,12 +321,19 @@ async function sanitizeChatSpeakerTags() {
     }
 }
 
+let refreshSeq = 0;
 async function refresh() {
+    const seq = ++refreshSeq;
     const chatId = currentChatId();
     if (!chatId) { rt.state = null; rt.ui.render(null, []); hideStartScreen(); return; }
+    // 请求发出后如果用户又切了聊天 / 触发了新的 refresh，旧响应直接丢弃，
+    // 不能把旧聊天的状态（如旧的 ready 档）盖到当前群聊上，否则会误弹「未命名世界」开局画面。
+    const stale = () => seq !== refreshSeq || currentChatId() !== chatId;
     try {
         try { await sanitizeChatSpeakerTags(); } catch (err) { console.warn('[yanyuantai] sanitizeChatSpeakerTags', err); }
+        if (stale()) return;
         const res = await api.syncRoster(chatId, collectRoster());
+        if (stale()) return;
         rt.state = res.state;
         rt.ui.render(rt.state, rt.recentEvents);
         // 注意：预置 HUD 控件库是独立的手动维护库，进入/刷新会话时不要自动把当前会话控件同步进去，
@@ -344,6 +351,7 @@ async function refresh() {
         // 如果上次有回合因为解析失败卡在「原始标签 + 旧选项」，加载/刷新后自动重试修复
         if (hasGameScreenMode(rt.state)) scheduleRepairUnprocessed();
     } catch (err) {
+        if (stale()) return;
         rt.state = null;
         rt.ui.render(null, []);
         showToast(err.message);
