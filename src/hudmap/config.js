@@ -75,6 +75,7 @@ export const DEFAULT_HUD_HOME_MAP = {
         enabled: true,            // false = 用回原 2D SVG 户型图
         avatarMode: 'vrm',        // simple = 代码积木小人；vrm = 现成 VRM + VRMA 待机动作
         resourceBase: 'http://127.0.0.1:8752',
+        autoResource: true,      // 默认开启：自动连接房屋剧本的 house-state-3d 资源服务；手动填了非默认地址时以手填为准
         models: {},               // 角色名 → VRM 文件名；留空 = 自动按顺序分配不同模型
         defaultModel: '',         // 未指定角色统一使用的模型；留空 = 自动分配
         idleAction: 'idle_loop.vrma',
@@ -655,6 +656,7 @@ export function parseHudHomeMapConfig(raw) {
             enabled: in3d.enabled !== false,
             avatarMode: String(in3d.avatarMode || def3d.avatarMode) === 'simple' ? 'simple' : 'vrm',
             resourceBase: String(in3d.resourceBase != null ? in3d.resourceBase : def3d.resourceBase).trim().replace(/\/+$/, '').slice(0, 300) || def3d.resourceBase,
+            autoResource: in3d.autoResource !== false,
             models,
             defaultModel: String(in3d.defaultModel || '').trim().slice(0, 120),
             idleAction: String(in3d.idleAction || def3d.idleAction).trim().slice(0, 200) || def3d.idleAction,

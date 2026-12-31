@@ -205,8 +205,9 @@ export function hmMap3dEditorHtml(cfgText, state) {
         <label>待机动作 VRMA 文件名（资源服务 /models/vrm/ 下）
             <input type="text" data-hm3d="idleAction" value="${esc(idleAction)}" placeholder="idle_loop.vrma">
         </label>
+        <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="autoResource"${m3.autoResource !== false ? ' checked' : ''}> 自动连接「房屋剧本」3D 资源服务（推荐，开启后一般不用手动填地址）</label>
         <label>VRM 资源服务地址（house-state-3d）
-            <input type="text" data-hm3d="resourceBase" value="${esc(resourceBase)}" placeholder="${esc(HM3D_DEFAULT_RESOURCE)}"><div class="mari-hint" style="margin-top:4px">模型/动作库地址（二选一）：① 手机与电脑同一 WiFi 免下载——电脑开着 house-state-3d 资源服务时填电脑局域网 IP，如 <code>http://192.168.1.10:8752</code>；② 资源放在手机本地——先用 Termux 运行 <code>MAP3D_ROOT=模型库目录 nohup node ~/juesebanye_youxi/scripts/map3d-asset-server.cjs &amp;</code> 再填 <code>http://127.0.0.1:8752</code>。</div>
+            <input type="text" data-hm3d="resourceBase" value="${esc(resourceBase)}" placeholder="${esc(HM3D_DEFAULT_RESOURCE)}"><div class="mari-hint" style="margin-top:4px">和「房屋剧本」完全共用一套资源服务：把 <code>house-state-3d</code> 资源包（含 <code>models</code> 文件夹）放到手机存储根目录的 <code>house-state-3d</code> 文件夹，跑过 <code>install.sh</code> 后重启一次酒馆，插件会自动拉起资源服务并在这里自动找到它。需要连接另一台电脑/服务器时，把上方「自动连接」关掉或在框里直接填它的地址（如 <code>http://192.168.1.10:8752</code>）。</div>
         </label>
         <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="mainAvatars"${mainAvatars ? ' checked' : ''}> 给主主持人名下角色配 3D 小人</label>
         <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="supportAvatars"${supportAvatars ? ' checked' : ''}> 副主持人名下角色也配 3D 小人（配角阵营角色上台；偷看中的旁观者仍不上台）</label>
@@ -276,6 +277,7 @@ export function hmReadMap3dFields(body) {
         enabled: mode !== '2d',
         avatarMode: mode === '3d-simple' ? 'simple' : 'vrm',
         resourceBase: val('resourceBase') || HM3D_DEFAULT_RESOURCE,
+        autoResource: (() => { const el = box.querySelector('[data-hm3d="autoResource"]'); return el ? !!el.checked : true; })(),
         models,
         defaultModel: val('defaultModel'),
         idleAction: val('idleAction') || 'idle_loop.vrma',

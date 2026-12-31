@@ -25,8 +25,8 @@ export const VRM_MODEL_OPTIONS = [
 
 // 未指定模型时按登场顺序轮流分配的默认模型（尽量先给轻量的，但自动分配时不重复）
 const AUTO_MODEL_ORDER = [
-    'houjou_map.vrm', 'yinyuan_full.vrm', 'yuna_full.vrm', 'aliechka_full.vrm',
-    'flower_full.vrm', 'yaojiayin_full.vrm', 'arisa_map.vrm', 'houjou_full.vrm',
+    'flower_full.vrm', 'yuna_full.vrm', 'aliechka_full.vrm', 'yinyuan_full.vrm',
+    'yaojiayin_full.vrm', 'houjou_map.vrm', 'arisa_map.vrm', 'houjou_full.vrm',
 ];
 
 const AVATAR_PALETTE = [

@@ -5,6 +5,7 @@ import { resolveHudHomeMapConfig } from './config.js';
 import { resolveMap3dView } from './map3d-data.js';
 import { buildScenePlayback, readRoundReplyMessages, readRoundOptions } from './scene-playback.js';
 import { openStageStudio, notifyStageStudioMount, isStageStudioOpen, closeStageStudio } from './stage-studio.js';
+import { resolveMap3dResourceBase } from './res-service.js';
 
 let sceneModulePromise = null;
 function loadSceneModule() {
@@ -295,8 +296,21 @@ export function mountHudHomeMap3d(hostEl, state, settings, widget) {
                 paintStatus('当前是简易小人；在控件编辑的「地图台 3D / 小人」里切到 VRM 再重载', 'normal');
                 return;
             }
-            if (rt.controller) rt.controller.reloadVrm();
-            else paintStatus('3D 场景还在初始化，请稍等再重载', 'normal');
+            if (!rt.controller) { paintStatus('3D 场景还在初始化，请稍等再重载', 'normal'); return; }
+            paintStatus('正在检测 3D 资源服务…');
+            resolveMap3dResourceBase({ configuredBase: m3.resourceBase, autoResource: m3.autoResource !== false, force: true }).then(r => {
+                if (rt.dead) return;
+                const curBase = rt.resolvedResourceBase || m3.resourceBase;
+                if (r && r.base && r.base !== curBase) {
+                    rt.pendingForcedBase = r.base;
+                    rt.resolvedResourceBase = r.base;
+                    rt.sig = '';
+                    if (rt.controller) { try { rt.controller.dispose(); } catch (_) {} rt.controller = null; }
+                    mountHudHomeMap3d(hostEl, state, settings, widget);
+                    return;
+                }
+                if (rt.controller) rt.controller.reloadVrm();
+            }).catch(() => { if (rt.controller) rt.controller.reloadVrm(); });
         });
     }
 
@@ -344,14 +358,22 @@ export function mountHudHomeMap3d(hostEl, state, settings, widget) {
     const token = (rt.token = (rt.token || 0) + 1);
     const wantSig = sig;
     paintStatus('3D 场景加载中…');
-    loadSceneModule().then(mod => {
+    Promise.all([
+        loadSceneModule(),
+        Promise.resolve(rt.pendingForcedBase || null).then(forced => { rt.pendingForcedBase = null; return resolveMap3dResourceBase({ configuredBase: forced || m3.resourceBase, autoResource: forced ? false : (m3.autoResource !== false) }); }).catch(() => ({ base: m3.resourceBase })),
+    ]).then(([mod, resInfo]) => {
         if (rt.dead || rt.token !== token) return;
         if (hostEl.__yyHm3d !== rt) return;
         try {
+            const effectiveCfg = (resInfo && resInfo.base && resInfo.base !== cfg.map3d.resourceBase)
+                ? Object.assign({}, cfg, { map3d: Object.assign({}, cfg.map3d, { resourceBase: resInfo.base }) })
+                : cfg;
+            rt.resolvedResourceBase = effectiveCfg.map3d.resourceBase;
+            if (rt.cfg && rt.cfg.map3d) rt.cfg.map3d.resourceBase = effectiveCfg.map3d.resourceBase;
             const controller = mod.createMap3dController({
                 container: viewEl,
                 overlay: overlayEl,
-                cfg,
+                cfg: effectiveCfg,
                 onStatus: (text, tone) => {
                     if (rt.dead) return;
                     paintStatus(text, tone);

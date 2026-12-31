@@ -82,5 +82,26 @@ for base in "$ST"/data/*/extensions; do
 done
 
 echo ""
-echo "安装完成！请手动刷新一次酒馆页面（若手机上有残留缓存或多账号，重启一次 SillyTavern 更稳妥）。"
+# 3) 安装「房屋剧本」同款 3D 资源服务服务端插件（随酒馆自动拉起资源包里的 server.js）
+if [ -d "$SRC/server-plugins/house-state-3d-res" ]; then
+  mkdir -p "$ST/plugins/house-state-3d-res"
+  cp -f "$SRC/server-plugins/house-state-3d-res/index.js" "$ST/plugins/house-state-3d-res/index.js"
+  echo "3D 资源服务端插件 -> $ST/plugins/house-state-3d-res"
+fi
+
+# 若资源包目录里已有 models/map 但漏放了 server.js，自动帮它补齐（房屋剧本插件要求目录里有 server.js）
+for resd in "$HOME/house-state-3d" "$HOME/storage/shared/house-state-3d" "/storage/emulated/0/house-state-3d" "/sdcard/house-state-3d"; do
+  if [ -d "$resd" ] && [ ! -f "$resd/server.js" ] && { [ -d "$resd/models" ] || [ -d "$resd/map" ]; }; then
+    cp -f "$SRC/server-plugins/house-state-3d-res/asset-server.cjs" "$resd/server.js"
+    echo "已自动补齐资源服务脚本 -> $resd/server.js"
+  fi
+done
+
+if [ -f "$ST/config.yaml" ] && ! grep -Eq "^[[:space:]]*enableServerPlugins:[[:space:]]*true" "$ST/config.yaml"; then
+  echo "⚠️ 提示：酒馆 config.yaml 里 enableServerPlugins 未开启。开启为 true 并重启酒馆后，3D 资源服务才会随酒馆自动启动。"
+fi
+
+echo "安装完成！若本次新增了 3D 资源服务端插件，请先重启一次 SillyTavern 让它加载。"
+echo "手机资源包位置：把 house-state-3d 文件夹（里面有 models/ 等）放到手机根目录（/sdcard/house-state-3d 或 Termux ~/house-state-3d）即可自动识别。"
+echo "请手动刷新一次酒馆页面（若手机上有残留缓存或多账号，重启一次 SillyTavern 更稳妥）。"
 echo "秘语 Hub 档案仍在浏览器 localStorage（yyhub_v1）里，不会因更新扩展而丢失。"
