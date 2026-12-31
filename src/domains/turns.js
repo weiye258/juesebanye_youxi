@@ -24,7 +24,7 @@ export function createTurns(deps = {}) {
     let gameTurn = null; // flow 的「回退上一轮」要复用 gameTurn 的 handleHistoryAction，gameTurn 在 flow 之后创建 → 延迟引用
     const start = createTurnsStart({
         addOneMessage, applyProcessedResult, ctx, currentChatId, deleteLastMessage, getContext, llm, openPromptPresetsModal,
-        preProcessGeneratedText, presetTpl, settings, showToast, syncGameScreen,
+        preProcessGeneratedText, presetTpl, settings, showToast, syncGameScreen, generateWorldData: deps.generateWorldData,
         refreshNextBar: (...a) => flowRef.refreshNextBar(...a),
     });
     const flow = createTurnsFlow({

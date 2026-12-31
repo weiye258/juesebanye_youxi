@@ -5,6 +5,14 @@ function publicSummary(state) {
     return {
         chatId: state.chatId,
         mode: state.mode,
+        phase: state.phase || (state.mode === 'game' ? ((state.active && state.active.turnNumber > 0) ? 'active' : 'ready') : 'active'),
+        startClaimed: !!state.startClaimed,
+        presenceFacts: state.presenceFacts || {},
+        conversationPrompt: state.conversationPrompt || '',
+        conversationPromptEnabled: state.conversationPromptEnabled !== false,
+        roleplaySpeakerLock: state.roleplaySpeakerLock !== false,
+        gmCharacterName: state.gmCharacterName || '',
+        setupConfig: state.setupConfig || null,
         diceEnabled: state.diceEnabled === true,
         world: {
             name: state.world.name, genre: state.world.genre, setting: state.world.setting, tone: state.world.tone, difficulty: state.world.difficulty,

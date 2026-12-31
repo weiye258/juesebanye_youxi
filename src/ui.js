@@ -68,8 +68,18 @@ export const DEFAULT_SETTINGS = {
     autoAssets: true,
     showNextBar: true,
     gameAutoNarrate: true,
-    gameReplyTokens: 4096,
+    // 0 = 完全跟随酒馆「回复长度」（max_tokens），程序不擅自改大或改小；填正数才按填的值限制
+    gameReplyTokens: 0,
     roleplayReplyTokens: 0,
+    // 扮演模式是否开启全屏游戏界面（默认关闭，保持角色卡聊天原生体验）
+    roleplayGameScreen: false,
+    // 扮演模式发言锁定：程序指定唯一回应角色 + 玩家「睡着/离场」事实优先
+    roleplaySpeakerLock: true,
+    // 对话模式默认不跑标签解析（纯角色聊天）
+    conversationParseTags: false,
+    // 创建对应模式时默认勾选的预置控件包（设置页可改并落盘）
+    gameDefaultPresetIds: ['preset_bond', 'preset_homemap'],
+    roleplayDefaultPresetIds: ['preset_bond', 'preset_homemap'],
     gameScreen: true,
     typeSpeed: 1,
     autoPlayDelay: 900,

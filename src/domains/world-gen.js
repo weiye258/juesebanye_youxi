@@ -160,7 +160,7 @@ async function generateWorldData(input = {}) {
             out = await llm.quietGenerate({
                 quietPrompt,
                 quietName: 'Marinara 世界蓝图生成',
-                responseLength: 16384, // 对齐原版 GAME_SETUP_DEFAULT_OUTPUT_TOKENS
+                responseLength: null, // 跟随酒馆全局「回复长度」，不擅自放大 max_tokens 挤占上下文
                 skipWIAN: true,
                 removeReasoning: true,
             });

@@ -33,6 +33,16 @@ function defaultState(chatId) {
         v: migrations.CURRENT_VERSION,
         chatId,
         mode: 'conversation',
+        // 开局状态机（对齐 Marinara 原版 Game 创建流）：game 走 setup → ready → active；roleplay/conversation 直接 active
+        phase: 'active',
+        startClaimed: false,
+        // 玩家明确说出的角色状态事实（睡着 / 离开 / 醒来 / 回来），优先级高于上一拍模型预告
+        presenceFacts: {},
+        // 对话模式（Discord 式聊天）专用提示词与开关
+        conversationPrompt: '',
+        conversationPromptEnabled: true,
+        // 扮演模式发言锁定：每拍程序锁定唯一回应角色，睡觉/离场角色不进候选
+        roleplaySpeakerLock: true,
         createdAt: now,
         updatedAt: now,
         world: {

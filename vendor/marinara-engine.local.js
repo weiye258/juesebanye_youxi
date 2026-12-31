@@ -1,6 +1,6 @@
 /* ============================================================
  * 言渊台 · 本地离线引擎（构建产物，请勿直接编辑）
- * 来源：服务端插件 D:/SillyTavern/plugins/marinara-engine（index.js + engine/*.js）
+ * 来源：服务端插件 C:/Users/admin/AppData/Local/Temp/jys-mode-work/server-plugin（index.js + engine/*.js）
  * 垫片 / 启动器：build/local-engine-shim.js + build/local-engine-boot.js
  * 重新生成：node build/build-local-engine.mjs（npm run build 会自动调用）
  * ============================================================ */
@@ -430,6 +430,7 @@ const { registerMetaRoutes } = require('./routes/meta');
 const { registerWorldRoutes } = require('./routes/world');
 const { registerTurnRoutes } = require('./routes/turn');
 const { registerSessionRoutes } = require('./routes/session');
+const { registerLaunchRoutes } = require('./routes/launch');
 const { registerPresetRoutes } = require('./routes/presets');
 const { registerAssetRoutes } = require('./routes/assets');
 
@@ -446,6 +447,7 @@ module.exports = {
         registerWorldRoutes(router);
         registerTurnRoutes(router);
         registerSessionRoutes(router);
+        registerLaunchRoutes(router);
         registerRulesetRoutes(router);
         registerPresetRoutes(router);
         registerAssetRoutes(router);
@@ -3326,6 +3328,18 @@ const worldgenTypeLines = worldgenTypes.map(t => `  ${t.type}: ${t.worldgen}`).j
 const worldgenTypeEnum = worldgenTypes.map(t => t.type).join('|');
 
 const DEFAULTS = {
+    // ───────────── 三模式开局与扮演锁定（对齐 Marinara 骨架，可编辑落盘） ─────────────
+    conversationRules: `你正在「对话模式」中以角色本人的身份和「{{user}}」聊天（像当面闲聊或社交软件聊天一样，不是跑团主持人写小说）。
+- 只扮演回应你的角色本人，用自己的口吻、性格和与「{{user}}」的关系说话；绝不要替「{{user}}」写台词、做决定或行动。
+- 回复要自然、口语化、有活人感，像真人在聊天时会说的话；可以穿插一两句简短的动作或神态描写，但不要写大段旁白总结、不要罗列环境设定、不要写成剧本或章节。
+- 如果是群聊，只写当前轮到你回应的那一位角色的话，不要替群里其他人发言。
+- 不要使用 [choices]、[dice]、[widget]、[char] 等游戏指令标签，也不要出现「主持人」「回合」「选项」等字眼。`,
+    roleplaySpeakerLock: `<speaker_lock>本拍硬锁定（程序调度规则，优先于上一拍的剧情预告）：
+1. 本拍唯一可以回应、说话和行动的角色是「{{speaker}}」。只以 {{speaker}} 的身份、视角与口吻写这一拍，绝不替玩家「{{user}}」说话或做决定。
+2. 以下角色本拍绝对不能开口、接话、走过来、翻身上前或做任何动作：{{forbidden}}。即使上一拍末尾写了他们凑过来，也必须以玩家明确说出的事实（睡着/离开/不在场）为准，不得让他们出现。
+3. 除非玩家最新输入明确要求叫醒或叫回其中某人，否则他们全程保持原状态，最多被写一笔睡着的呼吸或空着的床位。本拍回复只写 {{speaker}} 的反应，到 {{speaker}} 的话音或动作停下为止，不要替其他角色接下一句话。</speaker_lock>`,
+    roleplaySpeakerTurnPrompt: `{{action_line}}本轮由程序指定由「{{speaker}}」单独回应：只写 {{speaker}} 本人的动作、神态、心理与台词（以 {{speaker}} 的角色卡设定与当前感知为准），不要写其他角色的回应台词，不要让睡着或不在场的角色出场行动，不要替玩家「{{user}}」说话或做决定。长度与文风按角色卡和场景自然发挥。`,
+    gameOpeningDirective: `Begin the game now with the first visible GM narration/dialogue segment. This is an invisible startup trigger, not a player action. Do not mention a start command.（现在直接开始本游戏的第一段主持人开场：依据当前世界设定、<opening_scene> 与在场角色状态写第一段可见的 GM 叙事与角色台词；这是不可见的系统启动信号，不是玩家的行动，正文中绝不提及「开始游戏」或这条指令，不替玩家行动或说话，照常输出本回合要求的标签并在结尾给 [choices] 选项。）`,
     // ───────────── 主持模式（GM） ─────────────
     gmStableRules: `请严格按照以下规则主持游戏：
 - 适时引入风险、危险、冲突、后果、发现、张力、关系变化、安静的时刻、世界细节和角色反应。保持连贯，延续既有的故事线、事件与伏笔；把握好剧情节奏，不要急于推进。
@@ -3672,6 +3686,10 @@ ${worldgenTypeLines}
 
 // 设置页里的展示顺序、分组和说明（中文标签）
 const META = [
+    { key: 'gameOpeningDirective', group: '开局与扮演', title: '主持（Game）开场启动指令', desc: '点「开始游戏」后作为不可见启动触发发给模型的开场要求；正文不提及开始指令' },
+    { key: 'roleplaySpeakerLock', group: '开局与扮演', title: '扮演（Roleplay）单角色发言锁定块', desc: '注入回合提示词最上方，硬锁本拍唯一说话角色；占位符 {{speaker}} {{user}} {{forbidden}}' },
+    { key: 'roleplaySpeakerTurnPrompt', group: '开局与扮演', title: '扮演（Roleplay）单角色生成指令', desc: '插件静默生成锁定角色回应时的指令；占位符 {{action_line}} {{speaker}} {{user}}' },
+    { key: 'conversationRules', group: '开局与扮演', title: '对话（Conversation）角色聊天规则', desc: '对话模式默认注入规则（Discord 式聊天，无游戏标签，不替玩家说话）；占位符 {{user}}' },
     { key: 'gmStableRules', group: '主持模式', title: '主持总规则（系统提示里最上面那一大段）', desc: '角色的世界观、公平性、有限视角、不替玩家说话等核心主持原则' },
     { key: 'gmMomentumRules', group: '主持模式', title: '剧情推进规则', desc: '每次回复至少推进一拍，结尾停在新的抉择点' },
     { key: 'speakerLines', group: '主持模式', title: '台词行输出格式（<output_format>）', desc: '叙述段 + [角色名] [main|side|whisper:目标|thought|action] [表情]: 内容的写法说明；全屏游戏界面按它分段' },
@@ -4250,7 +4268,7 @@ function label(map, value, fallback) {
 }
 
 function modeLabel(mode) {
-    return mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）';
+    return mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话';
 }
 
 function gmModeLabel(gmMode) {
@@ -6133,6 +6151,16 @@ function defaultState(chatId) {
         v: migrations.CURRENT_VERSION,
         chatId,
         mode: 'conversation',
+        // 开局状态机（对齐 Marinara 原版 Game 创建流）：game 走 setup → ready → active；roleplay/conversation 直接 active
+        phase: 'active',
+        startClaimed: false,
+        // 玩家明确说出的角色状态事实（睡着 / 离开 / 醒来 / 回来），优先级高于上一拍模型预告
+        presenceFacts: {},
+        // 对话模式（Discord 式聊天）专用提示词与开关
+        conversationPrompt: '',
+        conversationPromptEnabled: true,
+        // 扮演模式发言锁定：每拍程序锁定唯一回应角色，睡觉/离场角色不进候选
+        roleplaySpeakerLock: true,
         createdAt: now,
         updatedAt: now,
         world: {
@@ -7662,6 +7690,309 @@ function applyTemplateState(state, donor) {
 module.exports = { findTemplateState, applyTemplateState };
 });
 
+__def("engine/turn-policy.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 扮演模式回合策略（纯函数 + 显式状态写入，前后端与本地引擎打包共用）：
+// 1. 程序锁定本拍唯一发言角色（玩家点名优先，其次手动指定，否则在清醒在场角色里轮转）；
+// 2. 玩家明确说出的「XX 睡着了 / XX 离开了 / XX 醒了 / XX 回来了」事实优先于模型上一拍预告；
+// 3. 以指定角色视角重写历史角色归属，杜绝「该王秀兰回、王建国乱入」。
+
+const presets = require('./prompt-presets');
+
+function normName(v) {
+    return String(v || '').trim();
+}
+
+// 生成角色名别名（全名 + 长度 ≥ 2 的去姓短名），避免歧义短名误匹配
+function aliasListFor(name, allNames) {
+    const full = normName(name);
+    const out = new Set();
+    if (full) out.add(full);
+    if (full.length >= 3) {
+        const short = full.slice(-2);
+        const conflicts = allNames.some(other => other !== full && normName(other).endsWith(short));
+        if (!conflicts) out.add(short);
+    }
+    return Array.from(out).sort((a, b) => b.length - a.length);
+}
+
+function playerAliases(state) {
+    const set = new Set();
+    if (state && state.playerName) set.add(normName(state.playerName));
+    try {
+        const userName = state && state.userName;
+        if (userName) set.add(normName(userName));
+    } catch (_) { /* ignore */ }
+    return set;
+}
+
+function collectCandidateNames(state, history) {
+    const names = new Set();
+    const push = (v) => { const n = normName(v); if (n) names.add(n); };
+    if (state && state.roster && Array.isArray(state.roster.members)) {
+        for (const m of state.roster.members) push(m && m.name);
+    }
+    if (state && state.hud && Array.isArray(state.hud.chars)) {
+        for (const c of state.hud.chars) push(c && c.name);
+    }
+    if (state && Array.isArray(state.party)) for (const p of state.party) push(p && p.name);
+    // 玩家消息的发言者名字排除掉；同时排除明显的旁白 / 主持人 / 系统名
+    const nonChar = new Set(['旁白', '主持人', '系统', 'GM', 'gm', '旁白君']);
+    const userNames = new Set();
+    if (Array.isArray(history)) {
+        for (const m of history) {
+            if (m && (m.is_user || String(m.role || '').toLowerCase() === 'user')) {
+                const n = normName(m.name);
+                if (n) userNames.add(n);
+            }
+        }
+    }
+    const pNames = playerAliases(state);
+    const clean = Array.from(names).filter(n => !nonChar.has(n) && !userNames.has(n) && !pNames.has(n));
+    // 若 hud.chars / npcs 混进了非参演 NPC 而 roster 有明确名单，单聊时以 roster + hud.chars 合并为准（不强行裁掉 NPC，保留创意角色）
+    return clean;
+}
+
+function findMentionInText(text, name, allNames) {
+    const aliases = aliasListFor(name, allNames);
+    for (const a of aliases) {
+        const idx = String(text || '').lastIndexOf(a);
+        if (idx >= 0) return idx + a.length;
+    }
+    return -1;
+}
+
+// 从玩家文本中抽取「谁睡着/谁离开/谁醒/谁回来」的显式事实
+function extractPresenceFacts(text, candidates, playerName) {
+    const src = String(text || '');
+    if (!src.trim()) return {};
+    const facts = {};
+    const clauses = src.split(/[，。；;！!？?\n]+/).map(s => s.trim()).filter(Boolean);
+    let lastMentioned = '';
+    for (const clause of clauses) {
+        // 找出本句里每个角色名的出现位置（取最后一次出现的位置作为「主语后谓语」起点）
+        const pos = [];
+        for (const name of candidates) {
+            let best = -1;
+            for (const alias of aliasListFor(name, candidates)) {
+                const p = clause.lastIndexOf(alias);
+                if (p >= 0) best = Math.max(best, p + alias.length);
+            }
+            if (best >= 0) pos.push({ name, end: best });
+        }
+        pos.sort((a, b) => a.end - b.end);
+        let segments = pos.map((p, i) => ({
+            name: p.name,
+            text: clause.slice(p.end, i + 1 < pos.length ? pos[i + 1].end - 2 : clause.length),
+        }));
+        // 如果分句没有明确角色名，但出现了代词「他睡着了 / 她走了 / 他不在」等，绑定到上一分句最后提到的角色
+        if (!segments.length && lastMentioned && /(他|她|TA|ta)/.test(clause) && /(睡着|睡了|睡了|走了|离开|不在|醒|回来)/.test(clause)) {
+            // 只有代词后面紧跟状态词、或代词前没人名时才套用（简单保护：分句以代词/「叫」开头，或长度较短）
+            if (/^(他|她|TA|ta|叫|让|把)/.test(clause) || clause.length <= 10) {
+                segments = [{ name: lastMentioned, text: clause }];
+            }
+        }
+        for (const s of segments) {
+            const seg = s.text;
+            const f = {};
+            if (/(睡着|睡了|入睡|熟睡|睡熟|鼾声|呼呼大睡)/.test(seg) && !/(没睡|没睡着|未睡|装睡|假睡|难睡|失眠|睡不着|没有睡)/.test(seg)) {
+                f.asleep = true;
+            }
+            if (/(醒了|醒来|睡醒|醒转|叫醒|吵醒|叫醒了|弄醒)/.test(seg) && !/(没醒|没叫醒|未醒|叫不醒)/.test(seg)) {
+                f.asleep = false;
+            }
+            if (/(离开|走了|出门了|出去了|不在家|不在场|不在屋里|不在这|没来|躲起来)/.test(seg) && !/(没走|没有走|没离开|未离开)/.test(seg)) {
+                f.present = false;
+            }
+            if (/^(回了|回来了|来了|到场|出现了|进屋了)/.test(seg) || /(已经回来|赶回来|回到了)/.test(seg)) {
+                f.present = true;
+            }
+            if (Object.keys(f).length) {
+                f.evidence = clause.slice(0, 60);
+                facts[s.name] = Object.assign({}, facts[s.name] || {}, f);
+            }
+        }
+        if (pos.length) lastMentioned = pos[pos.length - 1].name;
+    }
+    void playerName;
+    return facts;
+}
+
+function isBlockedFromSpeaking(state, name) {
+    const facts = (state && state.presenceFacts) || {};
+    const f = facts[name];
+    if (f) {
+        if (f.asleep === true) return '睡着了';
+        if (f.present === false) return '不在场 / 已离开';
+    }
+    const c = state && state.hud && Array.isArray(state.hud.chars) ? state.hud.chars.find(x => x && x.name === name) : null;
+    if (c) {
+        if (c.asleep === true) return '睡着了';
+        if (c.present === false) return '不在场 / 已离开';
+    }
+    return '';
+}
+
+function applyPresenceFactsToState(state, facts) {
+    if (!state || !facts || typeof facts !== 'object') return [];
+    if (!state.presenceFacts || typeof state.presenceFacts !== 'object') state.presenceFacts = {};
+    if (!Array.isArray(state.hud.chars)) state.hud.chars = [];
+    const changed = [];
+    for (const [name, f] of Object.entries(facts)) {
+        if (!name || !f || typeof f !== 'object') continue;
+        const prev = state.presenceFacts[name] || {};
+        const next = Object.assign({}, prev);
+        if (f.asleep === true || f.asleep === false) next.asleep = f.asleep;
+        if (f.present === true || f.present === false) next.present = f.present;
+        if (next.asleep === true) next.present = true; // 睡着的在家/在场，只是不能醒来行动（除非玩家指定）
+        next.evidence = String(f.evidence || prev.evidence || '').slice(0, 120);
+        next.updatedAt = new Date().toISOString();
+        state.presenceFacts[name] = next;
+        // 同步到 HUD 角色追踪，使地图与感知卡一致
+        let c = state.hud.chars.find(x => x && x.name === name);
+        if (!c) {
+            c = { name, location: '', mood: '', outfit: '', present: true, note: '' };
+            state.hud.chars.push(c);
+        }
+        if (typeof next.asleep === 'boolean') c.asleep = next.asleep;
+        if (typeof next.present === 'boolean') c.present = next.present;
+        changed.push(name);
+    }
+    return changed;
+}
+
+function resolveNextSpeaker(state, opts = {}) {
+    const history = Array.isArray(opts.history) ? opts.history : [];
+    const candidates = collectCandidateNames(state, history);
+    const allKnown = Array.from(new Set([...candidates, ...Object.keys((state && state.presenceFacts) || {})])).filter(Boolean);
+    const blocked = [];
+    const available = [];
+    for (const name of allKnown) {
+        const why = isBlockedFromSpeaking(state, name);
+        if (why) blocked.push({ name, reason: why });
+        else available.push(name);
+    }
+    // 候选顺序稳定：优先按 roster / candidates 的出场顺序，而不是 presenceFacts 键顺序
+    const orderedAvailable = [
+        ...candidates.filter(n => available.includes(n)),
+        ...available.filter(n => !candidates.includes(n)),
+    ];
+
+    let speaker = '';
+    let reason = '';
+    const preferred = normName(opts.preferredName);
+    const lastUserText = String(opts.lastUserText || '');
+
+    // 1) 玩家最新话里明确点名（@名字 或 句中叫名字）
+    if (lastUserText) {
+        const atMatch = lastUserText.match(/@([^\s@，。；;！!？?]+)/);
+        if (atMatch) {
+            const hit = orderedAvailable.find(n => aliasListFor(n, allKnown).some(a => atMatch[1].includes(a) || a.includes(atMatch[1])));
+            if (hit) { speaker = hit; reason = '玩家 @ 点名'; }
+        }
+        if (!speaker) {
+            let best = null;
+            for (const n of orderedAvailable) {
+                const endIdx = findMentionInText(lastUserText, n, allKnown);
+                if (endIdx >= 0) {
+                    const tail = lastUserText.slice(endIdx, endIdx + 8);
+                    const directAddress = /^(你|说|呢|在吗|别|快|来|怎么|干什么|干嘛|喂)/.test(tail) ? 2 : 1;
+                    const score = endIdx + directAddress * 10000; // 点名称呼（名字+你/说/呢）权重最高，否则取最后提到的
+                    if (!best || score > best.score) best = { name: n, score };
+                }
+            }
+            if (best) { speaker = best.name; reason = '玩家提到该角色'; }
+        }
+        // 玩家点名了一个正睡着的人但没说要叫醒他：提示并锁给其他在场的人？不——尊重玩家锁定，但由前端提示；这里仍按程序优先级只从可行动里选。
+    }
+
+    // 2) 手动指定（界面下拉框 / 参数传入）
+    if (!speaker && preferred && orderedAvailable.includes(preferred)) {
+        speaker = preferred;
+        reason = '指定发言角色';
+    }
+
+    // 3) 自动轮转（上次发言者后面一位在场清醒角色）
+    if (!speaker && orderedAvailable.length) {
+        let lastSpeaker = '';
+        for (let i = history.length - 1; i >= 0; i--) {
+            const m = history[i];
+            if (!m || m.is_user || m.is_system) continue;
+            const role = String(m.role || '').toLowerCase();
+            if (role === 'assistant' || role === '') {
+                const nm = normName(m.name || (m.content && typeof m.content === 'string' ? '' : ''));
+                if (nm && orderedAvailable.includes(nm)) { lastSpeaker = nm; break; }
+            }
+        }
+        if (lastSpeaker) {
+            const idx = orderedAvailable.indexOf(lastSpeaker);
+            speaker = orderedAvailable[(idx + 1) % orderedAvailable.length];
+            reason = '按在场顺序轮换';
+        } else {
+            speaker = orderedAvailable[0];
+            reason = '首位在场角色';
+        }
+    }
+
+    return { speaker, reason, available: orderedAvailable, blocked };
+}
+
+function buildSpeakerLockBlock(speaker, blocked, userName) {
+    const forbidden = Array.isArray(blocked) && blocked.length
+        ? blocked.map(b => `${b.name}（${b.reason}）`).join('、')
+        : '无（其余参演角色均在场清醒，但本拍只准当前锁定角色说话，其他角色也不要插嘴接话）';
+    // 其他在场未锁定的角色也不能本拍接话——在模板里已写明「只准唯一锁定角色」，forbidden 再单独强调睡着/不在场者
+    return presets.tpl('roleplaySpeakerLock', {
+        speaker,
+        user: userName || '玩家',
+        forbidden,
+    });
+}
+
+// 把过滤后的聊天历史改写为「以 speaker 为唯一 assistant 视角」的对话序列
+function rewriteHistoryForSpeaker(history, speaker, playerName) {
+    if (!Array.isArray(history)) return undefined;
+    const out = [];
+    const pName = playerName || '玩家';
+    for (const m of history) {
+        if (!m) continue;
+        const role = String(m.role || '').toLowerCase();
+        const content = String(m.content ?? m.mes ?? '').trim();
+        if (!content) continue;
+        if (role === 'system' || m.is_system) {
+            out.push({ role: 'system', content });
+            continue;
+        }
+        if (m.is_user || role === 'user') {
+            const nm = String(m.name || '').trim();
+            const prefix = nm && nm !== pName && nm !== 'user' ? `【${nm}】` : `【${pName}】`;
+            out.push({ role: 'user', name: nm || undefined, content: content.startsWith('【') ? content : `${prefix}${content}` });
+            continue;
+        }
+        // assistant（其他角色 / 旁白）
+        const nm = String(m.name || '').trim();
+        if (nm === speaker) {
+            out.push({ role: 'assistant', name: speaker, content });
+        } else {
+            out.push({ role: 'user', content: `【${nm || '场景旁白'}】${content}` });
+        }
+    }
+    return out;
+}
+
+module.exports = {
+    aliasListFor,
+    collectCandidateNames,
+    extractPresenceFacts,
+    applyPresenceFactsToState,
+    isBlockedFromSpeaking,
+    resolveNextSpeaker,
+    buildSpeakerLockBlock,
+    rewriteHistoryForSpeaker,
+};
+});
+
 __def("engine/widget-spec.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -8149,6 +8480,19 @@ function buildMapFromWorld(src, w) {
 
 function initWorld(state, input, opts = {}) {
     const obj = extractJson(input) || {};
+    const resetWorld = opts.reset === true;
+    const keepSnapshot = resetWorld ? {
+        name: state.world && state.world.name,
+    } : null;
+    if (resetWorld) {
+        // 干净写入新蓝图：重置世界 / 进度 / HUD / 任务 / 时钟 / 背包，保留 roster 与玩家 / GM 基础身份
+        const base = stateUtil.defaultState(state.chatId);
+        for (const k of ['world', 'active', 'party', 'inventory', 'coins', 'journal', 'hud', 'clocks', 'story']) {
+            state[k] = base[k];
+        }
+        state.active.turnNumber = 0;
+        state.active.sessionNumber = 1;
+    }
     const w = state.world;
     const src = obj.world && typeof obj.world === 'object' ? obj.world : obj;
     // 兼容 Marinara 原生 setup JSON（blueprint.campaignPlan / blueprint.hudWidgets 等）与扁平写法。
@@ -8156,9 +8500,9 @@ function initWorld(state, input, opts = {}) {
     const plan = (bp.campaignPlan && typeof bp.campaignPlan === 'object' && !Array.isArray(bp.campaignPlan)) ? bp.campaignPlan
         : ((src.campaignPlan && typeof src.campaignPlan === 'object' && !Array.isArray(src.campaignPlan)) ? src.campaignPlan : {});
     w.name = String(src.name || src.worldName || w.name || '未命名世界').slice(0, 120);
-    w.genre = String(src.genre || w.genre || '奇幻').slice(0, 60);
+    w.genre = String(src.genre != null ? src.genre : (resetWorld ? '' : (w.genre || ''))).slice(0, 60);
     w.setting = String(src.setting || '').slice(0, 3000);
-    w.tone = String(src.tone || w.tone || '英雄冒险').slice(0, 60);
+    w.tone = String(src.tone != null ? src.tone : (resetWorld ? '' : (w.tone || ''))).slice(0, 60);
     w.difficulty = String(src.difficulty || w.difficulty || '普通').slice(0, 30);
     // 尺度：heat = plain | warm | adult | intense；rating 保持 Marinara 的 sfw / nsfw 二值。
     const heat = String(src.heat || w.heat || 'adult').toLowerCase();
@@ -8631,6 +8975,175 @@ function guard(handler) {
 module.exports = { logEvent, brief, getState, bad, fail, guard };
 });
 
+__def("routes/launch.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// 三模式开局状态机与扮演回合调度路由：
+// - /session/launch-setup：干净重置 state 并写入 mode 与 phase（game → setup；roleplay / conversation → active）
+// - /session/apply-blueprint：预览蓝图 JSON 确认后一次性落盘并切到 ready
+// - /session/mark-ready：跳过蓝图，直接 ready
+// - /session/claim-start：原子认领开始游戏（只成功一次），切到 active 并设置是否生成开场
+// - /turn/policy：提取玩家明确说出的在场/睡着事实并计算本拍应回应角色（不生成文本）
+const { getState, logEvent, guard } = require('./kit');
+const { publicSummary } = require('./summary');
+const stateUtil = require('../engine/state');
+const world = require('../engine/world');
+const turnPolicy = require('../engine/turn-policy');
+const { modeLabel } = require('../engine/report');
+
+function registerLaunchRoutes(router) {
+    router.post('/session/launch-setup', guard((req, res) => {
+        const cur = getState(req, res);
+        if (!cur) return;
+        const b = req.body || {};
+        const mode = ['conversation', 'roleplay', 'game'].includes(String(b.mode || '')) ? String(b.mode) : 'roleplay';
+        const fresh = stateUtil.defaultState(cur.chatId);
+        fresh.roster = cur.roster || fresh.roster;
+        if (b.keepWorld === true) {
+            fresh.world = cur.world || fresh.world;
+            fresh.hud = cur.hud || fresh.hud;
+            fresh.journal = cur.journal || fresh.journal;
+            fresh.clocks = cur.clocks || fresh.clocks;
+            fresh.gmPrompt = cur.gmPrompt || '';
+            fresh.gmInstructions = cur.gmInstructions || '';
+            fresh.setupConfig = cur.setupConfig || null;
+        }
+        fresh.mode = mode;
+        fresh.phase = mode === 'game' ? 'setup' : 'active';
+        fresh.startClaimed = false;
+        fresh.playerName = String(b.playerName || '').trim() || String(cur.playerName || '').trim() || '玩家';
+        fresh.playerIsParty = mode === 'game' ? (b.playerIsParty === true) : false;
+        if (mode === 'game') {
+            fresh.gmMode = b.gmMode === 'character' ? 'character' : 'standalone';
+            fresh.gmCharacterName = String(b.gmCharacterName || '').slice(0, 80);
+            fresh.gmPrompt = String(b.gmPrompt || '').slice(0, 12000);
+            fresh.gmInstructions = String(b.gmInstructions || '').slice(0, 12000);
+            if (!b.keepWorld) {
+                fresh.world.name = String(b.worldName || b.name || '').slice(0, 120);
+                fresh.world.overview = String(b.overview || '').slice(0, 12000);
+            }
+            fresh.world.genre = String(b.genre ?? '').slice(0, 60);
+            fresh.world.tone = String(b.tone ?? '').slice(0, 60);
+            if (b.setting != null) fresh.world.setting = String(b.setting || '').slice(0, 3000);
+            if (b.heat) fresh.world.heat = String(b.heat);
+            if (b.rating) fresh.world.rating = String(b.rating);
+            if (b.difficulty) fresh.world.difficulty = String(b.difficulty);
+            fresh.setupConfig = Object.assign({}, (fresh.setupConfig && typeof fresh.setupConfig === 'object') ? fresh.setupConfig : {}, {
+                genre: fresh.world.genre, tone: fresh.world.tone, heat: fresh.world.heat, difficulty: fresh.world.difficulty,
+                playerGoals: String(b.playerGoals || (b.goals && b.goals.join ? b.goals.join('；') : b.goals) || '').slice(0, 2000),
+                presetIds: Array.isArray(b.presetIds) ? b.presetIds.map(String).slice(0, 30) : [],
+                enableCustomWidgets: b.enableCustomWidgets !== false,
+            });
+        } else if (mode === 'roleplay') {
+            fresh.roleplaySpeakerLock = b.roleplaySpeakerLock !== false;
+            fresh.world.genre = String(b.genre || '');
+            fresh.world.tone = String(b.tone || '');
+            fresh.world.setting = String(b.setting || '').slice(0, 3000);
+            if (b.heat) fresh.world.heat = String(b.heat);
+            fresh.world.overview = String(b.overview || '').slice(0, 8000);
+            fresh.hud.widgets = [];
+        } else {
+            fresh.conversationPrompt = String(b.conversationPrompt || '').slice(0, 20000);
+            fresh.conversationPromptEnabled = b.conversationPromptEnabled !== false;
+            fresh.hud.widgets = [];
+        }
+        for (const m of ((fresh.roster && fresh.roster.members) || [])) {
+            if (m && m.name) {
+                const e = stateUtil.ensureChar(fresh, m.name);
+                if (e) e.present = true;
+            }
+        }
+        stateUtil.addLog(fresh, 'mode', `开局配置：${modeLabel(mode)}模式（phase=${fresh.phase}）`);
+        stateUtil.saveState(fresh);
+        logEvent(`开局配置落盘 → 聊天「${fresh.chatId}」${modeLabel(mode)}模式，阶段 ${fresh.phase}（干净新档）`);
+        res.json({ ok: true, mode, phase: fresh.phase, state: publicSummary(fresh) });
+    }));
+
+    router.post('/session/apply-blueprint', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const raw = req.body && (req.body.blueprint ?? req.body.world ?? req.body.jsonText);
+        const obj = world.extractJson(raw);
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+            res.status(400).json({ ok: false, error: '世界蓝图 JSON 无法解析，未改动当前状态' });
+            return;
+        }
+        state.mode = 'game';
+        world.initWorld(state, obj, { reset: true, chatIndex: req.body && req.body.chatIndex });
+        state.phase = 'ready';
+        state.startClaimed = false;
+        state.active.turnNumber = 0;
+        state.active.openingPending = false;
+        stateUtil.saveState(state);
+        logEvent(`世界蓝图已确认落盘 → 「${state.world.name || '未命名世界'}」phase → ready（待点开始游戏）`);
+        res.json({ ok: true, phase: state.phase, state: publicSummary(state) });
+    }));
+
+    router.post('/session/mark-ready', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        state.mode = 'game';
+        state.phase = 'ready';
+        state.startClaimed = false;
+        state.active.openingPending = false;
+        stateUtil.saveState(state);
+        res.json({ ok: true, phase: state.phase, state: publicSummary(state) });
+    }));
+
+    router.post('/session/claim-start', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        if (state.mode !== 'game') { res.status(400).json({ ok: false, error: '只有主持（Game）模式有开始游戏状态机' }); return; }
+        const skipOpening = !!(req.body && req.body.skipOpening);
+        if (state.phase === 'active' || state.startClaimed || (state.active && state.active.turnNumber > 0 && state.phase !== 'setup')) {
+            state.phase = 'active';
+            state.startClaimed = true;
+            stateUtil.saveState(state);
+            res.json({ ok: true, status: 'active', alreadyStarted: true, skipOpening, state: publicSummary(state) });
+            return;
+        }
+        if (state.phase === 'setup' && !(req.body && req.body.allowFromSetup)) {
+            res.status(409).json({ ok: false, error: '世界还未就绪（phase=setup），请先确认世界蓝图或点「直接用当前设定开局」' });
+            return;
+        }
+        state.phase = 'active';
+        state.startClaimed = true;
+        state.active.openingPending = !skipOpening;
+        stateUtil.addLog(state, 'mode', skipOpening ? '游戏已开始（跳过自动开场，由玩家先开口）' : '游戏已开始，正在生成开场回合');
+        stateUtil.saveState(state);
+        logEvent(`claim-start 认领成功 → phase=active（skipOpening=${skipOpening}）`);
+        res.json({ ok: true, status: 'active', alreadyStarted: false, skipOpening, state: publicSummary(state) });
+    }));
+
+    router.post('/turn/policy', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        const b = req.body || {};
+        const history = Array.isArray(b.history) ? b.history : [];
+        const lastUserText = String(b.lastUserText || '');
+        let applied = [];
+        if (lastUserText && b.recordFacts !== false) {
+            const allNames = turnPolicy.collectCandidateNames(state, history);
+            const facts = turnPolicy.extractPresenceFacts(lastUserText, allNames, state.playerName);
+            applied = turnPolicy.applyPresenceFactsToState(state, facts);
+            if (applied.length) {
+                stateUtil.addLog(state, 'presence', `玩家明确事实：${applied.join('、')} 在场/睡眠状态已更新`);
+                logEvent(`玩家事实优先：${applied.join('、')} 状态已更新（覆盖模型上一拍预告）`);
+            }
+        }
+        const decision = turnPolicy.resolveNextSpeaker(state, {
+            history,
+            preferredName: b.preferredName || '',
+            lastUserText,
+        });
+        if (applied.length) stateUtil.saveState(state);
+        res.json({ ok: true, decision, appliedFacts: applied, state: publicSummary(state) });
+    }));
+}
+
+module.exports = { registerLaunchRoutes };
+});
+
 __def("routes/meta.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -8704,7 +9217,11 @@ function registerMetaRoutes(router) {
         if (!['conversation', 'roleplay', 'game'].includes(mode)) { res.status(400).json({ ok: false, error: '模式无效' }); return; }
         if (state.mode !== mode) {
             state.mode = mode;
-            stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）'}`);
+            if (mode !== 'game') state.phase = 'active';
+            else if (!state.phase || state.phase === 'active') {
+                state.phase = (Number(state.active && state.active.turnNumber) > 0 || state.startClaimed) ? 'active' : 'ready';
+            }
+            stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话'}`);
             stateUtil.saveState(state);
             logEvent(`模式切换 → ${modeLabel(mode)}（聊天 ${state.chatId}）`);
         }
@@ -8890,7 +9407,8 @@ function registerSessionRoutes(router) {
             })).filter(m => m.name)
             : [];
         let inherited = null;
-        if (!existed && isGroup) {
+        // 默认干净开局：不再因同群名自动继承旧聊天的世界 / 模式（避免旧剧情串进新档）；只有用户显式勾选「继承模板」才继承
+        if (!existed && isGroup && b.inheritTemplate === true) {
             const donor = findTemplateState(groupName, groupId, chatId);
             if (donor) {
                 applyTemplateState(state, donor);
@@ -9097,6 +9615,14 @@ function publicSummary(state) {
     return {
         chatId: state.chatId,
         mode: state.mode,
+        phase: state.phase || (state.mode === 'game' ? ((state.active && state.active.turnNumber > 0) ? 'active' : 'ready') : 'active'),
+        startClaimed: !!state.startClaimed,
+        presenceFacts: state.presenceFacts || {},
+        conversationPrompt: state.conversationPrompt || '',
+        conversationPromptEnabled: state.conversationPromptEnabled !== false,
+        roleplaySpeakerLock: state.roleplaySpeakerLock !== false,
+        gmCharacterName: state.gmCharacterName || '',
+        setupConfig: state.setupConfig || null,
         diceEnabled: state.diceEnabled === true,
         world: {
             name: state.world.name, genre: state.world.genre, setting: state.world.setting, tone: state.world.tone, difficulty: state.world.difficulty,
@@ -9144,6 +9670,8 @@ const rulesets = require('../engine/rulesets');
 const tags = require('../engine/tags');
 const prompts = require('../engine/prompts');
 const perception = require('../engine/perception');
+const turnPolicy = require('../engine/turn-policy');
+const promptPresets = require('../engine/prompt-presets');
 const movement = require('../engine/movement');
 const ruleEngine = require('../engine/ruleEngine');
 const scheduleEngine = require('../engine/schedule');
@@ -9247,7 +9775,27 @@ function registerTurnRoutes(router) {
     router.post('/turn/prepare', guard((req, res) => {
         const state = getState(req, res);
         if (!state) return;
+        const b = req.body || {};
+        // 对话模式（Conversation）：只注入对话专用提示词，不改历史、不跑世界/感知/HUD、不注入游戏标签
+        if (state.mode === 'conversation') {
+            if (state.conversationPromptEnabled === false) {
+                res.json({ ok: true, mode: 'conversation', disabled: true, stable: '', turn: '', history: undefined, state: publicSummary(state) });
+                return;
+            }
+            const userName = String(state.playerName || '玩家');
+            const rawPrompt = String(state.conversationPrompt || '').trim() || promptPresets.get('conversationRules');
+            const stable = rawPrompt.replace(/\{\{\s*(user|player)\s*\}\}/g, userName);
+            res.json({ ok: true, mode: 'conversation', disabled: false, stable, turn: '', state: publicSummary(state) });
+            return;
+        }
         const mode = state.mode === 'game' ? 'game' : 'roleplay';
+        const speakerLockActive = mode === 'roleplay' && b.speakerLock === true;
+        const targetSpeaker = String(b.targetSpeaker || '').trim();
+        if (speakerLockActive && b.lastUserText && b.recordFacts !== false) {
+            const names = turnPolicy.collectCandidateNames(state, Array.isArray(b.history) ? b.history : []);
+            const applied = turnPolicy.applyPresenceFactsToState(state, turnPolicy.extractPresenceFacts(String(b.lastUserText), names, state.playerName));
+            if (applied.length) stateUtil.saveState(state);
+        }
         // 作息调度台：生成前把当前时间对应的角色位置同步好（首次补全位置；剧情造成的位置差异记为偏差，不瞬移）
         try {
             const sw = scheduleEngine.findWidget(state);
@@ -9292,9 +9840,20 @@ function registerTurnRoutes(router) {
         let viewer = '';
         // 扮演模式，或主持模式且地图声音感知开启（mapSound）：按「当前生成角色 / 在场角色能否听到」处理历史对话（听不清漏字、听不到留空）。
         const mapSound = !!(mode === 'game' && req.body && req.body.mapSound);
-        if ((mode === 'roleplay' || mapSound) && rawHistory) {
+        if ((mode === 'roleplay' || mapSound || speakerLockActive) && rawHistory) {
             try {
-                if (mapSound) {
+                if (speakerLockActive) {
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, {
+                        viewer: targetSpeaker || undefined,
+                        narratorMode: !targetSpeaker,
+                        ignoreGroupNudge: true,
+                    });
+                    ctxMeta = filtered.meta;
+                    viewer = (filtered.meta && filtered.meta.viewer) || targetSpeaker || filtered.viewer || '';
+                    const effSpeaker = targetSpeaker || viewer || '';
+                    historyOut = turnPolicy.rewriteHistoryForSpeaker(filtered.history, effSpeaker, state.playerName);
+                    viewer = effSpeaker;
+                } else if (mapSound) {
                     // 主持模式 + 地图声音：本拍由 active.nextSpeaker 决定按谁的听觉裁剪历史；
                     // 若它不在角色名单里（例如纯旁白回合），则保留完整历史，只给在场角色算「没听清/没听到」例外。
                     const nextSpeaker = String((state.active && state.active.nextSpeaker) || '').trim();
@@ -9324,14 +9883,20 @@ function registerTurnRoutes(router) {
         const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
         const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
         const viewerRoom = (ctxMeta && ctxMeta.viewerRoom) || '';
-        const turnParts = [prompts.buildTurnPrompt(state, mode, {
+        const turnParts = [];
+        if (speakerLockActive && targetSpeaker) {
+            const spDecision = turnPolicy.resolveNextSpeaker(state, { history: rawHistory || [], preferredName: targetSpeaker });
+            turnParts.push(turnPolicy.buildSpeakerLockBlock(targetSpeaker, spDecision.blocked, state.playerName));
+            if (spDecision.blocked.length) logEvent(`扮演发言锁定 → 本拍锁「${targetSpeaker}」，屏蔽：${spDecision.blocked.map(x => x.name + '(' + x.reason + ')').join('、')}`);
+        }
+        turnParts.push(prompts.buildTurnPrompt(state, mode, {
             homeMapConfig: mapCfg,
             viewer,
             viewerRoom,
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
             includeRuleEvents,
-        })];
+        }));
         if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
             if (iso) turnParts.push(iso);
@@ -9368,6 +9933,10 @@ function registerTurnRoutes(router) {
         if (!state) return;
         const text = String((req.body && req.body.text) || '');
         if (!text) { res.json({ ok: true, text: '', cards: [], effects: [] }); return; }
+        if (state.mode === 'conversation' && !(req.body && req.body.force)) {
+            res.json({ ok: true, text, cards: [], effects: [], state: publicSummary(state), skipped: true });
+            return;
+        }
         // 记录本回合开始前的站位，供「听觉上下文隔离」判断这一回合谁在场、谁隔着墙。
         const preScene = {
             mode: state.mode,
@@ -9555,7 +10124,7 @@ function registerWorldRoutes(router) {
         const state = getState(req, res);
         if (!state) return;
         const input = (req.body && (req.body.world ?? req.body.jsonText)) || {};
-        world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex });
+        world.initWorld(state, input, { chatIndex: req.body && req.body.chatIndex, reset: !!(req.body && req.body.reset) });
         const w = state.world;
         logEvent(`界面设置已保存 → ${settingsLine(state)}`);
         res.json({ ok: true, state: publicSummary(state) });

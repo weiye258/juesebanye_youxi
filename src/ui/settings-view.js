@@ -113,8 +113,8 @@ export function renderSettings(s, rulesets, state) {
     const gmBody = `
         ${gameOnly ? `
         <label><input type="checkbox" data-setting="gameAutoNarrate" ${s.gameAutoNarrate !== false ? 'checked' : ''}> 主持模式由主持人统一叙事（点选项 / 输入发送后只生成一条「旁白」回合，不走酒馆群聊的群发回复）</label>
-        <label>主持回合回复长度（tokens，默认 4096；酒馆全局「回复长度」默认 300 会让推理模型答成空消息，这里会兜底提升）
-            <input type="number" min="256" max="32768" step="256" data-setting="gameReplyTokens" value="${Number(s.gameReplyTokens) || 4096}"></label>
+        <label>主持回合回复长度（tokens，0 = 跟随酒馆全局「回复长度」，程序不改 max_tokens；填正数才按此值生成）
+            <input type="number" min="0" max="32768" step="256" data-setting="gameReplyTokens" value="${Number(s.gameReplyTokens) || 0}"></label>
         <label><input type="checkbox" data-chat-flag="autoChoices" ${state.autoChoices !== false ? 'checked' : ''}> 每回合结尾要求主持人给「下一步」选项（关 = 不要求、没有选项按钮）</label>
         <label><input type="checkbox" data-chat-flag="lightDice" ${state.lightDice !== false ? 'checked' : ''}> 轻量主持也主动掷骰（无属性表，d20 对 DC，骰面直接显示在消息末尾）</label>
         <label><input type="checkbox" data-chat-flag="diceEnabled" ${diceOn ? 'checked' : ''}> 启用完整骰子检定与属性面板（进阶：属性 / 技能 / 背包 / 规则集）</label>
@@ -173,9 +173,26 @@ export function renderSettings(s, rulesets, state) {
             <button data-mari-action="reset">清空当前聊天状态</button>
         </div>`;
 
+    const presetLib = Array.isArray(s.presetWidgets) ? s.presetWidgets : [];
+    const presetPickerHtml = (key, label) => {
+        const selIds = new Set(Array.isArray(s[key]) ? s[key].map(String) : []);
+        const boxes = presetLib.length
+            ? presetLib.map(w => `<label class="mari-launch-preset-item" style="display:inline-flex;align-items:center;gap:4px;margin:2px 10px 2px 0"><input type="checkbox" data-launch-preset-key="${key}" value="${esc(w.id)}" ${selIds.has(String(w.id)) ? 'checked' : ''}> ${esc((w.icon || '') + ' ' + (w.label || w.id))}</label>`).join('')
+            : '<div class="mari-hint">预置控件库尚未加载，稍后重开设置页即可勾选。</div>';
+        return `<div class="mari-launch-preset-group"><div style="margin:4px 0 2px;font-weight:600">${label}</div>${boxes}</div>`;
+    };
+    const launchBody = `
+        <label><input type="checkbox" data-setting="roleplaySpeakerLock" ${s.roleplaySpeakerLock !== false ? 'checked' : ''}> 扮演模式发言锁定（程序指定唯一回应角色；玩家说「王建国睡着了」后王建国不再接话或乱入）</label>
+        <label><input type="checkbox" data-setting="roleplayGameScreen" ${s.roleplayGameScreen === true ? 'checked' : ''}> 扮演模式开启原版全屏游戏界面（默认关闭，保持角色卡原生聊天界面）</label>
+        <label><input type="checkbox" data-setting="conversationParseTags" ${s.conversationParseTags === true ? 'checked' : ''}> 对话模式也解析游戏标签（默认关闭：纯角色聊天，不跑数值 / 标签）</label>
+        ${presetPickerHtml('gameDefaultPresetIds', '主持（Game）模式默认加入的预置控件包：')}
+        ${presetPickerHtml('roleplayDefaultPresetIds', '扮演（Roleplay）模式默认加入的预置控件包：')}
+        <div class="mari-hint">所有静默生成（开场、蓝图、作息、扮演推进）默认 responseLength = null：回复长度完全由你在酒馆里设置的「回复长度」决定，插件不预留也不强改。大段提示词（开场指令、发言锁定块、对话规则等）在上方「提示词预设 → 开局与扮演」里可改并落盘。</div>`;
+
     return `
         <div class="mari-settings">
             <div class="mari-hint">设置已按功能收起：点下面任意一栏展开；每栏只显示相关选项，不用再翻长页面找功能。</div>
+            ${group('launch', '🎬 开局与三模式默认', launchBody)}
             ${group('basic', `${icon('plug')} 基础开关`, basicBody)}
             ${group('ui', `${icon('monitor')} 界面与显示`, uiBody)}
             ${group('gm', `${icon('gamepad-2')} 主持、回合与提示词`, gmBody)}

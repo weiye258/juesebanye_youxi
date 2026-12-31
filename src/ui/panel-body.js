@@ -164,6 +164,16 @@ export function createPanelBody(deps) {
                 }
             });
         });
+        // 「开局与三模式默认」预置控件包多选框（数组字段）
+        body.querySelectorAll('[data-launch-preset-key]').forEach(el => {
+            el.addEventListener('change', async () => {
+                const key = el.dataset.launchPresetKey;
+                if (!key) return;
+                const checked = Array.from(body.querySelectorAll(`input[data-launch-preset-key="${CSS.escape(key)}"]:checked`)).map(i => String(i.value || '')).filter(Boolean);
+                settings[key] = checked;
+                await handlers.saveSettings();
+            });
+        });
         // 功能控件设置已收进各自控件编辑框（不再有独立设置分组），这里无需额外绑定
         // 单价输入框（输入 / 缓存命中 / 输出）：聚焦全选、边打边存（防抖 500ms）、回车或失焦立即保存；只接受 ≥0 的数字
         body.querySelectorAll('input.mari-price-input').forEach(inp => {

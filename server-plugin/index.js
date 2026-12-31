@@ -7,6 +7,7 @@ const { registerMetaRoutes } = require('./routes/meta');
 const { registerWorldRoutes } = require('./routes/world');
 const { registerTurnRoutes } = require('./routes/turn');
 const { registerSessionRoutes } = require('./routes/session');
+const { registerLaunchRoutes } = require('./routes/launch');
 const { registerPresetRoutes } = require('./routes/presets');
 const { registerAssetRoutes } = require('./routes/assets');
 
@@ -23,6 +24,7 @@ module.exports = {
         registerWorldRoutes(router);
         registerTurnRoutes(router);
         registerSessionRoutes(router);
+        registerLaunchRoutes(router);
         registerRulesetRoutes(router);
         registerPresetRoutes(router);
         registerAssetRoutes(router);

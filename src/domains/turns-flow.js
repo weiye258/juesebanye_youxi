@@ -254,9 +254,24 @@ function refreshNextBar() {
         const msg = ctx.chat[idx];
         const choices = (msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
         const canRollback = !!findLastRound(ctx.chat || []);
+        const rpLockOn = rt.state.mode === 'roleplay' && settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false;
+        const pf = (rt.state.presenceFacts && typeof rt.state.presenceFacts === 'object') ? rt.state.presenceFacts : {};
+        const playerN = String(rt.state.playerName || (ctx.name1 || '')).trim();
+        const rosterMembers = (rt.state.roster && Array.isArray(rt.state.roster.members)) ? rt.state.roster.members : [];
+        const speakers = rpLockOn ? rosterMembers
+            .map(m => m && m.name).filter(n => n && n !== playerN).map(n => {
+                const f = pf[n];
+                const reason = f && f.asleep === true ? '睡着' : (f && f.present === false ? '不在场' : '');
+                return { name: n, blockedReason: reason };
+            }) : [];
         showNextBar({
-            choices,
+            choices: rpLockOn ? [] : choices,
             mode: rt.state.mode,
+            canContinue: rpLockOn ? true : undefined,
+            showSpeakerPicker: rpLockOn,
+            speakers,
+            selectedSpeaker: rt.rpSpeakerManualOnce || '',
+            onSpeakerChange: (name) => { rt.rpSpeakerManualOnce = name || null; refreshNextBar(); },
             busy: rt.nextBusy,
             generating: rt.stGenerating,
             canRollback,

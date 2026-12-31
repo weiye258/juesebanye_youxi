@@ -14,6 +14,13 @@ export function createTurnsGameTurn(deps) {
 function gameTurnInterceptActive() {
     if (!settings.enabled || settings.gameAutoNarrate === false) return false;
     if (!rt.state || !hasGameScreenMode(rt.state)) return false;
+    if (rt.state.mode === 'conversation') return false;
+    // 扮演模式：开启发言锁定时接管输入发送，确保先记录「睡着/离场」事实并锁定唯一回应角色
+    if (rt.state.mode === 'roleplay') {
+        const lockOn = settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false;
+        if (rt.nextBusy || rt.stGenerating || rt.openingBusy) return false;
+        return lockOn && currentChatId() === rt.state.chatId;
+    }
     // 主持控制归「下一拍调度」控件：控件不存在、或关掉主持控制，就回到酒馆原生发言逻辑。
     const hw = ((rt.state.hud && rt.state.hud.widgets) || []).find(w => w && w.type === 'host_director' && w.enabled !== false);
     if (!hw || (hw.config && hw.config.hostControl === false)) return false;
