@@ -125,6 +125,50 @@ test('normalizeWidget 保留 parentId / aggregateChildren（默认 true）', () 
     assert.doesNotThrow(() => JSON.parse(w3.homeMapConfig));
 });
 
+test('旧版把 rules / homemap 退化成 counter 后：按标题纠正类型，重复空壳规则合并为一条', () => {
+    const legacy = [
+        { id: 'r1', type: 'counter', label: '事件规则（阈值触发）', icon: '⚡', count: 0 },
+        { id: 'r2', type: 'counter', label: '事件规则（阈值触发）', icon: '⚡', count: 0 },
+        { id: 'r3', type: 'counter', label: '事件规则（阈值触发）', icon: '⚡', count: 0 },
+        { id: 'm1', type: 'counter', label: 'HUD 家庭户型图', icon: '🏠', count: 0 },
+        { id: 's1', type: 'schedule', label: '多角色作息 · 动静调度台' },
+    ];
+    const res = hud.normalizeLegacyWidgetTypes(legacy);
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.widgets.map(w => `${w.id}:${w.type}`), ['r1:rules', 'm1:homemap', 's1:schedule']);
+    const fe = feTree.normalizeLegacyWidgetTypes(legacy);
+    assert.deepEqual(fe.widgets.map(w => `${w.id}:${w.type}`), ['r1:rules', 'm1:homemap', 's1:schedule']);
+    assert.equal(hud.normalizeWidget({ id: 'x', type: 'counter', label: 'HUD 家庭户型图' }).type, 'homemap');
+    assert.equal(hud.normalizeWidget({ id: 'y', label: '事件规则（阈值触发）' }).type, 'rules');
+    assert.equal(hud.normalizeWidget({ id: 'n', type: 'counter', label: '金币' }).type, 'counter');
+});
+
+test('读档时自动把旧版 counter 规则的控件恢复为 rules / homemap 并落盘', () => {
+    const chatId = '__tmp_legacy_widget_' + Date.now();
+    const file = path.join(__dirname, '../server-plugin/data', crypto.createHash('sha256').update(chatId, 'utf8').digest('hex').slice(0, 32) + '.json');
+    try {
+        const s = stateEngine.defaultState(chatId);
+        s.hud.widgets = [
+            { id: 'r1', type: 'rules', label: '事件规则（阈值触发）' },
+            { id: 'm1', type: 'homemap', label: 'HUD 家庭户型图' },
+        ];
+        stateEngine.saveState(s);
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        raw.hud.widgets = [
+            { id: 'r1', type: 'counter', label: '事件规则（阈值触发）', count: 0 },
+            { id: 'r2', type: 'counter', label: '事件规则（阈值触发）', count: 0 },
+            { id: 'm1', type: 'counter', label: 'HUD 家庭户型图', count: 0 },
+        ];
+        fs.writeFileSync(file, JSON.stringify(raw), 'utf8');
+        const loaded = stateEngine.loadState(chatId);
+        assert.deepEqual(loaded.hud.widgets.map(w => `${w.id}:${w.type}`), ['r1:rules', 'm1:homemap']);
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.deepEqual(saved.hud.widgets.map(w => `${w.id}:${w.type}`), ['r1:rules', 'm1:homemap']);
+    } finally {
+        for (const f of [file, file + '.bak']) { try { fs.unlinkSync(f); } catch (_) { /* ignore */ } }
+    }
+});
+
 test('存档里户型 JSON 被旧版截断损坏时，从 .bak 恢复上一份可用户型配置并保留备份', () => {
     const chatId = '__tmp_hm_recover_' + Date.now();
     const good = JSON.stringify({ title: '好户型', rooms: [{ id: 'a', name: '客厅' }] });

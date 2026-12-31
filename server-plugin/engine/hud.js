@@ -70,6 +70,46 @@ function sanitizeCustomConfig(rawCfg) {
     return cfg;
 }
 
+function inferLegacyWidgetType(raw, label, type) {
+    const t = String(type || '').toLowerCase();
+    if (t && t !== 'counter') return t;
+    const lab = String(label || '').trim();
+    if (!lab) return t;
+    // 旧版服务端不认识 rules / homemap 等新类型时会把它们退化成 counter；
+    // 存档里只剩标题能证明原类型，读档 / 保存时按标题纠正回来，并把重复的空壳规则合并成一条。
+    if (/家庭户型图/i.test(lab)) return 'homemap';
+    if (/事件规则/.test(lab)) return 'rules';
+    if (/多角色作息/.test(lab) || /动静调度台/.test(lab)) return 'schedule';
+    if (/节点地图/.test(lab)) return 'nodemap';
+    return t;
+}
+
+function normalizeLegacyWidgetTypes(widgets) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const out = [];
+    const seenLegacy = new Set();
+    let changed = false;
+    for (const raw of list) {
+        if (!raw || typeof raw !== 'object') { out.push(raw); continue; }
+        const rawType = String(raw.type || '').toLowerCase();
+        const legacy = !rawType || rawType === 'counter' || !WIDGET_TYPES.has(rawType);
+        if (!legacy) { out.push(raw); continue; }
+        const label = String(raw.label || raw.name || '').trim();
+        const inferred = inferLegacyWidgetType(raw, label, rawType);
+        if (!inferred || inferred === rawType || !WIDGET_TYPES.has(inferred)) { out.push(raw); continue; }
+        const cfg = (raw.config && typeof raw.config === 'object') ? raw.config : {};
+        const hasRule = !!(String(raw.ruleConfig || cfg.ruleConfig || '').trim() || (Array.isArray(raw.sendTriggers) && raw.sendTriggers.length) || (Array.isArray(cfg.sendTriggers) && cfg.sendTriggers.length));
+        const hasMap = !!(String(raw.homeMapConfig || cfg.homeMapConfig || '').trim());
+        const key = `${inferred}|${label}`;
+        if (inferred === 'rules' && !hasRule && seenLegacy.has(key)) { changed = true; continue; }
+        if (inferred === 'homemap' && !hasMap && seenLegacy.has(key)) { changed = true; continue; }
+        seenLegacy.add(key);
+        out.push(Object.assign({}, raw, { type: inferred }));
+        changed = true;
+    }
+    return { widgets: out, changed };
+}
+
 function normalizeWidget(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
     const cfg = (raw.config && typeof raw.config === 'object' && !Array.isArray(raw.config)) ? raw.config : {};
@@ -80,13 +120,17 @@ function normalizeWidget(raw, idx = 0) {
     let type = String(raw.type || '').toLowerCase();
     if (isCustom) {
         type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
-    } else if (!WIDGET_TYPES.has(type)) {
-        if (cfg.items || raw.items) type = 'list';
-        else if (cfg.stats || raw.stats) type = 'stat_block';
-        else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
-        else if (cfg.count != null || raw.count != null) type = 'counter';
-        else if (cfg.max != null || raw.max != null) type = 'progress_bar';
-        else type = 'counter';
+    } else {
+        const inferred = inferLegacyWidgetType(raw, label, type);
+        if (inferred && WIDGET_TYPES.has(inferred)) type = inferred;
+        if (!WIDGET_TYPES.has(type)) {
+            if (cfg.items || raw.items) type = 'list';
+            else if (cfg.stats || raw.stats) type = 'stat_block';
+            else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
+            else if (cfg.count != null || raw.count != null) type = 'counter';
+            else if (cfg.max != null || raw.max != null) type = 'progress_bar';
+            else type = 'counter';
+        }
     }
     const w = {
         id,
@@ -493,6 +537,7 @@ function applyWidgetUpdate(state, p, raw) {
 module.exports = {
     WIDGET_TYPES,
     normalizeWidget,
+    normalizeLegacyWidgetTypes,
     findWidget,
     widgetBrief,
     widgetPromptLines,

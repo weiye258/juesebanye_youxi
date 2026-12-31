@@ -10,6 +10,44 @@ export function widgetLabel(w) {
     return String((w && (w.label || w.id)) || '').trim();
 }
 
+/** 旧版保存把 rules / homemap 等新类型退化成 counter 时，按标题纠正回来 */
+export function inferLegacyWidgetType(w) {
+    const rawType = String((w && w.type) || '').toLowerCase();
+    if (rawType && rawType !== 'counter') return rawType;
+    const label = String((w && (w.label || w.name)) || '').trim();
+    if (!label) return rawType;
+    if (/家庭户型图/i.test(label)) return 'homemap';
+    if (/事件规则/.test(label)) return 'rules';
+    if (/多角色作息/.test(label) || /动静调度台/.test(label)) return 'schedule';
+    if (/节点地图/.test(label)) return 'nodemap';
+    return rawType;
+}
+
+/** 修复旧版存档被退化成 counter 的 HUD 控件类型；重复的旧空壳事件规则只保留一条 */
+export function normalizeLegacyWidgetTypes(widgets) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const out = [];
+    const seenLegacy = new Set();
+    let changed = false;
+    for (const raw of list) {
+        if (!raw || typeof raw !== 'object') { out.push(raw); continue; }
+        const rawType = String(raw.type || '').toLowerCase();
+        const inferred = inferLegacyWidgetType(raw);
+        if (!inferred || inferred === rawType || (rawType && rawType !== 'counter')) { out.push(raw); continue; }
+        const cfg = (raw.config && typeof raw.config === 'object') ? raw.config : {};
+        const label = widgetLabel(raw);
+        const hasRule = !!(String(raw.ruleConfig || cfg.ruleConfig || '').trim() || (Array.isArray(raw.sendTriggers) && raw.sendTriggers.length) || (Array.isArray(cfg.sendTriggers) && cfg.sendTriggers.length));
+        const hasMap = !!(String(raw.homeMapConfig || cfg.homeMapConfig || '').trim());
+        const key = `${inferred}|${label}`;
+        if (inferred === 'rules' && !hasRule && seenLegacy.has(key)) { changed = true; continue; }
+        if (inferred === 'homemap' && !hasMap && seenLegacy.has(key)) { changed = true; continue; }
+        seenLegacy.add(key);
+        out.push(Object.assign({}, raw, { type: inferred }));
+        changed = true;
+    }
+    return { widgets: out, changed };
+}
+
 function mapWidgets(widgets) {
     const byId = new Map();
     for (const w of (Array.isArray(widgets) ? widgets : [])) {

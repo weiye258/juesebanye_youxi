@@ -96,6 +96,7 @@ export function createHudView(gs) {
 
     function renderMapBox(state) {
         if (!gs.els.map) return;
+        gs.ensureWidgetTypes(state);
         const st = getSettings();
         const cid = (state && state.chatId) || 'global';
         // 节点地图控件（type=nodemap）

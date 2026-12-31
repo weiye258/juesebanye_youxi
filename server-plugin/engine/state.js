@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const storage = require('./storage');
 const migrations = require('./migrations');
 const widgetTree = require('./widget-tree');
+const hud = require('./hud');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const MAX_LOG = 300;
@@ -228,6 +229,12 @@ function loadState(chatId) {
         } catch (_) { /* ignore */ }
         // 控件父子归属：清掉指向不存在 / 成环的 parentId；旧事件规则只有 mapWidgetId 时补上 parentId 便于树形展示
         if (!Array.isArray(merged.hud.widgets)) merged.hud.widgets = [];
+        // 旧版服务端不识别 rules / homemap 等新控件类型时会把它们退化成 counter，读档时按标题修复并合并重复空壳
+        const legacyWidgets = hud.normalizeLegacyWidgetTypes(merged.hud.widgets);
+        if (legacyWidgets.changed) {
+            merged.hud.widgets = legacyWidgets.widgets;
+            mig.changed = true;
+        }
         const fixedWidgets = widgetTree.normalizeWidgetParents(merged.hud.widgets);
         if (fixedWidgets.some((w, i) => w !== merged.hud.widgets[i])) {
             merged.hud.widgets = fixedWidgets;
