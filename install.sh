@@ -82,6 +82,19 @@ for base in "$ST"/data/*/extensions; do
 done
 
 echo ""
+# 2.5) 服务端引擎插件 marinara-engine（扮演 / 主持后端）：只更新代码，保留 data/ 里的会话存档与规则集。
+#      以前这个插件不在脚本里，手机上一旦没同步新版后端，新路由 404，前端 api.js 会静默回落浏览器本地引擎 → 各种怪 bug。
+if [ -d "$SRC/server-plugin" ]; then
+  PE="$ST/plugins/marinara-engine"
+  mkdir -p "$PE"
+  cp -f "$SRC/server-plugin/index.js" "$PE/index.js"
+  cp -f "$SRC/server-plugin/package.json" "$PE/package.json"
+  rm -rf "$PE/engine" "$PE/routes"
+  cp -r "$SRC/server-plugin/engine" "$PE/engine"
+  cp -r "$SRC/server-plugin/routes" "$PE/routes"
+  echo "服务端引擎插件 -> $PE（保留 data/ 存档）"
+fi
+
 # 3) 安装「房屋剧本」同款 3D 资源服务服务端插件（随酒馆自动拉起资源包里的 server.js）
 if [ -d "$SRC/server-plugins/house-state-3d-res" ]; then
   mkdir -p "$ST/plugins/house-state-3d-res"
