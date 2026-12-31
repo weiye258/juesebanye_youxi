@@ -1,14 +1,14 @@
 // HUD 户型图 · 主渲染 renderHudHomeMap（P3 从 hudmap.js 拆出）
 import { esc } from '../core/dom.js';
 import { resolveHudHomeMapConfig } from './config.js';
-import { matchRoom, roomOccupants, roomView, resolveHudPair } from './occupants.js';
+import { matchRoom, resolveSelfRoom, roomOccupants, roomView, resolveHudPair } from './occupants.js';
 import { sceneLayers, occupantsSvg, privacyOverlay, soundLeakSvg, prefersReducedMotion } from './scene.js';
 import { findStageRiskWidget, clampStageText, stagePeepFxSvg } from './stagefx.js';
 import { getMapLive } from './live.js';
 import { roomPointsSvg, roomHasBlurOccluder, doorsSvg } from './roomfx.js';
 import { inferPairPoseId } from './pose.js';
 
-function readChatMessages() {
+export function readChatMessages() {
     let out = [];
     try {
         const sc = typeof window !== 'undefined' && window.SillyTavern;
@@ -32,14 +32,14 @@ function readChatMessages() {
     return out;
 }
 
-function cleanNarration(text) {
+export function cleanNarration(text) {
     return String(text || '')
         .replace(/^\s*旁白\s*[:：]\s*/g, '')
         .replace(/\s+/g, ' ')
         .trim();
 }
 
-function stripMapTags(text) {
+export function stripMapTags(text) {
     return String(text || '')
         .replace(/\[[^\]\n]{0,220}\]/g, ' ')
         .replace(/<[^>]+>/g, ' ')
@@ -85,7 +85,7 @@ export function renderHudHomeMap(state, settings, widget) {
     const chatId = (state && state.chatId) || 'global';
     const live = getMapLive(chatId);
     const location = String((state && state.active && (state.active.location || state.active.whereYouAre)) || '').trim();
-    const currentRoom = matchRoom(location, cfg.rooms);
+    const currentRoom = resolveSelfRoom(state, cfg.rooms, matchRoom(location, cfg.rooms));
     const occMap = roomOccupants(state, cfg.rooms, currentRoom);
     // 把当前播放到的角色台词塞进角色头顶气泡（播放器实时写入 live；没有时回退 state 里的 speech）
     if (live && live.speeches && typeof live.speeches === 'object') {
@@ -258,7 +258,8 @@ export function renderHudHomeMap(state, settings, widget) {
         const occ = occFor(room.id);
         const view = roomView(room, isCurrent, occ, hh);
         const { x, y, w, h } = room;
-        const labelW = Math.min(w - 8, Math.max(22, room.name.length * 7.8 + 10));
+        const labelName = (Number(room.floor) > 1 ? '二楼·' : '') + room.name;
+        const labelW = Math.min(w - 8, Math.max(22, labelName.length * 7.8 + 10));
         const showSound = eff.hear && view !== 'open' && room.sound;
         const occText = occ.length ? ` · 在：${occ.map(o => o.name).join('、')}` : '';
         const soundText = showSound ? ` · 漏音：${room.sound}` : '';
@@ -292,7 +293,7 @@ export function renderHudHomeMap(state, settings, widget) {
             ${privacyOverlay(room, view)}
             ${soundLeakSvg(room, view, cfg)}
             <rect x="${x + 4}" y="${y + 3}" width="${labelW}" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
-            <text x="${x + 8}" y="${y + 11}" font-size="${room.scene === 'hall' ? 7 : 8}" font-weight="700" fill="${isCurrent ? '#ffd0e2' : 'rgba(255,255,255,.94)'}">${esc(room.name)}</text>
+            <text x="${x + 8}" y="${y + 11}" font-size="${room.scene === 'hall' ? 7 : 8}" font-weight="700" fill="${isCurrent ? '#ffd0e2' : 'rgba(255,255,255,.94)'}">${esc(labelName)}</text>
             ${peekParts ? `<g class="hm-stage-parts" filter="url(#hm-shadow)"><rect x="${(x + w - peekChipW - 4).toFixed(1)}" y="${y + 3}" width="${peekChipW.toFixed(1)}" height="10" rx="3" fill="rgba(40,7,18,.94)" stroke="rgba(255,100,150,.85)" stroke-width="0.8"/><text x="${(x + w - 7).toFixed(1)}" y="${y + 10.5}" text-anchor="end" font-size="5.4" font-weight="800" fill="#ffd6e3">${esc(clampStageText(peekChipText, 14))}</text></g>` : ''}
             ${showBadge ? `<rect x="${x + w - badgeW - 4}" y="${y + 3}" width="${badgeW}" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="${x + w - 5}" y="${y + 10.7}" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">${esc(badge)}</text>` : ''}
             ${isCurrent ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="none" stroke="#ff8ab5" stroke-width="1.6"/>` : ''}

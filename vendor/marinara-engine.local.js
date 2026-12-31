@@ -1167,12 +1167,17 @@ function widgetPromptLines(state) {
         }
         if (kind === 'homemap') {
             let rooms = [];
+            let stagePrompt = '用 [stage: who="角色名", room="房间名", at="沙发|床边|椅子|桌边|门后|窗边|墙边|空地", pose="站贴|坐贴|躺贴|拥抱|靠墙|跪贴", with="另一角色(可空)", cover="毛毯|沙发(可空)", act="简短动作描述"] 更新角色当前在房间里的具体站位和动作；角色移动、坐下、躺下、靠墙、拥抱、躲藏、盖毛毯时输出；同一角色只保留最新一条；没变化不用重复。';
             try {
                 const cfg = JSON.parse(w.homeMapConfig || '{}');
                 rooms = (Array.isArray(cfg.rooms) ? cfg.rooms : []).map(r => r && r.name).filter(Boolean);
+                const st = cfg.map3d && cfg.map3d.stage;
+                if (st && st.enabled === false) stagePrompt = '';
+                else if (st && st.prompt != null && String(st.prompt).trim()) stagePrompt = String(st.prompt).trim();
             } catch (_) { /* 配置为空或格式不对时用通用说明 */ }
             let desc = `- [${w.id}] ${w.icon || '🏠'}${w.label} (homemap) = 半景家庭户型图${rooms.length ? `（房间：${rooms.join('、')}）` : ''}`;
             desc += ` | 用 [char: who="角色名", location="房间名"] 更新其他角色所在房间；用 [time: location="房间名"] 切换玩家当前所在地点`;
+            if (stagePrompt) desc += ` | 舞台标签：${stagePrompt}`;
             if (customPrompt) desc += ` | 提示词：${customPrompt}`;
             return desc;
         }
@@ -3935,6 +3940,8 @@ function currentHostInfo(state) {
     return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim() };
 }
 
+const HOST_LOCK_PROMPT_DEFAULT = '【本拍硬锁定】本拍唯一允许接话和行动的角色是「{{next}}」。本拍只写玩家本轮输入的动作，以及「{{next}}」的台词、动作与神态；其他角色一律不得新增台词、动作、心理、进场、靠近、递东西或打断，只能保持上一拍的位置与状态，即使同处一室也只作为静止背景。玩家本轮明确说某人已经睡着、离开、不在场时，这句话就是既成事实，优先级高于上一拍的任何预告（例如“马上端面过来”这类尚未发生的事一律作废）：不得让他醒来、出现、进屋、出声或被选为下一拍，并写 [presence: who="角色名" present="no"] 记录；只有玩家明确叫醒 / 召回才能再出场。';
+
 function ownerIsSupport(owner, cfg) {
     const o = String(owner || '').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
@@ -3962,7 +3969,7 @@ function hostDirectorBlock(state) {
     const lines = [];
     lines.push('<host_director>');
     lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + (info.scope || info.name) + '）' : '（主主持）'}`);
-    if (info.next) lines.push(`上一拍调度指定的下一拍接话 / 行动对象：${info.next}`);
+    if (info.next) lines.push(`上一拍调度已指定本拍接话 / 行动对象：${info.next}`);
     if (info.prompt) lines.push(`主持人提示词：\n${info.prompt.slice(0, 3000)}`);
     const main = String(cfg.mainHostName || '主主持').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
@@ -3976,12 +3983,15 @@ function hostDirectorBlock(state) {
     const scopeNames = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
     const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp] : mainCamp)];
     if (info.isSupport && allowed.length) {
-        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为背景动静或由主持人用旁白略提，不能让他们在本拍开口。`);
+        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为静止背景，本拍不能让他们开口、做新动作、靠近、递东西或打断。`);
     } else if (!info.isSupport && allowed.length) {
-        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营的角色不归主主持代笔：需要他们出场时只交代位置、动静或已经发生过的结果，不要替他们写大段台词或心理。`);
+        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营角色（${supportCamp.join('、') || '未配置'}）不归主主持代笔：严禁写他们的台词、动作、神态、心理，也不要安排他们进屋、靠近、递东西、开口或打断本拍；他们只能保持上一拍的位置与状态。除非玩家本回合明确点名召见某个配角，否则本拍不能让他出场。`);
     }
     if (info.next) {
-        lines.push(`【本拍锁定】上一拍指定的接话 / 行动对象是「${info.next}」：本拍正文必须围绕这个角色的台词、动作与神态推进；不要切去写其他角色的台词或心理，更不要把他晾在一边只演别人。`);
+        const lockPrompt = String(cfg.lockPrompt || '').trim() || HOST_LOCK_PROMPT_DEFAULT;
+        lines.push(lockPrompt.split('{{next}}').join(info.next));
+    } else {
+        lines.push('【玩家输入优先】玩家本轮明确说出的既成事实（某人已经睡着、离开、不在场、正在别处忙）优先于上一拍预告；不得为了制造冲突让已睡着 / 离开的角色本拍醒来、进屋、接话或被选为下一拍。');
     }
     lines.push('台词与动作约定：角色自己的台词、动作、神态打包写在同一个台词段里（如 `[角色名] [main] [表情]: 动作/神态 + “台词”`），程序会把这一段归到该角色名下；其余场景叙述、旁白与未归属角色的内容交给主持人。');
     const nextPrompt = String(cfg.nextPrompt || '').trim() || '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动；回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）。';
@@ -4107,6 +4117,30 @@ function mapBlock(state, opts = {}) {
     }).join('\n');
 }
 
+function stageFactsBlock(state, viewer) {
+    const list = Array.isArray(state.active && state.active.stageCues) ? state.active.stageCues : [];
+    if (!list.length) return '';
+    const v = String(viewer || '').trim().toLowerCase();
+    const rows = list.filter(c => {
+        if (!c || !c.who) return false;
+        if (!v) return true;
+        const who = String(c.who).trim().toLowerCase();
+        const partner = String(c.with || '').trim().toLowerCase();
+        return who === v || partner === v;
+    });
+    if (!rows.length) return '';
+    return '当前舞台事实（地图 / 3D 舞台正在按这些站位与动作演出，写剧情时保持画面一致）：\n' + rows.map(c => {
+        const bits = [];
+        if (c.room) bits.push(`房间 ${c.room}`);
+        if (c.at) bits.push(`站位 ${c.at}`);
+        if (c.pose) bits.push(`姿势 ${c.pose}`);
+        if (c.with) bits.push(`搭档 ${c.with}`);
+        if (c.cover) bits.push(`遮挡 ${c.cover}`);
+        if (c.act) bits.push(`动作 ${c.act}`);
+        return `- ${c.who}${bits.length ? '：' + bits.join('，') : ''}`;
+    }).join('\n');
+}
+
 function buildStablePrompt(state, mode) {
     const ruleset = rulesets.getRuleset(state);
     if (mode === 'roleplay') {
@@ -4159,6 +4193,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
         // 单角色生成（只以 X 的身份回复）时只注入 X 自己的感知，不泄露别人的位置 / 感知。
         const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
         if (perceptionBlock) parts.push(perceptionBlock);
+        const stageFactsRoleplay = stageFactsBlock(state, viewer);
+        if (stageFactsRoleplay) parts.push(stageFactsRoleplay);
         const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
         if (ruleEventsBlock) parts.push(ruleEventsBlock);
         if (chars) parts.push(`在场角色（追踪）：\n${chars}`);
@@ -4249,6 +4285,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
     }
     const hostBlock = hostDirectorBlock(state);
     if (hostBlock) lines.push(hostBlock);
+    const stageFacts = stageFactsBlock(state, viewer);
+    if (stageFacts) lines.push(stageFacts);
     lines.push('</scene_state>');
     if (viewer) {
         const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
@@ -8534,7 +8572,7 @@ const KNOWN_TAGS = new Set([
     'map_update', 'map_move', 'clock', 'choices', 'next', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
     'widget', 'whisper', 'notes', 'illustrate', 'html', 'interrupt', 'emote', 'combat', 'document',
     // 色色向追踪 / 世界状态（对齐 Marinara 的 World State / Character Tracker / Relationship Tracker / Quest Tracker）
-    'char', 'bond', 'presence', 'time', 'quest',
+    'char', 'bond', 'presence', 'time', 'quest', 'stage',
     // NTR 情景插件：只更新该 HUD 控件 config 里的阶段 / 数值（记录与位置统一走酒馆历史与 [char]）
     'ntr',
 ]);
@@ -9024,6 +9062,12 @@ function executeTag(state, name, raw, execCtx, result) {
         case 'next': {
             const who = String(raw || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/^(?:角色|next)\s*[:：]\s*/i, '').trim().slice(0, 60);
             if (who) {
+                const absent = ((state.hud && Array.isArray(state.hud.chars)) ? state.hud.chars : [])
+                    .find(c => c && String(c.name || '').trim() === who && c.present === false);
+                if (absent) {
+                    addLog(state, 'next', `下一拍忽略：${who} 已不在场 / 已睡着`);
+                    return {};
+                }
                 if (state.active) state.active.nextSpeaker = who;
                 const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
                 const hw = widgets.find(w => w && w.type === 'host_director');
@@ -9080,6 +9124,8 @@ function executeTag(state, name, raw, execCtx, result) {
             const lp = looseParams(raw);
             const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
             if (!who) return { error: '缺少角色名' };
+            // 本拍锁定角色时，不允许顺手改其他角色的位置 / 在场状态（避免配角被模型硬拉进屋）。
+            if (result.lockedSpeaker && who !== result.lockedSpeaker && who !== String(state.playerName || '').trim()) return {};
             const entry = stateUtil.ensureChar(state, who);
             const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 60 };
             const parts = [];
@@ -9091,9 +9137,50 @@ function executeTag(state, name, raw, execCtx, result) {
             const presentRaw = lp.present;
             entry.present = presentRaw === undefined ? true : !(String(presentRaw).toLowerCase() === 'no' || String(presentRaw).toLowerCase() === 'false' || String(presentRaw) === '0');
             entry.updatedAt = new Date().toISOString();
+            // 玩家自己的位置变了就同步 active.location，避免图表仍把玩家画在旧房间。
+            if (String(entry.name || '').trim() === String(state.playerName || '').trim() && entry.location && state.active) {
+                state.active.location = String(entry.location).trim();
+            }
             const text = `${entry.name}${parts.length ? ' · ' + parts.join('｜') : ''}`;
             result.cards.push(makeCard('char', '角色状态', text, { name: entry.name }));
             addLog(state, 'char', text);
+            return {};
+        }
+        case 'stage': {
+            const lp = looseParams(raw);
+            const clear = String(lp.clear || '').toLowerCase();
+            if (clear === '1' || clear === 'true' || clear === 'yes') {
+                state.active.stageCues = [];
+                addLog(state, 'stage', '清空舞台调度');
+                return {};
+            }
+            const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
+            if (!who) return { error: '缺少角色名' };
+            const cue = {
+                who,
+                room: String(lp.room || lp.location || '').trim().slice(0, 60),
+                at: String(lp.at || lp.anchor || lp.spot || '').trim().slice(0, 40),
+                pose: String(lp.pose || '').trim().slice(0, 40),
+                with: String(lp.with || lp.partner || '').trim().slice(0, 80),
+                cover: String(lp.cover || '').trim().slice(0, 40),
+                act: String(lp.act || lp.actionText || '').trim().slice(0, 120),
+                action: String(lp.action || '').trim().slice(0, 80),
+                role: String(lp.role || '').trim().toLowerCase().slice(0, 8),
+                face: String(lp.face || '').trim().toLowerCase().slice(0, 8),
+                updatedAt: new Date().toISOString(),
+            };
+            const list = Array.isArray(state.active.stageCues) ? state.active.stageCues : [];
+            const next = list.filter(c => c && String(c.who || '').trim().toLowerCase() !== who.toLowerCase());
+            next.push(cue);
+            state.active.stageCues = next.slice(-16);
+            if (cue.room) {
+                const entry = stateUtil.ensureChar(state, who);
+                entry.location = cue.room;
+                if (String(entry.name || '').trim() === String(state.playerName || '').trim() && state.active) {
+                    state.active.location = String(cue.room).trim();
+                }
+            }
+            addLog(state, 'stage', `${who} → ${cue.room || '?'}${cue.at ? '·' + cue.at : ''}${cue.pose ? ' / ' + cue.pose : ''}${cue.with ? ' × ' + cue.with : ''}`);
             return {};
         }
         case 'bond': {
@@ -9128,6 +9215,11 @@ function executeTag(state, name, raw, execCtx, result) {
             const raw2 = lp.present !== undefined ? lp.present : (lp.action !== undefined ? lp.action : 'yes');
             entry.present = !(String(raw2).toLowerCase() === 'no' || String(raw2).toLowerCase() === 'false' || String(raw2).toLowerCase() === 'leave' || String(raw2).toLowerCase() === 'remove');
             entry.updatedAt = new Date().toISOString();
+            if (entry.present === false && state.active && String(state.active.nextSpeaker || '').trim() === String(entry.name || '').trim()) {
+                state.active.nextSpeaker = '';
+                result.nextSpeaker = undefined;
+                addLog(state, 'next', `下一拍改回主主持：${entry.name} 已离开 / 睡着`);
+            }
             const text = `${entry.name} ${entry.present ? '在场' : '离开'}`;
             result.cards.push(makeCard('presence', '在场角色', text, { name: entry.name, present: entry.present }));
             addLog(state, 'presence', text);
@@ -9300,30 +9392,64 @@ function stripOuterQuotes(s) {
     return m && m[2].trim() ? m[2].trim() : t;
 }
 
-function parseSpeakerLine(line) {
+// 模型有时会沿用聊天里的干净格式写成 `王秀兰: …` / `王秀兰（气音）: …`。
+// 只在名字确实是当前角色表 / 队伍 / 群成员里的角色时，才当作台词行，避免把普通叙述误判成说话人。
+const PLAIN_SPEAKER_LINE_RE = /^\s*(?:\*{1,2})?([^\s:：\[\]【】*（）()]{1,24})(?:\s*[（(]([^）)]{1,16})[）)])?\s*(?:\*{1,2})?\s*[:：]\s*(\S.*)$/;
+
+function knownSpeakerNames(state) {
+    const names = new Set();
+    const add = (n) => {
+        const v = String(n || '').trim();
+        if (v) names.add(v);
+    };
+    for (const c of ((state && state.hud && state.hud.chars) || [])) add(c && c.name);
+    for (const m of ((state && state.roster && state.roster.members) || [])) add(m && m.name);
+    for (const p of ((state && state.party) || [])) add(p && p.name);
+    add('');
+    names.delete(String((state && state.playerName) || '').trim());
+    for (const skip of ['旁白', '你', '我', '玩家']) names.delete(skip);
+    return names;
+}
+
+function parseSpeakerLine(line, knownNames) {
     const raw = String(line || '');
     const normalized = raw.replace(/^\s*\*{1,2}\s*([^*\n]{1,24}?)\s*\*{1,2}\s*/, '$1 ');
     const m = SPEAKER_LINE_RE.exec(normalized);
-    if (!m) return null;
-    const name = String(m[1] || m[2] || '').trim();
-    if (!name || name.length > 40) return null;
-    // 方括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
-    if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
-    const typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
-    const isWhisper = typeRaw.startsWith('whisper');
-    let target = '';
-    if (isWhisper) {
-        const t = /whisper\s*[:：]\s*(.*)$/.exec(typeRaw);
-        target = t ? t[1].trim() : '';
+    if (m) {
+        const name = String(m[1] || m[2] || '').trim();
+        if (!name || name.length > 40) return null;
+        // 方括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
+        if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
+        const typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
+        const isWhisper = typeRaw.startsWith('whisper');
+        let target = '';
+        if (isWhisper) {
+            const t = /whisper\s*[:：]\s*(.*)$/.exec(typeRaw);
+            target = t ? t[1].trim() : '';
+        }
+        // 三个括号时第三槽是表情；两个括号时没有表情
+        return {
+            raw,
+            name: name.slice(0, 40),
+            type: isWhisper ? 'whisper' : typeRaw,
+            whisperTarget: target.slice(0, 40),
+            expression: String(m[4] || '').trim().slice(0, 40),
+            content: m[5],
+        };
     }
-    // 三个括号时第三槽是表情；两个括号时没有表情
+    const pm = PLAIN_SPEAKER_LINE_RE.exec(normalized);
+    if (!pm) return null;
+    const plainName = String(pm[1] || '').trim();
+    if (!plainName || plainName.length > 40 || !knownNames || !knownNames.has(plainName)) return null;
+    if (/^[A-Za-z_][\w-]*$/.test(plainName)) return null;
+    const expr = String(pm[2] || '').trim();
     return {
         raw,
-        name: name.slice(0, 40),
-        type: isWhisper ? 'whisper' : typeRaw,
-        whisperTarget: target.slice(0, 40),
-        expression: String(m[4] || '').trim().slice(0, 40),
-        content: m[5],
+        name: plainName.slice(0, 40),
+        type: 'main',
+        whisperTarget: '',
+        expression: expr ? expr.slice(0, 40) : '',
+        content: pm[3],
     };
 }
 
@@ -9339,7 +9465,7 @@ function speakerLineCanonical(sp) {
 // 普通聊天正文显示用的干净台词行：不出现任何 [main] / [smug] 之类标签
 function speakerLineVisible(sp) {
     const who = sp.name;
-    const z = speakerExprZh(sp.expression);
+    const z = speakerExprZh(sp.expression) || String(sp.expressionLabel || '').trim();
     const expr = z ? `（${z}）` : '';
     const content = String(sp.content || '').trim();
     if (sp.type === 'thought') return `${who}${expr}（心想）：${content}`;
@@ -9380,9 +9506,15 @@ function processTurn(state, text, options = {}) {
 
     // 1.5 原版台词行整行保护：换成占位符，避免 [whisper: 目标] 之类的槽位被指令标签解析掉
     const speakerLines = [];
+    const knownNames = knownSpeakerNames(state);
+    const lockedSpeaker = String((options && options.lockedSpeaker) || '').trim();
+    const playerName = String((state && state.playerName) || '').trim();
+    result.lockedSpeaker = lockedSpeaker;
     result.text = result.text.split(/\r?\n/).map(line => {
-        const sp = parseSpeakerLine(line);
+        const sp = parseSpeakerLine(line, knownNames);
         if (!sp) return line;
+        // 本拍锁定了唯一接话 / 行动对象时，模型硬写出来的其他角色台词行直接丢弃。
+        if (lockedSpeaker && sp.name !== lockedSpeaker && sp.name !== playerName) return '';
         speakerLines.push(sp);
         return `@@MARI_SL_${speakerLines.length - 1}@@`;
     }).join('\n');
@@ -9842,6 +9974,7 @@ module.exports = {
                     "supportHostName": "配角主持",
                     "supportHostPrompt": "",
                     "supportScope": "",
+                    "lockPrompt": "",
                     "nextPrompt": "结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。"
                 }
             }
@@ -11253,7 +11386,7 @@ function registerTurnRoutes(router) {
             world: { npcs: JSON.parse(JSON.stringify((state.world && state.world.npcs) || [])) },
         };
         const preTurnClock = state.active && state.active.gameTime ? JSON.stringify(state.active.gameTime) : '';
-        const result = tags.processTurn(state, text, { seed: req.body.seed, cursor: req.body.cursor });
+        const result = tags.processTurn(state, text, { seed: req.body.seed, cursor: req.body.cursor, lockedSpeaker: req.body.lockedSpeaker });
         // 作息调度台：回合推进（模型没用 [time advance] 改动时间时按设置自动走表）→ 按日程跟走 / 记录位置偏差
         try {
             const sw = scheduleEngine.findWidget(state);

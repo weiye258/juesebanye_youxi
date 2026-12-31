@@ -5,6 +5,7 @@ import { esc } from '../core/dom.js';
 import { icon } from './icons.js';
 import { zhWeather } from '../zh.js';
 import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from '../hudmap.js';
+import { mountHudHomeMap3d, unmountHudHomeMap3d } from '../hudmap/hudmap3d.js';
 import { rulesWidget } from '../rules.js';
 import { makeDraggable } from '../draggable.js';
 import { pairPoseName, mountPairStage, DEFAULT_PAIR_CFG } from '../pairstage.js';
@@ -304,6 +305,9 @@ export function createHudLayer(deps) {
                     const api = makeDraggable(hmHandle, hudEls.homemap, `mari.wgtpos.${cid}.homemap`, { fixWidth: true, restoreWidth: true });
                     api.restore();
                 }
+                mountHudHomeMap3d(hudEls.homemap, state, settings, homeW);
+            } else {
+                unmountHudHomeMap3d(hudEls.homemap);
             }
         }
         // 简易双人姿势舞台（type=pairstage；「双人物理模拟」即使还没有写入控件也自动显示；全屏游戏界面打开时归全屏地图区）

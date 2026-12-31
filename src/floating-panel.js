@@ -72,6 +72,8 @@ export function makeFloatingPanel(box, key, opts = {}) {
     let config = Object.assign({ handle: null, minW: 260, minH: 180, resizable: true, ignore: 'button,input,select,textarea,a,[data-no-drag],.yy-float-rs' }, opts);
     let resizing = null;
     let dragging = null;
+    let userGeo = readGeo(key);
+    let lastVh = viewport().h;
     const handles = [];
 
     function resolveHandle() {
@@ -139,11 +141,13 @@ export function makeFloatingPanel(box, key, opts = {}) {
     function restore() {
         const saved = readGeo(key);
         if (!saved) { ensureHandles(); return; }
+        userGeo = saved;
         applyGeo(saved);
         ensureHandles();
     }
 
     function reset() {
+        userGeo = null;
         try { localStorage.removeItem(key); } catch (_) { /* ignore */ }
         box.style.position = '';
         box.style.left = '';
@@ -162,15 +166,21 @@ export function makeFloatingPanel(box, key, opts = {}) {
 
     function clampCurrent() {
         if (box.dataset.yyFloating !== '1' || !box.isConnected) return;
-        const g = currentGeo();
-        if (!g.width || !g.height) return;
-        const next = applyGeo(g);
-        writeGeo(key, next);
+        const { h: vh } = viewport();
+        const viewportGrew = vh > lastVh + 40; // 软键盘收起导致视口变高
+        lastVh = vh;
+        const cur = currentGeo();
+        if (!cur.width || !cur.height) return;
+        // 视口恢复时用用户主动保存的几何还原（软键盘弹出时被临时压矮不会变成永久尺寸）；
+        // 视口变化引发的夹回只改视觉样式，绝不 writeGeo 覆盖用户存盘的几何。
+        const base = (viewportGrew && userGeo) ? userGeo : cur;
+        applyGeo(base);
     }
 
     function save() {
         if (box.dataset.yyFloating !== '1') return;
-        writeGeo(key, currentGeo());
+        userGeo = currentGeo();
+        writeGeo(key, userGeo);
     }
 
     function suppressClickOnce() {

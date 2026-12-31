@@ -19,8 +19,17 @@ export function createPostprocess(deps = {}) {
 
 async function injectPrompt(chat) {
     const chatId = currentChatId();
-    if (!chatId || !settings.enabled || !settings.autoInject) return chat;
     if (!Array.isArray(chat)) return chat;
+    // 功能控件（如秘语 Hub）有自己的启用开关：即使言渊台主开关或「自动注入」关着，也要让 beforePrompt 钩子运行，
+    // 否则用户看到控件开着，模型却收不到规则协议。
+    if (!chatId || !settings.enabled || !settings.autoInject) {
+        const plain = stripInjected(chat);
+        try {
+            const h = await runFeatureHooks('beforePrompt', { chat: plain, chatId });
+            if (h && Array.isArray(h.chat)) return h.chat;
+        } catch (_) { /* ignore */ }
+        return plain;
+    }
     if (!rt.state || rt.state.chatId !== chatId) await refresh();
     if (!rt.state || rt.state.mode === 'conversation') {
         // 对话模式也允许功能插件（如 NTR 模拟）在发送前接管上下文
@@ -95,6 +104,14 @@ async function preProcessGeneratedText(chatId, text, opts = {}) {
     const procExtra = {};
     if (mapCfg) procExtra.homeMapConfig = mapCfg;
     if (opts && opts.playerAction) procExtra.playerAction = String(opts.playerAction);
+    // 本拍锁定接话 / 行动角色（上一拍已指定）：把“本拍唯一主角”传给引擎，用来过滤其他角色硬写的台词与位置标签。
+    try {
+        const hw = ((rt.state && rt.state.hud && rt.state.hud.widgets) || []).find(w => w && w.type === 'host_director' && w.enabled !== false);
+        const cfg = (hw && hw.config) || {};
+        const next = String((rt.state && rt.state.active && rt.state.active.nextSpeaker) || '').trim();
+        const hostNames = [cfg.mainHostName, cfg.supportHostName, '主主持', '配角主持', '副主持'].map(s => String(s || '').trim()).filter(Boolean);
+        if (next && !hostNames.includes(next) && next !== String(rt.state.playerName || '').trim()) procExtra.lockedSpeaker = next;
+    } catch (_) { /* ignore */ }
     try { procExtra.ruleConfig = resolveHudRuleConfig(rt.state); } catch (_) { /* ignore */ }
     const res = await api.process(chatId, text, procExtra);
     if (!res || typeof res.text !== 'string' || !res.state) throw new Error('引擎没有返回处理后的文本或状态');

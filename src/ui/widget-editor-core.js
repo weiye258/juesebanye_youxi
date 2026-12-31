@@ -5,7 +5,7 @@ import { defaultHudHomeMapJson } from '../hudmap.js';
 import { defaultRuleConfigJson, hostRuleExampleJson, replyRuleExampleJson, isThresholdWidgetType } from '../rules.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
 import { getWidgetType, widgetTypeDefaults } from '../widgets/registry.js';
-import { statRowHtml, hmParseConfigText, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea } from '../widgets/editor-fields.js';
+import { statRowHtml, hmParseConfigText, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea, hmSyncMap3dTextarea, hmSyncMap3dFromTextarea, hmMap3dModelRowHtml } from '../widgets/editor-fields.js';
 import { wes } from './widget-editor-state.js';
 import { trapDialog } from './a11y.js';
 
@@ -89,6 +89,22 @@ export function createWidgetEditorCore(deps) {
                 hmSyncPeepEditorFromTextarea(body);
                 return;
             }
+            if (e.target.closest('[data-hm3d-model-add]')) {
+                const list = wes.editorEl.querySelector('[data-hm3d-model-list]');
+                if (!list) return;
+                const tmp = document.createElement('div');
+                tmp.innerHTML = hmMap3dModelRowHtml('', '', true);
+                const row = tmp.firstElementChild;
+                if (row) list.appendChild(row);
+                return;
+            }
+            const delHm3dRow = e.target.closest('[data-hm3d-model-del]');
+            if (delHm3dRow) {
+                const row = delHm3dRow.closest('[data-hm3d-model-row]');
+                if (row) row.remove();
+                hmSyncMap3dTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                return;
+            }
             if (e.target.closest('[data-wg-ed-fillschedule]')) {
                 const ta = wes.editorEl.querySelector('[data-wg-field="scheduleConfig"]');
                 if (ta) ta.value = JSON.stringify(resolveScheduleCharactersForState(SCHEDULE_DEFAULT_CONFIG, getLastState()), null, 2);
@@ -103,7 +119,9 @@ export function createWidgetEditorCore(deps) {
             if (e.target.closest('[data-wg-ed-fillmap]')) {
                 const ta = wes.editorEl.querySelector('[data-wg-field="homeMapConfig"]');
                 if (ta) ta.value = defaultHudHomeMapJson();
-                hmSyncPeepEditorFromTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+                hmSyncPeepEditorFromTextarea(body);
+                hmSyncMap3dFromTextarea(body, getLastState());
                 return;
             }
             if (e.target.closest('[data-wg-ed-fillrules]')) {
@@ -165,6 +183,7 @@ export function createWidgetEditorCore(deps) {
             if (!body) return;
             if (e.target && e.target.matches && e.target.matches('[data-wg-field="homeMapConfig"]')) {
                 hmSyncPeepEditorFromTextarea(body);
+                hmSyncMap3dFromTextarea(body, getLastState());
                 return;
             }
             const pf = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
@@ -174,12 +193,20 @@ export function createWidgetEditorCore(deps) {
                 const nameEl = row && row.querySelector('[data-hm-peep="name"]');
                 const titleEl = row && row.querySelector('[data-hm-peep-title]');
                 if (nameEl && titleEl) titleEl.textContent = nameEl.value || '窥视点';
+                return;
             }
+            const hm3dField = e.target && e.target.closest ? e.target.closest('[data-hm3d-editor]') : null;
+            if (hm3dField) hmSyncMap3dTextarea(body);
         });
         wes.editorEl.addEventListener('change', e => {
             const hmPeepField = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
             if (hmPeepField) {
                 hmSyncPeepTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                return;
+            }
+            const hm3dField = e.target && e.target.closest ? e.target.closest('[data-hm3d-editor]') : null;
+            if (hm3dField) {
+                hmSyncMap3dTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
                 return;
             }
             const mapField = e.target.closest('[data-map-field]');

@@ -217,6 +217,8 @@ async function generateContinueMessage(chatId, opts = {}) {
     if (currentChatId() !== chatId) throw new Error('聊天已切换，本回合未写入');
     // 先让引擎解析文本（拿干净正文、选项、新状态），再写入聊天：
     // 这样即使酒馆 addOneMessage / DOM 渲染报错，也不会在记录里留下未解析的 [choices]/[skill_check] 原始标签。
+    // 本拍锁定角色要在引擎处理前记下（[next:] 会改写 state.active.nextSpeaker）。
+    const lockedNext = isRoleplay ? '' : String((rt.state && rt.state.active && rt.state.active.nextSpeaker) || '').trim();
     let res = null;
     let procErr = null;
     try {
@@ -252,6 +254,7 @@ async function generateContinueMessage(chatId, opts = {}) {
             stageText: res.stageText || '',
             text: cleaned,
             hostName: turnHostName || '旁白',
+            lockedSpeaker: lockedNext,
             members: (rt.state && rt.state.roster && rt.state.roster.members) || [],
         })
         : [{ name: turnHostName || '旁白', avatar: '', mes: cleaned, role: 'host' }];

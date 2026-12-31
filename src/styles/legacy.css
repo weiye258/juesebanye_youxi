@@ -470,6 +470,58 @@
 .mari-hm-fullbtn:hover { border-color: #ff8ab5; color: #fff; }
 .mari-hm-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; }
 .mari-hm-svg { display: block; width: 100%; height: auto; aspect-ratio: 300 / 196; border-radius: 8px; }
+/* ── 3D 地图台（Three.js 程序化户型 + 简易/VRM 小人） ── */
+.mari-hm-stage3d { align-items: stretch; justify-content: flex-start; }
+.mari-hm3d-wrap { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; border-radius: 8px; overflow: hidden; background: #101019; }
+.mari-hm3d-narr { flex: none; display: flex; align-items: flex-start; gap: 5px; padding: 4px 7px; min-height: 34px; box-sizing: border-box; background: rgba(9, 9, 16, .94); border-bottom: 1px solid rgba(255, 255, 255, .1); font-size: 9.5px; line-height: 1.35; color: #fff3f7; }
+.mari-hm3d-narr b { flex: none; color: #ff9ec4; font-size: 8.5px; white-space: nowrap; padding-top: 1px; }
+.mari-hm3d-narr span { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mari-hm3d-view { position: relative; width: 100%; aspect-ratio: 4 / 3; min-height: 168px; flex: 1 1 auto; overflow: hidden; background: #101019; }
+[data-hm-resized="1"] .mari-hm3d-view, [data-hm-fullscreen="1"] .mari-hm3d-view { aspect-ratio: auto; height: auto; }
+.mari-hm3d-view canvas.mari-hm3d-canvas { position: absolute !important; inset: 0 !important; display: block !important; width: 100% !important; height: 100% !important; cursor: grab; outline: none; }
+.mari-hm3d-view canvas.mari-hm3d-canvas:active { cursor: grabbing; }
+.mari-hud-homemap.resize-ns, .mari-game-homemap.resize-ns { cursor: ns-resize; }
+.mari-hm3d-overlay { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+.mari-hm3d-tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; will-change: transform; pointer-events: none; }
+.mari-hm3d-tag b { display: inline-block; padding: 1px 5px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, .24); background: rgba(20, 14, 26, .88); color: #fff4ef; font-size: 8px; font-weight: 700; line-height: 1.25; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.mari-hm3d-bubble { position: relative; max-width: 110px; padding: 2px 5px; border-radius: 6px; background: rgba(255, 248, 252, .96); color: #2a1c24; font-size: 8px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); margin-bottom: 2px; }
+.mari-hm3d-bubble::after { content: ''; position: absolute; left: 50%; bottom: -4px; margin-left: -3px; border: 4px solid transparent; border-top-color: rgba(255, 248, 252, .96); border-bottom: 0; }
+.mari-hm3d-roomtag { position: absolute; left: 0; top: 0; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(12, 11, 20, .8); color: rgba(255, 255, 255, .9); font-size: 8px; font-weight: 700; line-height: 1.25; white-space: nowrap; will-change: transform; pointer-events: none; }
+.mari-hm3d-roomtag.current { border-color: #ff8ab5; color: #ffd0e2; background: rgba(40, 12, 26, .86); }
+.mari-hm3d-topline { position: absolute; left: 6px; right: 6px; top: 5px; z-index: 3; display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 8px; color: rgba(255, 235, 245, .82); text-shadow: 0 1px 2px #000; pointer-events: none; }
+.mari-hm3d-badge { flex: none; padding: 1px 4px; border-radius: 4px; border: 1px solid rgba(255, 138, 181, .45); background: rgba(255, 138, 181, .2); color: #ffd6e6; font-size: 7.5px; font-weight: 700; }
+.mari-hm3d-topline > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mari-hm3d-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 12px 6px 4px; background: linear-gradient(transparent, rgba(7, 7, 12, .86)); font-size: 8px; }
+.mari-hm3d-status { flex: 1 1 auto; min-width: 0; color: #ffd0a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
+.mari-hm3d-stage { position: absolute; left: 6px; top: 24px; z-index: 2; max-width: 44%; max-height: 42%; overflow: hidden; padding: 4px 6px; border-radius: 5px; border: 1px solid rgba(255, 180, 215, .16); background: rgba(10, 9, 16, .58); color: rgba(245, 232, 240, .82); font-size: 7.5px; line-height: 1.45; white-space: pre-line; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-stage { display: none; }
+[data-hm-fullscreen="1"] .mari-hm3d-stage { font-size: 11px; max-width: 38%; max-height: 46%; top: 34px; left: 14px; padding: 7px 10px; }
+.mari-hm3d-bar button { flex: none; padding: 2px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(12, 12, 18, .72); color: rgba(255, 255, 255, .88); font-size: 8px; line-height: 1.3; cursor: pointer; }
+.mari-hm3d-bar select { flex: none; max-width: 86px; padding: 1px 3px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(12, 12, 18, .72); color: rgba(255, 255, 255, .88); font-size: 8px; line-height: 1.3; }
+.mari-hm3d-bar select:disabled { opacity: .55; }
+.mari-hm3d-bar button:hover { border-color: #ff8ab5; color: #fff; }
+.mari-hm3d-bar button.is-on { border-color: #ff8ab5; color: #fff; background: rgba(128, 36, 70, .86); }
+/* 小尺寸半景（普通 HUD 232px 宽）：只留紧凑名牌与房间标签，气泡/状态栏按钮留到最大化再看 */
+.mari-hm3d-view.is-compact .mari-hm3d-bubble { display: none !important; }
+.mari-hm3d-view.is-compact .mari-hm3d-tag b { font-size: 7px; padding: 0 3px; border-radius: 3px; }
+.mari-hm3d-view.is-compact .mari-hm3d-roomtag { font-size: 7px; padding: 0 3px; border-radius: 3px; }
+.mari-hm3d-view.is-compact .mari-hm3d-topline { display: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-bar { padding-top: 6px; font-size: 7px; }
+.mari-hm3d-view.is-compact .mari-hm3d-bar button { display: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-bar select { display: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-narr { padding: 3px 6px; font-size: 9px; }
+[data-hm-fullscreen="1"] .mari-hm3d-narr { font-size: 14px; padding: 7px 12px; gap: 8px; min-height: 52px; }
+[data-hm-fullscreen="1"] .mari-hm3d-narr b { font-size: 12px; }
+[data-hm-fullscreen="1"] .mari-hm3d-view { min-height: 0; }
+[data-hm-fullscreen="1"] .mari-hm3d-tag { gap: 4px; }
+[data-hm-fullscreen="1"] .mari-hm3d-tag b { font-size: 13px; padding: 2px 8px; border-radius: 7px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bubble { max-width: 260px; font-size: 13px; padding: 4px 9px; border-radius: 9px; }
+[data-hm-fullscreen="1"] .mari-hm3d-roomtag { font-size: 13px; padding: 2px 8px; border-radius: 6px; }
+[data-hm-fullscreen="1"] .mari-hm3d-topline { font-size: 12px; left: 14px; right: 14px; top: 10px; gap: 8px; }
+[data-hm-fullscreen="1"] .mari-hm3d-badge { font-size: 11px; padding: 2px 7px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bar { padding: 20px 14px 10px; gap: 8px; font-size: 12px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bar button { font-size: 12px; padding: 4px 10px; border-radius: 6px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bar select { font-size: 12px; padding: 3px 6px; border-radius: 6px; max-width: 120px; }
 .mari-hm-peep { cursor: help; }
 .mari-hm-peep circle { filter: drop-shadow(0 0 2px rgba(255,138,181,.45)); }
 [data-hm-resized="1"] .mari-hm-svg { height: 100%; }
@@ -1341,6 +1393,20 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-hm-peep-grid label.wide{grid-column:1 / -1}
 .mari-hm-peep-grid input,.mari-hm-peep-grid select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11px;font-family:inherit}
 .mari-hm-peep-editor > button{margin-top:7px}
+
+/* ── 家庭户型图：地图台 3D / 小人设置 ── */
+.mari-hm3d-editor{margin-top:10px;padding:9px;border:1px solid rgba(140,190,255,.24);border-radius:10px;background:rgba(120,160,255,.035)}
+.mari-hm3d-editor .mari-hm-peep-title b{color:#cfe2ff}
+.mari-hm3d-editor > label{display:flex;flex-direction:column;gap:3px;margin-top:6px;font-size:11px;color:rgba(255,255,255,.75)}
+.mari-hm3d-editor > label.mari-wg-ed-check{flex-direction:row;align-items:center;gap:6px}
+.mari-hm3d-editor input[type="text"],.mari-hm3d-editor input[type="number"],.mari-hm3d-editor select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11.5px;font-family:inherit}
+.mari-hm3d-model-list{display:flex;flex-direction:column;gap:5px;margin-top:8px;max-height:240px;overflow:auto;padding-right:2px}
+.mari-hm3d-model-title{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+.mari-hm3d-model-title b{font-size:11.5px;color:#e6efff}
+.mari-hm3d-model-title span{font-size:10px;opacity:.55}
+.mari-hm3d-model-row{display:grid;grid-template-columns:minmax(70px,.8fr) minmax(0,1.6fr) auto;gap:5px;align-items:center}
+.mari-hm3d-model-row button{font-size:10px;padding:3px 6px;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#ffb3c7;cursor:pointer}
+.mari-hm3d-editor [data-hm3d-model-add]{margin-top:7px;font-size:11px;padding:4px 8px;border-radius:6px;background:rgba(140,190,255,.12);border:1px solid rgba(140,190,255,.35);color:#dbe9ff;cursor:pointer}
 
 /* ═══════════════════════════════════════════════════════════
    多角色作息 · 动静调度台（HUD 卡片 + 全屏时间轴面板）

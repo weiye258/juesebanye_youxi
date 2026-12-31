@@ -6,6 +6,7 @@ import { getFeatureController } from '../core/features.js';
 import { hubSettingsHtml } from '../hub/settings-html.js';
 import { ntrSettingsHtml } from '../ntr/controller.js';
 import { summaryLine, normalizeConfig } from '../ntr/model.js';
+import { HOST_LOCK_PROMPT_DEFAULT } from './definitions.js';
 
 function hubBody() {
     const ctrl = getFeatureController('hub');
@@ -180,6 +181,7 @@ function hostDirectorEditorFields(w, ctx = {}) {
         <div class="mari-hint">下拉改的是下一拍实际由谁主持（会立刻生效）；上面的主持控制开关决定这一整套主持调度是否启用。</div>
         <div class="mari-section"><b>下一拍调度</b></div>
         <div class="mari-hint">让模型结合当前剧情、在场角色、控件状态与事件触发信息，自行判断下一拍谁接话，并在回复末尾写 [next: 角色名]。删掉本控件或关掉上面的主持控制，就按酒馆本来逻辑处理。</div>
+        <label>本拍锁定 / 玩家事实优先提示词（留空 = 用默认；{{next}} 会替换为本拍锁定角色）<textarea data-wg-field="lockPrompt" rows="4" placeholder="${esc(HOST_LOCK_PROMPT_DEFAULT)}">${val('lockPrompt', '')}</textarea></label>
         <label>下一拍调度提示词<textarea data-wg-field="nextPrompt" rows="3">${val('nextPrompt', '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）；轮到配角范围就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。')}</textarea></label>
     </div>`;
 }

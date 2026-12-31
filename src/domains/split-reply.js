@@ -18,11 +18,13 @@ function memberMap(members) {
  * @param {string} opts.stageText 标准台词标签源文本（可选；没有则用 text）
  * @param {string} opts.text 干净正文（兜底）
  * @param {string} opts.hostName 本拍主持人 / 旁白署名
+ * @param {string} [opts.lockedSpeaker] 本拍唯一允许接话 / 行动的角色（有值时丢弃其他角色的台词段）
  * @param {Array<{name:string,avatar?:string}>} opts.members 群聊成员
  * @returns {Array<{name:string, avatar:string, force_avatar?:string, mes:string, role:'host'|'character'}>}
  */
 export function splitHostReply(opts = {}) {
     const hostName = String(opts.hostName || '旁白').trim() || '旁白';
+    const lockedSpeaker = String(opts.lockedSpeaker || '').trim();
     const members = memberMap(opts.members);
     const src = String(opts.stageText || opts.text || '').trim();
     const fallback = [{ name: hostName, avatar: '', mes: String(opts.text || src || '').trim(), role: 'host' }];
@@ -50,6 +52,9 @@ export function splitHostReply(opts = {}) {
             if (!name) continue;
             if (name === hostName) {
                 pushTo('host', { name: hostName, avatar: '', role: 'host' }, body);
+            } else if (lockedSpeaker && name !== lockedSpeaker) {
+                // 本拍锁定角色时，不允许其他角色抢台词 / 行动。
+                continue;
             } else {
                 pushTo('char:' + name, { name, avatar: '', role: 'character' }, body);
             }

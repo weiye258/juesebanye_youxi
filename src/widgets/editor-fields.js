@@ -11,6 +11,7 @@
  */
 import { esc } from '../core/dom.js';
 import { defaultHudHomeMapJson } from '../hudmap.js';
+import { VRM_MODEL_OPTIONS } from '../hudmap/map3d-data.js';
 import { defaultRuleConfigJson, hostRuleExampleJson } from '../rules.js';
 import { scheduleDefaultConfigJson, SCHEDULE_GEN_DEFAULT_PROMPT } from '../schedule.js';
 import { PAIR_POSES, pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
@@ -139,6 +140,192 @@ export function hmSyncPeepEditorFromTextarea(body) {
     box.innerHTML = `<div class="mari-hm-peep-title"><b>👁 窥视点 / 门缝悬停提示（直接编辑）</b><span>悬停地图上的 ◉ 时显示的文案；保存后立即生效</span></div>${hmPeepEditorHtml(ta.value)}`;
 }
 
+// ── 地图台 3D / 小人设置（VRM 模型映射 + 简易/VRM 切换）──
+const HM3D_DEFAULT_RESOURCE = 'http://127.0.0.1:8752';
+
+function hmMap3dCharacterNames(cfgObj, state) {
+    const names = [];
+    const push = n => { const s = String(n || '').trim(); if (s && !names.includes(s)) names.push(s); };
+    const st = state || {};
+    push(st.playerName);
+    for (const c of ((st.hud && Array.isArray(st.hud.chars)) ? st.hud.chars : [])) push(c && c.name);
+    const models = cfgObj && cfgObj.map3d && cfgObj.map3d.models;
+    if (models && typeof models === 'object') for (const k of Object.keys(models)) push(k);
+    if (!names.length) push('我');
+    return names;
+}
+function hmModelOptionsHtml(selected, allowAuto) {
+    const sel = String(selected || '').trim();
+    const opts = [];
+    if (allowAuto) opts.push(`<option value="">自动分配（尽量各不相同）</option>`);
+    if (sel && !VRM_MODEL_OPTIONS.some(o => o.file === sel)) opts.push(`<option value="${esc(sel)}" selected>${esc(sel)}（自定义/服务端已有）</option>`);
+    for (const o of VRM_MODEL_OPTIONS) opts.push(`<option value="${esc(o.file)}"${o.file === sel ? ' selected' : ''}>${esc(o.label)}</option>`);
+    return opts.join('');
+}
+export function hmMap3dModelRowHtml(name, model, removable = false) {
+    return `<div class="mari-hm3d-model-row" data-hm3d-model-row="1">
+        <input type="text" data-hm3d-model-name="1" value="${esc(name || '')}" placeholder="角色名">
+        <select data-hm3d-model="1">${hmModelOptionsHtml(model, true)}</select>
+        ${removable ? '<button type="button" data-hm3d-model-del="1" title="删掉这一行">✕</button>' : ''}
+    </div>`;
+}
+export function hmMap3dEditorHtml(cfgText, state) {
+    const obj = hmParseConfigText(cfgText);
+    const m3 = (obj && obj.map3d && typeof obj.map3d === 'object') ? obj.map3d : {};
+    const enabled = m3.enabled !== false;
+    const avatarMode = m3.avatarMode === 'simple' ? 'simple' : 'vrm';
+    const mode = !enabled ? '2d' : (avatarMode === 'simple' ? '3d-simple' : '3d-vrm');
+    const resourceBase = String(m3.resourceBase != null ? m3.resourceBase : HM3D_DEFAULT_RESOURCE);
+    const defaultModel = String(m3.defaultModel || '');
+    const mainAvatars = m3.mainAvatars !== false;
+    const supportAvatars = m3.supportAvatars === true || (m3.supportAvatars === undefined && m3.mainHostOnly === false);
+    const wallHeight = Number.isFinite(Number(m3.wallHeight)) ? Number(m3.wallHeight) : 1.42;
+    const models = (m3.models && typeof m3.models === 'object') ? m3.models : {};
+    const names = hmMap3dCharacterNames(obj, state);
+    const rows = names.map(n => hmMap3dModelRowHtml(n, models[n] || '', false)).join('');
+    const defObj = hmParseConfigText(defaultHudHomeMapJson());
+    const pairAuto = (m3.pairAuto && typeof m3.pairAuto === 'object' && !Array.isArray(m3.pairAuto))
+        ? m3.pairAuto : ((defObj.map3d && defObj.map3d.pairAuto) || {});
+    const pairAutoJson = JSON.stringify(pairAuto, null, 2);
+    const stageCfg = (m3.stage && typeof m3.stage === 'object' && !Array.isArray(m3.stage))
+        ? m3.stage : ((defObj.map3d && defObj.map3d.stage) || {});
+    const stageJson = JSON.stringify(stageCfg, null, 2);
+    const playbackCfg = (m3.playback && typeof m3.playback === 'object' && !Array.isArray(m3.playback))
+        ? m3.playback : ((defObj.map3d && defObj.map3d.playback) || {});
+    const playbackJson = JSON.stringify(playbackCfg, null, 2);
+    const idleAction = String(m3.idleAction || 'idle_loop.vrma');
+    return `<div class="mari-hm-peep-title"><b>🧍 地图台 3D / 小人（主 / 副主持人可分别选择是否配小人）</b><span>改完点保存立即生效；旧的 2D 户型图仍保留作回退</span></div>
+        <label>地图台形态
+            <select data-hm3d="mode">
+                <option value="2d"${mode === '2d' ? ' selected' : ''}>2D 户型图（原版 SVG）</option>
+                <option value="3d-simple"${mode === '3d-simple' ? ' selected' : ''}>3D 地图台 · 简易积木小人（秒开，不加载模型）</option>
+                <option value="3d-vrm"${mode === '3d-vrm' ? ' selected' : ''}>3D 地图台 · VRM 小人 + VRMA 待机动作</option>
+            </select>
+        </label>
+        <label>待机动作 VRMA 文件名（资源服务 /models/vrm/ 下）
+            <input type="text" data-hm3d="idleAction" value="${esc(idleAction)}" placeholder="idle_loop.vrma">
+        </label>
+        <label>VRM 资源服务地址（house-state-3d）
+            <input type="text" data-hm3d="resourceBase" value="${esc(resourceBase)}" placeholder="${esc(HM3D_DEFAULT_RESOURCE)}">
+        </label>
+        <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="mainAvatars"${mainAvatars ? ' checked' : ''}> 给主主持人名下角色配 3D 小人</label>
+        <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="supportAvatars"${supportAvatars ? ' checked' : ''}> 副主持人名下角色也配 3D 小人（配角阵营角色上台；偷看中的旁观者仍不上台）</label>
+        <label>未指定模型的角色统一用
+            <select data-hm3d="defaultModel">${hmModelOptionsHtml(defaultModel, true)}</select>
+        </label>
+        <label>3D 剖面墙高（米，0.8–2.6）
+            <input type="number" step="0.02" min="0.8" max="2.6" data-hm3d="wallHeight" value="${esc(wallHeight)}">
+        </label>
+        <div class="mari-hm3d-model-list" data-hm3d-model-list="1">
+            <div class="mari-hm3d-model-title"><b>角色 → VRM 模型</b><span>留空 = 自动按登场顺序分配不同模型；可点下面按钮给还没登场的角色预先指定</span></div>
+            ${rows}
+        </div>
+        <div><button type="button" data-hm3d-model-add="1">+ 给角色指定 VRM 模型</button></div>
+        <label>VRM 双人动作自动触发（pairAuto JSON：enabled、poseActions 场景姿势→动作 key、rules 关键词规则 [{action,keywords,room,pose}]、roles 角色→f/m、maleModels、allowExplicitKey、allowCatalogMatch）
+            <textarea rows="10" data-hm3d="pairAuto" spellcheck="false">${esc(pairAutoJson)}</textarea>
+        </label>
+        <div class="mari-hint">舞台调度（stage JSON：enabled、autoInfer、prompt 舞台标签提示词、anchors 按房间 scene/房间 id 配置交互锚点 [{id,label,type,rx,ry,face,capacity,poses,keywords}]）。模型用 <code>[stage: who="角色名", room="房间名", at="沙发", pose="sit_close", with="搭档", cover="毛毯", act="动作"]</code> 输出意图；程序按锚点映射成真实站位、移动过渡和双人动作。</div>
+        <label>舞台调度（stage JSON：enabled、autoInfer、prompt → 模型 [stage: …] 提示词、anchors 房间交互锚点）
+            <textarea rows="12" data-hm3d="stage" spellcheck="false">${esc(stageJson)}</textarea>
+        </label>
+        <div class="mari-hint">场景播放链（playback JSON：enabled、sentenceSplit 旁白按句拆拍、inferMoves 旁白自动推断走位、pronouns 人称代词→角色名如「她/他/你/爸」、actionRules 关键词→单人动作、stateRules 关键词→底姿势、moveVerbs 移动动词、moveRules 指定谁往哪走、placeRules 物件→房间、expressionActions 台词情绪→动作、timing 各拍时长、<b>loopSoloActions 本拍内循环动作池</b>、<b>stageCamera 舞台近景镜头参数</b>：enabled 点播放时推近景、defaultMode 默认机位 auto/closeup/pair/room/fp、smooth 平滑度、hideOtherRoomTags 隐藏别屋名牌、closeup/pair/room 各自的 dist 距离、height 相机高度、lookHeight 注视高度、yawDeg 偏角、fov 视野角）。舞台剧场里逐条手改的分镜会自动按轮次保存在本浏览器，点「恢复自动分镜」清除。</div>
+        <label>场景播放链（playback JSON：播放分镜拆句、动作规则、走位规则与节奏）
+            <textarea rows="16" data-hm3d="playback" spellcheck="false">${esc(playbackJson)}</textarea>
+        </label>
+        <div class="mari-hint">双人动作资源：把成对 VRMA 放到资源服务 <code>models/vrm/actions/pair/</code> 和 <code>models/vrm/actions/pair_ostim/</code>。动作 key 可直接写场景文字里（如 <code>pair_khs_f_n27</code>），也可以填在 poseActions / rules 里；同房两人命中双人位后自动换成成对动作并共享同一站位，其余角色保持待机。</div>`;
+}
+export function hmReadMap3dFields(body) {
+    const box = body && body.querySelector('[data-hm3d-editor]');
+    if (!box) return null;
+    const val = k => { const el = box.querySelector(`[data-hm3d="${k}"]`); return el ? String(el.value || '').trim() : ''; };
+    const mode = val('mode') || '3d-vrm';
+    const models = {};
+    box.querySelectorAll('[data-hm3d-model-row]').forEach(row => {
+        const nameEl = row.querySelector('[data-hm3d-model-name]');
+        const sel = row.querySelector('[data-hm3d-model]');
+        const name = nameEl ? String(nameEl.value || '').trim() : '';
+        const file = sel ? String(sel.value || '').trim() : '';
+        if (name && file) models[name] = file;
+    });
+    const wh = Number(val('wallHeight'));
+    let pairAuto;
+    const paRaw = val('pairAuto');
+    if (paRaw) {
+        try {
+            const parsed = JSON.parse(paRaw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) pairAuto = parsed;
+        } catch (_) { pairAuto = undefined; /* 语法错误时保留原配置，避免保存时被静默重置 */ }
+    }
+    let stageCfg;
+    const stRaw = val('stage');
+    if (stRaw) {
+        try {
+            const parsed = JSON.parse(stRaw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) stageCfg = parsed;
+        } catch (_) { stageCfg = undefined; }
+    }
+    let playbackCfg;
+    const pbRaw = val('playback');
+    if (pbRaw) {
+        try {
+            const parsed = JSON.parse(pbRaw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) playbackCfg = parsed;
+        } catch (_) { playbackCfg = undefined; }
+    }
+    return {
+        enabled: mode !== '2d',
+        avatarMode: mode === '3d-simple' ? 'simple' : 'vrm',
+        resourceBase: val('resourceBase') || HM3D_DEFAULT_RESOURCE,
+        models,
+        defaultModel: val('defaultModel'),
+        idleAction: val('idleAction') || 'idle_loop.vrma',
+        mainAvatars: (() => { const el = box.querySelector('[data-hm3d="mainAvatars"]'); return el ? !!el.checked : true; })(),
+        supportAvatars: (() => { const el = box.querySelector('[data-hm3d="supportAvatars"]'); return el ? !!el.checked : false; })(),
+        wallHeight: Number.isFinite(wh) ? Math.max(0.8, Math.min(2.6, wh)) : 1.42,
+        pairAuto,
+        stage: stageCfg,
+        playback: playbackCfg,
+    };
+}
+export function hmApplyMap3dFields(cfgText, body) {
+    const fields = hmReadMap3dFields(body);
+    if (!fields) return cfgText;
+    let obj = null;
+    try { obj = JSON.parse(String(cfgText || '')); } catch (_) { return cfgText; }
+    if (!obj || typeof obj !== 'object') return cfgText;
+    const oldMap3d = obj.map3d && typeof obj.map3d === 'object' && !Array.isArray(obj.map3d) ? obj.map3d : {};
+    const next = { ...fields };
+    if (next.pairAuto === undefined) {
+        if (oldMap3d.pairAuto !== undefined) next.pairAuto = oldMap3d.pairAuto;
+        else delete next.pairAuto;
+    }
+    if (next.stage === undefined) {
+        if (oldMap3d.stage !== undefined) next.stage = oldMap3d.stage;
+        else delete next.stage;
+    }
+    if (next.playback === undefined) {
+        if (oldMap3d.playback !== undefined) next.playback = oldMap3d.playback;
+        else delete next.playback;
+    }
+    obj.map3d = next;
+    return JSON.stringify(obj, null, 2);
+}
+export function hmSyncMap3dTextarea(body) {
+    const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
+    if (!ta) return;
+    const next = hmApplyMap3dFields(ta.value, body);
+    if (next !== ta.value) ta.value = next;
+}
+export function hmSyncMap3dFromTextarea(body, state) {
+    const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
+    const box = body && body.querySelector('[data-hm3d-editor]');
+    if (!ta || !box) return;
+    let obj = null;
+    try { obj = JSON.parse(String(ta.value || '')); } catch (_) { obj = null; }
+    if (!obj || typeof obj !== 'object') return;
+    box.innerHTML = hmMap3dEditorHtml(ta.value, state || null);
+}
+
 // ── 各类型专属字段 ──
 
 function meterFields(w) {
@@ -180,14 +367,15 @@ function homemapFields(w, ctx) {
     const settings = (ctx && ctx.settings) || {};
     const cfgRaw = w.homeMapConfig != null ? w.homeMapConfig : (settings.hudHomeMapConfig || '');
     const cfgShown = String(cfgRaw || '').trim() ? cfgRaw : defaultHudHomeMapJson();
-    return `<div class="mari-hint">HUD 家庭户型图会显示在左上角地图区：墙上半景房间（门缝 / 磨砂 / 半开 / 半帘）、漏字听感、沙发/床/台面遮挡、同屋多人动作抖动，并支持随时点房间「插入剧情」。下面框里显示的就是当前生效的户型 JSON：没改过时直接显示内置默认配置，可以在它上面改房间名 / 坐标 / 关键词 / 漏音 sound / effects / storyInject，改完点保存即可；想恢复默认点「填入默认户型 JSON」。同房声学与遮挡也在同一份 JSON 里配置：<code>emitters</code>（电视等声源：房间 / 开关 / 音量 / 掩蔽系数）、<code>effects.speech</code>（普通 / 轻声 / 耳语 / 贴耳 / 大声的基础清晰度）、<code>effects.speechKeywords</code>（识别小声 / 耳语 / 喊的触发词）、<code>occluders</code>（沙发 / 毛毯 / 磨砂玻璃等的遮挡部位、等级 visClarity 与文案，可用 rx/ry/rw/rh 调遮挡物在房间内的位置大小）。新增：<code>visibility</code>（只显示上下文出现过的房间：mode=context/all、recentMessages、是否含在场/移动/窥视房间）、每个房间的 <code>ntrPoints</code> 与 <code>bystanderPoints</code>（NTR 点 / 第三者站位点，rx/ry 0~1）、<code>pairPoses</code>（双人姿势表：id / label / mode=stand|sit|lie|kneel|wall / ax,ay,bx,by 站位，可自行加条目）。</div>
+    return `<div class="mari-hint">HUD 家庭户型图会显示在左上角地图区：墙上半景房间（门缝 / 磨砂 / 半开 / 半帘）、漏字听感、沙发/床/台面遮挡、同屋多人动作抖动，并支持随时点房间「插入剧情」。下面框里显示的就是当前生效的户型 JSON：没改过时直接显示内置默认配置，可以在它上面改房间名 / 坐标 / 关键词 / 漏音 sound / effects / storyInject，改完点保存即可；想恢复默认点「填入默认户型 JSON」。同房声学与遮挡也在同一份 JSON 里配置：<code>emitters</code>（电视等声源：房间 / 开关 / 音量 / 掩蔽系数）、<code>effects.speech</code>（普通 / 轻声 / 耳语 / 贴耳 / 大声的基础清晰度）、<code>effects.speechKeywords</code>（识别小声 / 耳语 / 喊的触发词）、<code>occluders</code>（沙发 / 毛毯 / 磨砂玻璃等的遮挡部位、等级 visClarity 与文案，可用 rx/ry/rw/rh 调遮挡物在房间内的位置大小）。新增：<code>visibility</code>（只显示上下文出现过的房间：mode=context/all、recentMessages、是否含在场/移动/窥视房间）、每个房间的 <code>ntrPoints</code> 与 <code>bystanderPoints</code>（NTR 点 / 第三者站位点，rx/ry 0~1）、<code>pairPoses</code>（双人姿势表：id / label / mode=stand|sit|lie|kneel|wall / ax,ay,bx,by 站位，可自行加条目）。新增地图台 3D：<code>map3d</code>（enabled、avatarMode=simple|vrm、resourceBase、models 角色→VRM 模型、defaultModel、idleAction、mainAvatars 主主持人角色配小人、supportAvatars 副主持人角色也配小人、wallHeight、<code>pairAuto</code> 同房双人 VRM 动作自动触发配置：poseActions 姿势→动作 / rules 关键词规则 / roles f·m 身份 / maleModels、<code>stage</code> 舞台调度：prompt 模型 [stage: …] 提示词 / anchors 房间交互锚点）。</div>
                 <label>户型 JSON 配置（当前生效内容；可直接改）
                     <textarea data-wg-field="homeMapConfig" rows="14" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre">${esc(cfgShown)}</textarea></label>
                 <div><button type="button" data-wg-ed-fillmap="1">填入默认户型 JSON</button></div>
                 <div class="mari-hm-peep-editor" data-hm-peep-editor="1">
                     <div class="mari-hm-peep-title"><b>👁 窥视点 / 门缝悬停提示（直接编辑）</b><span>悬停地图上的 ◉ 时显示的文案；保存后立即生效</span></div>
                     ${hmPeepEditorHtml(cfgShown)}
-                </div>`;
+                </div>
+                <div class="mari-hm3d-editor" data-hm3d-editor="1">${hmMap3dEditorHtml(cfgShown, ctx && ctx.state)}</div>`;
 }
 
 function nodemapFields() {
