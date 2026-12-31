@@ -5,6 +5,7 @@ import { esc } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { exprZh } from '../segments.js';
 import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from '../hudmap.js';
+import { mountHudHomeMap3d, unmountHudHomeMap3d } from '../hudmap/hudmap3d.js';
 import { ruleWidgetStatus } from '../rules.js';
 import { scheduleSnapshot } from '../schedule.js';
 import { makeDraggable } from '../draggable.js';
@@ -125,6 +126,10 @@ export function createHudView(gs) {
                     const api = makeDraggable(hmHandle, gs.els.homemap, `mari.wgtpos.${cid}.homemap`, { fixWidth: true, restoreWidth: true });
                     api.restore();
                 }
+                // 3D 地图台：2D SVG 已生成，若 map3d.enabled !== false 则原地换成 Three.js 场景 + 小人
+                mountHudHomeMap3d(gs.els.homemap, state, st, homeW);
+            } else {
+                unmountHudHomeMap3d(gs.els.homemap);
             }
         }
         if (gs.els.pairstage) {

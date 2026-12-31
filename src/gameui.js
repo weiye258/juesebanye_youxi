@@ -25,7 +25,7 @@ export function createGameUI(handlers) {
     const { applyMapZoom, cornerGroups, renderPills, renderMapBox, renderCorners, renderBubble, renderStage, syncTimers, tickTimers, openPop, closePop, renderPop } = hudView;
 
     // 分段播放与弹窗已拆到 src/gameui/{playback,modals}.js（P3）
-    const playback = createPlayback(gs, { closePop, setOpen: (...a) => setOpen(...a) });
+    const playback = createPlayback(gs, { closePop, setOpen: (...a) => setOpen(...a), refreshMap: () => { if (gs.opened && gs.lastState) renderMapBox(gs.lastState); } });
     const { renderNarr, renderProgress, renderChoices, stopTyping, finishTyping, setAutoPlay, nextSegment, toggleAutoPlay, syncFromChat, onMessageProcessed, isRoleplayMode, setGenerating, submitInput, showStreamPreview, clearStreamPreview } = playback;
     const modals = createModals(gs, { segHtml: playback.segHtml });
     const { openModal, closeModal } = modals;
@@ -248,7 +248,11 @@ export function createGameUI(handlers) {
         }
         if (g === 'collapse') {
             gs.els.narr.classList.toggle('collapsed');
-            btn.textContent = gs.els.narr.classList.contains('collapsed') ? '展开叙述' : '收起叙述';
+            const collapsed = gs.els.narr.classList.contains('collapsed');
+            btn.textContent = collapsed ? '展开叙述' : '收起叙述';
+            // 收起叙述时把地图放到最大：户型图铺满上方可用区域，顶部旁白仍能说明发生了什么
+            document.body.classList.toggle('mari-game-narr-collapsed', collapsed);
+            if (gs.opened && gs.lastState) renderMapBox(gs.lastState);
             return;
         }
         if (g === 'settings') {
@@ -284,8 +288,9 @@ export function createGameUI(handlers) {
         gs.opened = want;
         gs.root.classList.toggle('on', gs.opened);
         document.body.classList.toggle('mari-game-open', gs.opened);
-        if (!gs.opened) { setGamePanel(false); }
+        if (!gs.opened) { document.body.classList.remove('mari-game-narr-collapsed'); setGamePanel(false); }
         if (gs.opened) {
+            document.body.classList.toggle('mari-game-narr-collapsed', !!(gs.els.narr && gs.els.narr.classList.contains('collapsed')));
             update(getState());
             renderAll();
         } else {

@@ -5,10 +5,59 @@ import { esc } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { parseGameSegments, exprZh } from '../segments.js';
 import { nl2br } from './util.js';
+import { setMapLive } from '../hudmap/live.js';
 
 export function createPlayback(gs, deps = {}) {
     const { handlers, getSettings, getState, getChat } = gs;
-    const { closePop, setOpen } = deps;
+    const { closePop, setOpen, refreshMap } = deps;
+    let lastMapLiveSig = '';
+
+    // 把当前播放到的旁白 / 角色台词实时同步给户型图舞台：地图顶部旁白 + 角色头顶气泡
+    function syncMapLive() {
+        const state = gs.lastState || getState() || {};
+        const chatId = state.chatId || 'global';
+        const segs = gs.segments.slice(0, gs.activeIndex + 1);
+        const speeches = {};
+        const contextParts = [];
+        const knownNames = new Set();
+        for (const c of ((state.hud && state.hud.chars) || [])) if (c && c.name) knownNames.add(String(c.name));
+        for (const n of ((state.world && state.world.npcs) || [])) if (n && n.name) knownNames.add(String(n.name));
+        const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        let narration = '';
+        for (const seg of segs) {
+            if (!seg) continue;
+            const text = String(seg.content || '').replace(/\s+/g, ' ').trim();
+            if (!text) continue;
+            contextParts.push(text);
+            if (seg.type === 'dialogue' && seg.speaker) speeches[String(seg.speaker)] = text.slice(0, 42);
+            // 主持人把「王秀兰: “台词”」直接写进旁白/单段正文时，也把台词挂到该角色头顶气泡
+            for (const name of knownNames) {
+                const m = text.match(new RegExp(`${escRe(name)}\\s*(?:[（(][^）)]{0,12}[）)])?\\s*[:：]\\s*`));
+                if (!m) continue;
+                const rest = text.slice(m.index + m[0].length).trim();
+                const quote = rest.match(/^[“"「『]([^”"」』]{1,70})/);
+                if (quote) speeches[name] = quote[1].slice(0, 42);
+                else if (rest && !speeches[name]) speeches[name] = rest.slice(0, 42);
+            }
+            if (seg.type === 'narration') narration = text;
+        }
+        const active = segs[segs.length - 1] || null;
+        if (active && active.type === 'narration') narration = String(active.content || '').replace(/\s+/g, ' ').trim();
+        else if (active && active.type === 'dialogue' && active.speaker) {
+            const line = `${active.speaker}：“${String(active.content || '').replace(/\s+/g, ' ').trim()}”`;
+            narration = narration ? `${narration} ${line}` : line;
+        }
+        narration = narration || contextParts.slice(-2).join(' ');
+        const sig = `${chatId}|${gs.activeIndex}|${narration.slice(0, 220)}|${JSON.stringify(speeches)}|${contextParts.join('').length}`;
+        if (sig === lastMapLiveSig) return;
+        lastMapLiveSig = sig;
+        setMapLive(chatId, {
+            narration: narration.slice(0, 240),
+            speeches,
+            contextText: contextParts.slice(-12).join(' ').slice(0, 900),
+        });
+        if (typeof refreshMap === 'function') { try { refreshMap(); } catch (_) { /* ignore */ } }
+    }
 
     // ── 消息/分段播放 ──
     function lastAiIndex() {
@@ -66,6 +115,7 @@ export function createPlayback(gs, deps = {}) {
         }
         gs.els.narr.classList.toggle('typing', !!gs.typing);
         try { gs.els.body.scrollTop = gs.els.body.scrollHeight; } catch (_) { /* ignore */ }
+        syncMapLive();
     }
 
     function renderProgress() {

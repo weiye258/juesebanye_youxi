@@ -125,7 +125,66 @@ test('hostDirectorBlock: 配角主持只写负责范围角色，不能代写主�
     const block = prompts.hostDirectorBlock(st);
     assert.ok(block.includes('只允许写负责范围内的角色：王建国'));
     assert.ok(block.includes('严禁代写范围外角色'));
-    assert.ok(block.includes('本拍锁定') && block.includes('王建国'));
+    assert.ok(block.includes('本拍硬锁定') && block.includes('王建国'));
+    assert.ok(block.includes('玩家本轮明确说某人已经睡着'));
+    assert.ok(block.includes('[presence: who="角色名" present="no"]'));
+});
+
+test('hostDirectorBlock: lockPrompt 可在控件配置里覆盖，{{next}} 替换为本拍角色', () => {
+    const st = makeState();
+    st.hud.widgets[0].config.lockPrompt = '只演 {{next}}，别让其他人进屋。';
+    st.active.nextSpeaker = '王秀兰';
+    const block = prompts.hostDirectorBlock(st);
+    assert.ok(block.includes('只演 王秀兰，别让其他人进屋。'));
+});
+
+test('processTurn: 本拍锁定角色时过滤其他角色台词行与位移标签', () => {
+    const st = makeState();
+    st.playerName = '峰儿';
+    st.hud.chars = [
+        { name: '王建国', present: true, location: '厨房' },
+        { name: '王秀兰', present: true, location: '母亲卧室' },
+    ];
+    st.active.nextSpeaker = '王秀兰';
+    const r = tags.processTurn(st, [
+        '卧室里很安静。',
+        '王秀兰: “小点声……”',
+        '王建国: 他端着碗推门进来。',
+        '[char: who="王建国" location="母亲卧室"]',
+        '[char: who="王秀兰" mood="紧张"]',
+    ].join('\n'), { lockedSpeaker: '王秀兰' });
+    assert.ok(r.text.includes('小点声'));
+    assert.ok(!r.text.includes('推门进来'));
+    assert.equal(st.hud.chars.find(c => c.name === '王建国').location, '厨房');
+    assert.equal(st.hud.chars.find(c => c.name === '王秀兰').mood, '紧张');
+    assert.ok(r.stageText && r.stageText.includes('[王秀兰]'));
+    assert.ok(!r.stageText.includes('[王建国]'));
+});
+
+test('processTurn: 玩家自己的 [char: location] 会同步 active.location，避免玩家地图位置停在旧房间', () => {
+    const st = makeState();
+    st.playerName = '峰儿';
+    st.active.location = '客厅';
+    st.hud.chars = [{ name: '峰儿', present: true, location: '客厅' }];
+    tags.processTurn(st, '[char: who="峰儿" location="主卧"]');
+    assert.equal(st.active.location, '主卧');
+    assert.equal(st.hud.chars.find(c => c.name === '峰儿').location, '主卧');
+});
+
+test('processTurn: 已离场 / 睡着的角色不会被 [next:] 选成下一拍，[presence: no] 会在场时清掉下一拍', () => {
+    const st = makeState();
+    st.hud.chars = [{ name: '王建国', present: false }];
+    st.active.nextSpeaker = '';
+    tags.processTurn(st, '屋里很安静。[next: 王建国]');
+    assert.equal(st.active.nextSpeaker, '');
+
+    const st2 = makeState();
+    st2.hud.chars = [{ name: '王秀兰', present: true }, { name: '王建国', present: true }];
+    st2.active.nextSpeaker = '王建国';
+    const r = tags.processTurn(st2, '他睡着了。[presence: who="王建国" present="no"]');
+    assert.equal(st2.hud.chars.find(c => c.name === '王建国').present, false);
+    assert.equal(st2.active.nextSpeaker, '');
+    assert.equal(r.nextSpeaker, undefined);
 });
 
 test('buildTurnPrompt: 单角色视角只下发该角色知道的信息，隐藏主线/任务/其他角色私密数据不进提示词', () => {

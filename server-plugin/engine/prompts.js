@@ -46,6 +46,8 @@ function currentHostInfo(state) {
     return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim() };
 }
 
+const HOST_LOCK_PROMPT_DEFAULT = '【本拍硬锁定】本拍唯一允许接话和行动的角色是「{{next}}」。本拍只写玩家本轮输入的动作，以及「{{next}}」的台词、动作与神态；其他角色一律不得新增台词、动作、心理、进场、靠近、递东西或打断，只能保持上一拍的位置与状态，即使同处一室也只作为静止背景。玩家本轮明确说某人已经睡着、离开、不在场时，这句话就是既成事实，优先级高于上一拍的任何预告（例如“马上端面过来”这类尚未发生的事一律作废）：不得让他醒来、出现、进屋、出声或被选为下一拍，并写 [presence: who="角色名" present="no"] 记录；只有玩家明确叫醒 / 召回才能再出场。';
+
 function ownerIsSupport(owner, cfg) {
     const o = String(owner || '').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
@@ -73,7 +75,7 @@ function hostDirectorBlock(state) {
     const lines = [];
     lines.push('<host_director>');
     lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + (info.scope || info.name) + '）' : '（主主持）'}`);
-    if (info.next) lines.push(`上一拍调度指定的下一拍接话 / 行动对象：${info.next}`);
+    if (info.next) lines.push(`上一拍调度已指定本拍接话 / 行动对象：${info.next}`);
     if (info.prompt) lines.push(`主持人提示词：\n${info.prompt.slice(0, 3000)}`);
     const main = String(cfg.mainHostName || '主主持').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
@@ -87,12 +89,15 @@ function hostDirectorBlock(state) {
     const scopeNames = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
     const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp] : mainCamp)];
     if (info.isSupport && allowed.length) {
-        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为背景动静或由主持人用旁白略提，不能让他们在本拍开口。`);
+        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为静止背景，本拍不能让他们开口、做新动作、靠近、递东西或打断。`);
     } else if (!info.isSupport && allowed.length) {
-        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营的角色不归主主持代笔：需要他们出场时只交代位置、动静或已经发生过的结果，不要替他们写大段台词或心理。`);
+        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营角色（${supportCamp.join('、') || '未配置'}）不归主主持代笔：严禁写他们的台词、动作、神态、心理，也不要安排他们进屋、靠近、递东西、开口或打断本拍；他们只能保持上一拍的位置与状态。除非玩家本回合明确点名召见某个配角，否则本拍不能让他出场。`);
     }
     if (info.next) {
-        lines.push(`【本拍锁定】上一拍指定的接话 / 行动对象是「${info.next}」：本拍正文必须围绕这个角色的台词、动作与神态推进；不要切去写其他角色的台词或心理，更不要把他晾在一边只演别人。`);
+        const lockPrompt = String(cfg.lockPrompt || '').trim() || HOST_LOCK_PROMPT_DEFAULT;
+        lines.push(lockPrompt.split('{{next}}').join(info.next));
+    } else {
+        lines.push('【玩家输入优先】玩家本轮明确说出的既成事实（某人已经睡着、离开、不在场、正在别处忙）优先于上一拍预告；不得为了制造冲突让已睡着 / 离开的角色本拍醒来、进屋、接话或被选为下一拍。');
     }
     lines.push('台词与动作约定：角色自己的台词、动作、神态打包写在同一个台词段里（如 `[角色名] [main] [表情]: 动作/神态 + “台词”`），程序会把这一段归到该角色名下；其余场景叙述、旁白与未归属角色的内容交给主持人。');
     const nextPrompt = String(cfg.nextPrompt || '').trim() || '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动；回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）。';
@@ -218,6 +223,30 @@ function mapBlock(state, opts = {}) {
     }).join('\n');
 }
 
+function stageFactsBlock(state, viewer) {
+    const list = Array.isArray(state.active && state.active.stageCues) ? state.active.stageCues : [];
+    if (!list.length) return '';
+    const v = String(viewer || '').trim().toLowerCase();
+    const rows = list.filter(c => {
+        if (!c || !c.who) return false;
+        if (!v) return true;
+        const who = String(c.who).trim().toLowerCase();
+        const partner = String(c.with || '').trim().toLowerCase();
+        return who === v || partner === v;
+    });
+    if (!rows.length) return '';
+    return '当前舞台事实（地图 / 3D 舞台正在按这些站位与动作演出，写剧情时保持画面一致）：\n' + rows.map(c => {
+        const bits = [];
+        if (c.room) bits.push(`房间 ${c.room}`);
+        if (c.at) bits.push(`站位 ${c.at}`);
+        if (c.pose) bits.push(`姿势 ${c.pose}`);
+        if (c.with) bits.push(`搭档 ${c.with}`);
+        if (c.cover) bits.push(`遮挡 ${c.cover}`);
+        if (c.act) bits.push(`动作 ${c.act}`);
+        return `- ${c.who}${bits.length ? '：' + bits.join('，') : ''}`;
+    }).join('\n');
+}
+
 function buildStablePrompt(state, mode) {
     const ruleset = rulesets.getRuleset(state);
     if (mode === 'roleplay') {
@@ -270,6 +299,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
         // 单角色生成（只以 X 的身份回复）时只注入 X 自己的感知，不泄露别人的位置 / 感知。
         const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
         if (perceptionBlock) parts.push(perceptionBlock);
+        const stageFactsRoleplay = stageFactsBlock(state, viewer);
+        if (stageFactsRoleplay) parts.push(stageFactsRoleplay);
         const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
         if (ruleEventsBlock) parts.push(ruleEventsBlock);
         if (chars) parts.push(`在场角色（追踪）：\n${chars}`);
@@ -360,6 +391,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
     }
     const hostBlock = hostDirectorBlock(state);
     if (hostBlock) lines.push(hostBlock);
+    const stageFacts = stageFactsBlock(state, viewer);
+    if (stageFacts) lines.push(stageFacts);
     lines.push('</scene_state>');
     if (viewer) {
         const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });

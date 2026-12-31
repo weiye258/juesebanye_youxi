@@ -2,7 +2,7 @@
 import { isThresholdWidgetType } from '../rules.js';
 import { pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
-import { hmApplyPeepRows } from '../widgets/editor-fields.js';
+import { hmApplyPeepRows, hmApplyMap3dFields } from '../widgets/editor-fields.js';
 import { widgetKindOf } from '../widgets/definitions.js';
 import { getWidgetType } from '../widgets/registry.js';
 import { wes } from './widget-editor-state.js';
@@ -181,6 +181,7 @@ export function createWidgetSave(deps) {
         } else if (next.type === 'homemap') {
             let hmText = val('homeMapConfig');
             if (body.querySelector('[data-hm-peep-list]')) hmText = hmApplyPeepRows(hmText, body);
+            if (body.querySelector('[data-hm3d-editor]')) hmText = hmApplyMap3dFields(hmText, body);
             next.homeMapConfig = hmText;
             if (next.homeMapConfig) {
                 try {

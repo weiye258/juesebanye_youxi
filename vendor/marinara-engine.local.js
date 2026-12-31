@@ -1,6 +1,6 @@
 /* ============================================================
  * 言渊台 · 本地离线引擎（构建产物，请勿直接编辑）
- * 来源：服务端插件 C:/Users/admin/AppData/Local/Temp/jys-mode-work/server-plugin（index.js + engine/*.js）
+ * 来源：服务端插件 C:/Users/admin/AppData/Local/Temp/jys-merge-3d/server-plugin（index.js + engine/*.js）
  * 垫片 / 启动器：build/local-engine-shim.js + build/local-engine-boot.js
  * 重新生成：node build/build-local-engine.mjs（npm run build 会自动调用）
  * ============================================================ */
@@ -2072,6 +2072,7 @@ __def("engine/perception.js", function (module, exports, require, __dirname, Buf
 //   3) 每个角色只能依据自己的感知行动，不能从全知上下文里知道别人的私聊。
 
 const path = require('path');
+const stageModel = require('./stage.js');
 let promptPresets = null;
 try { promptPresets = require('./prompt-presets'); } catch (_) { /* 单测时允许没有预设文件 */ }
 
@@ -2117,6 +2118,7 @@ function parseConfig(raw) {
         if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) return null;
         const rooms = obj.rooms.filter(r => r && r.name).map((r, i) => ({
             id: String(r.id || `room_${i + 1}`),
+            scene: String(r.scene || r.id || ''),
             name: String(r.name),
             keywords: Array.isArray(r.keywords) ? r.keywords.map(String) : [],
             privacy: String(r.privacy || 'open'),
@@ -2200,6 +2202,7 @@ function parseConfig(raw) {
         }));
         return {
             rooms, doors, peepPoints, occluders, emitters,
+            sceneStages: stageModel.normalizeSceneStages(obj.sceneStages || obj.stages || undefined),
             hearMissingChar: String(eff.hearMissingChar || '□').slice(0, 1),
             hearClarity, speech, speechKeywords,
         };
@@ -2393,6 +2396,59 @@ function occludersForSameRoom(cfg, roomId, targetName) {
     });
 }
 
+// 与前端 resolveHudPair 保持一致：NTR 控件里配的 pairA 在前、pairB 在后；没配时退回「玩家在后、同房另一人在前」
+function resolveStagePair(state, roomPeople) {
+    if (!Array.isArray(roomPeople) || roomPeople.length < 2) return null;
+    let pairA = '', pairB = '';
+    for (const w of ((state && state.hud && state.hud.widgets) || [])) {
+        if (!w) continue;
+        const c = w.config && typeof w.config === 'object' ? w.config : {};
+        const a = String(w.pairA || c.pairA || '').trim();
+        const b = String(w.pairB || c.pairB || '').trim();
+        if (a && b) { pairA = a; pairB = b; break; }
+    }
+    const find = name => (name ? roomPeople.find(p => norm(p.name) === norm(name)) : null);
+    let front = find(pairA), back = find(pairB);
+    if (!front || !back || front === back) {
+        const self = roomPeople.find(p => p.isPlayer) || null;
+        const other = roomPeople.find(p => p !== self) || null;
+        if (self && other) { front = other; back = self; }
+        else { front = roomPeople[0]; back = roomPeople[1]; }
+    }
+    return { frontName: front.name, backName: back.name };
+}
+
+function stagePlacementsFor(cfg, state, roomId) {
+    if (!cfg || !state || !roomId) return null;
+    const room = cfg.rooms.find(r => r.id === roomId);
+    if (!room) return null;
+    const people = collectOccupants(state, cfg).filter(p => p.room === roomId);
+    if (!people.length) return null;
+    const pairInfo = resolveStagePair(state, people);
+    const res = stageModel.assignSceneStage(cfg.sceneStages, room.scene || room.id, people, pairInfo);
+    const byName = new Map();
+    res.placements.forEach((pl, i) => {
+        const person = people[i];
+        byName.set(norm(person && person.name), Object.assign({ name: person ? person.name : '' }, pl));
+    });
+    return { stageDef: res.stageDef, placements: res.placements, byName };
+}
+
+function stageCoverToOccluder(c) {
+    return {
+        id: c.id,
+        name: c.name,
+        kind: c.kind,
+        level: c.level,
+        effect: c.level,
+        visClarity: c.visClarity,
+        partsVisible: c.partsVisible || [],
+        partsHidden: c.partsHidden || [],
+        text: c.text || '',
+        note: c.text || '',
+    };
+}
+
 function combineOccluders(base, occs) {
     const out = Object.assign({}, base, {
         partsVisible: Array.isArray(base.partsVisible) ? base.partsVisible.slice() : [],
@@ -2447,8 +2503,38 @@ function observe(cfg, fromRoomId, targetRoomId, targetRoom, peep, ctx = {}) {
             visClarity = 0.55;
         }
         let out = { level, via, visible, visClarity, partsVisible: [], partsHidden: [], blurred: level === 'silhouette', occluded: false, occluders: [] };
-        const occs = occludersForSameRoom(cfg, targetRoomId, ctx && ctx.targetName);
-        if (occs.length) out = combineOccluders(out, occs);
+        // 场景舞台：同一房间的人按场景家具站位（双人藏身位 / 前景观察位 / 普通站位），按目标位置与现场家具算视线遮挡。
+        let stageHit = null;
+        let stageViewer = null;
+        let stageInfo = null;
+        if (ctx && ctx.state) {
+            const pm = stagePlacementsFor(cfg, ctx.state, targetRoomId);
+            const tp = pm && ctx.targetName ? pm.byName.get(norm(ctx.targetName)) : null;
+            if (pm && tp) {
+                const vp = ctx.viewerName ? pm.byName.get(norm(ctx.viewerName)) : null;
+                const cover = stageModel.resolveStageCover(pm.stageDef, vp, tp);
+                stageHit = cover || null;
+                stageViewer = vp || null;
+                stageInfo = {
+                    x: tp.rx, y: tp.ry, spot: tp.spotId, spotLabel: tp.spotLabel,
+                    zone: tp.zone, cover: cover ? cover.name : '', coverKind: cover ? cover.kind : '',
+                    observer: !!tp.observer, pairRole: tp.pairRole || '',
+                    viewerSpot: stageViewer ? stageViewer.spotId : '',
+                };
+            }
+        }
+        if (stageInfo) {
+            // 有明确站位时不再把整间房的旧遮挡物套给所有人：只有被家具挡住的点位才只露局部
+            if (stageHit) {
+                out.visible = '同处一室';
+                out.via = '同处一室';
+                out = combineOccluders(out, [stageCoverToOccluder(stageHit)]);
+            }
+        } else {
+            const occs = occludersForSameRoom(cfg, targetRoomId, ctx && ctx.targetName);
+            if (occs.length) out = combineOccluders(out, occs);
+        }
+        if (stageInfo) out.stage = stageInfo;
         const soundSrc = targetRoom.sound || '低低的动静';
         const maskInfo = ctx && ctx.state ? roomMaskInfo(cfg, ctx.state, fromRoomId) : { mask: 0, active: [], all: [] };
         const hasMode = !!(ctx && ctx.speechMode);
@@ -2564,10 +2650,11 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             const targetRoom = roomById.get(target.room);
             if (!targetRoom) continue;
             const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
-            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, sameRoom: target.room === obs.room });
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, viewerName, sameRoom: target.room === obs.room });
             const label = target.isPlayer ? `${playerName}（玩家）` : target.name;
             if (target.room === obs.room) {
-                notes.push(`看到${label}也在${rname(obs.room)}：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+                const spotNote = res.stage && res.stage.spotLabel ? `（${res.stage.spotLabel}）` : '';
+                notes.push(`看到${label}也在${rname(obs.room)}${spotNote}：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else if (res.level !== 'none' && res.visible) {
                 notes.push(`隐约看到${label}：${LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else {
@@ -2612,9 +2699,10 @@ function buildPerceptionBlock(state, mapCfgRaw, opts = {}) {
             const targetRoom = roomById.get(target.room);
             if (!targetRoom) continue;
             const peep = target.room === obs.room ? null : findPeep(cfg, obs.room, target.room);
-            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, sameRoom: target.room === obs.room });
+            const res = observe(cfg, obs.room, target.room, targetRoom, peep, { state, targetName: target.name, viewerName: obs.name, sameRoom: target.room === obs.room });
             if (res.level !== 'none' && res.visible) {
-                notes.push(`看到${target.name}（在${rname(target.room)}）：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
+                const spotNote = res.stage && res.stage.spotLabel ? `（${res.stage.spotLabel}）` : '';
+                notes.push(`看到${target.name}（在${rname(target.room)}${spotNote}）：${LEVEL_LABEL[res.level] || OCC_LEVEL_LABEL[res.level] || res.level}，${res.via}——${res.visible}`);
             } else {
                 notes.push(`看不到${target.name}（在${rname(target.room)}，${res.via}）`);
             }
@@ -3182,9 +3270,10 @@ function buildSceneView(state, mapCfgRaw, opts = {}) {
                 visibility: { level, via: '全知预览', visible, visClarity, partsVisible, partsHidden, blurred: level === 'silhouette', occluded: false, occluders: [], text: visible },
             };
         }
-        const res = observe(cfg, roomId, roomId, room, null, { state, targetName: p.name, sameRoom: true });
+        const res = observe(cfg, roomId, roomId, room, null, { state, targetName: p.name, viewerName: narratorMode ? '' : viewerName, sameRoom: true });
         return {
             name: p.name, isPlayer: !!p.isPlayer, room: roomId, roomName: room.name,
+            stage: res.stage || null,
             visibility: {
                 level: res.level, via: res.via, visible: res.visible, text: res.visible,
                 visClarity: res.visClarity != null ? res.visClarity : 1,
@@ -3289,6 +3378,7 @@ module.exports = {
     matchRoom,
     collectOccupants,
     observe,
+    stagePlacementsFor,
     buildPerceptionBlock,
     maskSound,
     filterRoleplayHistory,
@@ -3863,6 +3953,8 @@ function currentHostInfo(state) {
     return { name, prompt, isSupport, next, cfg, scope: String(cfg.supportScope || '').trim() };
 }
 
+const HOST_LOCK_PROMPT_DEFAULT = '【本拍硬锁定】本拍唯一允许接话和行动的角色是「{{next}}」。本拍只写玩家本轮输入的动作，以及「{{next}}」的台词、动作与神态；其他角色一律不得新增台词、动作、心理、进场、靠近、递东西或打断，只能保持上一拍的位置与状态，即使同处一室也只作为静止背景。玩家本轮明确说某人已经睡着、离开、不在场时，这句话就是既成事实，优先级高于上一拍的任何预告（例如“马上端面过来”这类尚未发生的事一律作废）：不得让他醒来、出现、进屋、出声或被选为下一拍，并写 [presence: who="角色名" present="no"] 记录；只有玩家明确叫醒 / 召回才能再出场。';
+
 function ownerIsSupport(owner, cfg) {
     const o = String(owner || '').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
@@ -3890,7 +3982,7 @@ function hostDirectorBlock(state) {
     const lines = [];
     lines.push('<host_director>');
     lines.push(`本拍主持人：${info.name}${info.isSupport ? '（配角主持，仅本次有发言资格，范围为：' + (info.scope || info.name) + '）' : '（主主持）'}`);
-    if (info.next) lines.push(`上一拍调度指定的下一拍接话 / 行动对象：${info.next}`);
+    if (info.next) lines.push(`上一拍调度已指定本拍接话 / 行动对象：${info.next}`);
     if (info.prompt) lines.push(`主持人提示词：\n${info.prompt.slice(0, 3000)}`);
     const main = String(cfg.mainHostName || '主主持').trim();
     const support = String(cfg.supportHostName || '配角主持').trim();
@@ -3904,12 +3996,15 @@ function hostDirectorBlock(state) {
     const scopeNames = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
     const allowed = [...new Set(info.isSupport ? [...scopeNames, ...supportCamp] : mainCamp)];
     if (info.isSupport && allowed.length) {
-        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为背景动静或由主持人用旁白略提，不能让他们在本拍开口。`);
+        lines.push(`【配角主持本拍资格】只允许写负责范围内的角色：${allowed.join('、')}。严禁代写范围外角色（如主阵营角色）的台词、动作、神态或心理；范围外角色即使同处一室，也只能作为静止背景，本拍不能让他们开口、做新动作、靠近、递东西或打断。`);
     } else if (!info.isSupport && allowed.length) {
-        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营的角色不归主主持代笔：需要他们出场时只交代位置、动静或已经发生过的结果，不要替他们写大段台词或心理。`);
+        lines.push(`【主主持本拍范围】主写主阵营角色：${allowed.join('、')}。配角阵营角色（${supportCamp.join('、') || '未配置'}）不归主主持代笔：严禁写他们的台词、动作、神态、心理，也不要安排他们进屋、靠近、递东西、开口或打断本拍；他们只能保持上一拍的位置与状态。除非玩家本回合明确点名召见某个配角，否则本拍不能让他出场。`);
     }
     if (info.next) {
-        lines.push(`【本拍锁定】上一拍指定的接话 / 行动对象是「${info.next}」：本拍正文必须围绕这个角色的台词、动作与神态推进；不要切去写其他角色的台词或心理，更不要把他晾在一边只演别人。`);
+        const lockPrompt = String(cfg.lockPrompt || '').trim() || HOST_LOCK_PROMPT_DEFAULT;
+        lines.push(lockPrompt.split('{{next}}').join(info.next));
+    } else {
+        lines.push('【玩家输入优先】玩家本轮明确说出的既成事实（某人已经睡着、离开、不在场、正在别处忙）优先于上一拍预告；不得为了制造冲突让已睡着 / 离开的角色本拍醒来、进屋、接话或被选为下一拍。');
     }
     lines.push('台词与动作约定：角色自己的台词、动作、神态打包写在同一个台词段里（如 `[角色名] [main] [表情]: 动作/神态 + “台词”`），程序会把这一段归到该角色名下；其余场景叙述、旁白与未归属角色的内容交给主持人。');
     const nextPrompt = String(cfg.nextPrompt || '').trim() || '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动；回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）。';
@@ -4035,6 +4130,30 @@ function mapBlock(state, opts = {}) {
     }).join('\n');
 }
 
+function stageFactsBlock(state, viewer) {
+    const list = Array.isArray(state.active && state.active.stageCues) ? state.active.stageCues : [];
+    if (!list.length) return '';
+    const v = String(viewer || '').trim().toLowerCase();
+    const rows = list.filter(c => {
+        if (!c || !c.who) return false;
+        if (!v) return true;
+        const who = String(c.who).trim().toLowerCase();
+        const partner = String(c.with || '').trim().toLowerCase();
+        return who === v || partner === v;
+    });
+    if (!rows.length) return '';
+    return '当前舞台事实（地图 / 3D 舞台正在按这些站位与动作演出，写剧情时保持画面一致）：\n' + rows.map(c => {
+        const bits = [];
+        if (c.room) bits.push(`房间 ${c.room}`);
+        if (c.at) bits.push(`站位 ${c.at}`);
+        if (c.pose) bits.push(`姿势 ${c.pose}`);
+        if (c.with) bits.push(`搭档 ${c.with}`);
+        if (c.cover) bits.push(`遮挡 ${c.cover}`);
+        if (c.act) bits.push(`动作 ${c.act}`);
+        return `- ${c.who}${bits.length ? '：' + bits.join('，') : ''}`;
+    }).join('\n');
+}
+
 function buildStablePrompt(state, mode) {
     const ruleset = rulesets.getRuleset(state);
     if (mode === 'roleplay') {
@@ -4087,6 +4206,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
         // 单角色生成（只以 X 的身份回复）时只注入 X 自己的感知，不泄露别人的位置 / 感知。
         const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
         if (perceptionBlock) parts.push(perceptionBlock);
+        const stageFactsRoleplay = stageFactsBlock(state, viewer);
+        if (stageFactsRoleplay) parts.push(stageFactsRoleplay);
         const ruleEventsBlock = ruleEngine.buildRuleEventsBlock(state);
         if (ruleEventsBlock) parts.push(ruleEventsBlock);
         if (chars) parts.push(`在场角色（追踪）：\n${chars}`);
@@ -4177,6 +4298,8 @@ function buildTurnPrompt(state, mode, opts = {}) {
     }
     const hostBlock = hostDirectorBlock(state);
     if (hostBlock) lines.push(hostBlock);
+    const stageFacts = stageFactsBlock(state, viewer);
+    if (stageFacts) lines.push(stageFacts);
     lines.push('</scene_state>');
     if (viewer) {
         const perceptionBlock = perception.buildPerceptionBlock(state, opts && opts.homeMapConfig, { viewer });
@@ -5351,6 +5474,1629 @@ module.exports = {
 };
 });
 
+__def("engine/scene-stages.js", function (module, exports, require, __dirname, Buffer) {
+// 由 src/hudmap/stage.js 的 DEFAULT_SCENE_STAGES 同步生成的默认场景舞台配置（只读默认值，可在 homeMapConfig.sceneStages 覆盖）
+module.exports = {
+  "living": {
+    "covers": [
+      {
+        "id": "sofa_main",
+        "name": "沙发靠背",
+        "kind": "sofa",
+        "rect": [
+          0.18,
+          0.79,
+          0.32,
+          0.13
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下",
+          "手部"
+        ],
+        "text": "沙发靠背挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "sofa_side",
+        "name": "侧沙发靠背",
+        "kind": "sofa",
+        "rect": [
+          0.055,
+          0.26,
+          0.125,
+          0.44
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下",
+          "手部"
+        ],
+        "text": "侧沙发靠背挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "chair",
+        "name": "单人椅",
+        "kind": "furniture",
+        "rect": [
+          0.65,
+          0.13,
+          0.13,
+          0.17
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "单人椅挡住下半身，只露出上半身"
+      },
+      {
+        "id": "coffee_table",
+        "name": "茶几",
+        "kind": "furniture",
+        "rect": [
+          0.3,
+          0.46,
+          0.21,
+          0.14
+        ],
+        "level": "partial",
+        "visClarity": 0.6,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腿部"
+        ],
+        "text": "茶几和桌沿挡住腿部，只露出上半身"
+      }
+    ],
+    "pair": {
+      "rx": 0.34,
+      "ry": 0.775,
+      "cover": "sofa_main"
+    },
+    "observer": {
+      "rx": 0.34,
+      "ry": 0.925,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "tv_side",
+        "label": "电视旁",
+        "rx": 0.78,
+        "ry": 0.86,
+        "zone": "open"
+      },
+      {
+        "id": "center",
+        "label": "茶几旁",
+        "rx": 0.57,
+        "ry": 0.69,
+        "zone": "open"
+      },
+      {
+        "id": "north",
+        "label": "客厅上侧",
+        "rx": 0.55,
+        "ry": 0.32,
+        "zone": "open"
+      },
+      {
+        "id": "chair_back",
+        "label": "单人椅后",
+        "rx": 0.7,
+        "ry": 0.115,
+        "cover": "chair",
+        "zone": "behind"
+      },
+      {
+        "id": "side_sofa_back",
+        "label": "侧沙发后",
+        "rx": 0.195,
+        "ry": 0.48,
+        "cover": "sofa_side",
+        "zone": "behind"
+      },
+      {
+        "id": "south_east",
+        "label": "客厅右下角",
+        "rx": 0.82,
+        "ry": 0.66,
+        "zone": "open"
+      }
+    ]
+  },
+  "parents": {
+    "covers": [
+      {
+        "id": "bed",
+        "name": "床上的毛毯与床沿",
+        "kind": "blanket",
+        "rect": [
+          0.06,
+          0.24,
+          0.34,
+          0.36
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "胸部以下"
+        ],
+        "text": "床上的毛毯盖到胸口，只露出头和肩，身体以下被毛毯和床沿挡住"
+      },
+      {
+        "id": "wardrobe",
+        "name": "衣柜门",
+        "kind": "wardrobe",
+        "rect": [
+          0.74,
+          0.16,
+          0.16,
+          0.42
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "衣柜门只留出半个身位，只看到半个身子"
+      },
+      {
+        "id": "nightstand",
+        "name": "床头柜",
+        "kind": "furniture",
+        "rect": [
+          0.05,
+          0.68,
+          0.12,
+          0.16
+        ],
+        "level": "partial",
+        "visClarity": 0.6,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "腿部"
+        ],
+        "text": "床头柜挡住腿部，只露出上半身"
+      }
+    ],
+    "pair": {
+      "rx": 0.23,
+      "ry": 0.45,
+      "cover": "bed"
+    },
+    "observer": {
+      "rx": 0.55,
+      "ry": 0.64,
+      "face": "left"
+    },
+    "spots": [
+      {
+        "id": "aisle",
+        "label": "床边过道",
+        "rx": 0.55,
+        "ry": 0.4,
+        "zone": "open"
+      },
+      {
+        "id": "door_side",
+        "label": "卧室门口",
+        "rx": 0.66,
+        "ry": 0.78,
+        "zone": "open"
+      },
+      {
+        "id": "bed_foot",
+        "label": "床尾",
+        "rx": 0.23,
+        "ry": 0.74,
+        "zone": "open"
+      },
+      {
+        "id": "window_side",
+        "label": "窗边",
+        "rx": 0.6,
+        "ry": 0.22,
+        "zone": "open"
+      },
+      {
+        "id": "wardrobe_back",
+        "label": "衣柜后",
+        "rx": 0.82,
+        "ry": 0.66,
+        "cover": "wardrobe",
+        "zone": "behind"
+      }
+    ]
+  },
+  "mine": {
+    "covers": [
+      {
+        "id": "bed",
+        "name": "床上的毛毯与床沿",
+        "kind": "blanket",
+        "rect": [
+          0.06,
+          0.26,
+          0.3,
+          0.34
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "胸部以下"
+        ],
+        "text": "床上的毛毯盖到胸口，只露出头和肩，身体以下被毛毯和床沿挡住"
+      },
+      {
+        "id": "desk",
+        "name": "书桌",
+        "kind": "furniture",
+        "rect": [
+          0.68,
+          0.18,
+          0.22,
+          0.16
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "桌下",
+          "腿部"
+        ],
+        "text": "书桌挡住桌下的腿和身体，只露出上半身"
+      },
+      {
+        "id": "wardrobe",
+        "name": "衣柜门",
+        "kind": "wardrobe",
+        "rect": [
+          0.74,
+          0.52,
+          0.14,
+          0.24
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "衣柜门只留出半个身位，只看到半个身子"
+      }
+    ],
+    "pair": {
+      "rx": 0.21,
+      "ry": 0.46,
+      "cover": "bed"
+    },
+    "observer": {
+      "rx": 0.52,
+      "ry": 0.68,
+      "face": "left"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "房间中央",
+        "rx": 0.52,
+        "ry": 0.48,
+        "zone": "open"
+      },
+      {
+        "id": "door_side",
+        "label": "卧室门口",
+        "rx": 0.6,
+        "ry": 0.78,
+        "zone": "open"
+      },
+      {
+        "id": "bed_foot",
+        "label": "床尾",
+        "rx": 0.24,
+        "ry": 0.74,
+        "zone": "open"
+      },
+      {
+        "id": "desk_side",
+        "label": "书桌旁",
+        "rx": 0.62,
+        "ry": 0.28,
+        "zone": "open"
+      },
+      {
+        "id": "wardrobe_back",
+        "label": "衣柜旁",
+        "rx": 0.84,
+        "ry": 0.86,
+        "cover": "wardrobe",
+        "zone": "behind"
+      }
+    ]
+  },
+  "kitchen": {
+    "covers": [
+      {
+        "id": "counter_top",
+        "name": "灶台台面",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.14,
+          0.72,
+          0.12
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "灶台台面挡住腰部以下，只露出头和肩"
+      },
+      {
+        "id": "counter_left",
+        "name": "灶台台面",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.26,
+          0.1,
+          0.48
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "灶台台面挡住腰部以下，只露出头和肩"
+      },
+      {
+        "id": "fridge",
+        "name": "冰箱",
+        "kind": "wardrobe",
+        "rect": [
+          0.64,
+          0.2,
+          0.14,
+          0.26
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "冰箱挡住半个身子，只露出头和肩膀"
+      },
+      {
+        "id": "island",
+        "name": "中岛台面",
+        "kind": "furniture",
+        "rect": [
+          0.32,
+          0.36,
+          0.24,
+          0.16
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "中岛台面挡住腰部以下，只露出头和肩"
+      }
+    ],
+    "pair": {
+      "rx": 0.44,
+      "ry": 0.335,
+      "cover": "island"
+    },
+    "observer": {
+      "rx": 0.44,
+      "ry": 0.64,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "door_side",
+        "label": "厨房门口",
+        "rx": 0.26,
+        "ry": 0.68,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "右侧过道",
+        "rx": 0.62,
+        "ry": 0.72,
+        "zone": "open"
+      },
+      {
+        "id": "fridge_side",
+        "label": "冰箱旁",
+        "rx": 0.84,
+        "ry": 0.62,
+        "zone": "open"
+      },
+      {
+        "id": "left_floor",
+        "label": "水槽旁",
+        "rx": 0.26,
+        "ry": 0.42,
+        "zone": "open"
+      },
+      {
+        "id": "south",
+        "label": "操作台前",
+        "rx": 0.54,
+        "ry": 0.82,
+        "zone": "open"
+      }
+    ]
+  },
+  "dining": {
+    "covers": [
+      {
+        "id": "table",
+        "name": "餐桌",
+        "kind": "furniture",
+        "rect": [
+          0.24,
+          0.38,
+          0.36,
+          0.3
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "桌下",
+          "腿部"
+        ],
+        "text": "餐桌挡住桌下的腿和身体，只露出上半身"
+      },
+      {
+        "id": "sideboard",
+        "name": "餐边柜",
+        "kind": "wardrobe",
+        "rect": [
+          0.78,
+          0.22,
+          0.16,
+          0.4
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "餐边柜挡住半个身位，只看到半个身子"
+      }
+    ],
+    "pair": {
+      "rx": 0.42,
+      "ry": 0.47,
+      "cover": "table"
+    },
+    "observer": {
+      "rx": 0.42,
+      "ry": 0.84,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "left_floor",
+        "label": "餐厅左侧",
+        "rx": 0.26,
+        "ry": 0.82,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "餐厅右侧",
+        "rx": 0.58,
+        "ry": 0.82,
+        "zone": "open"
+      },
+      {
+        "id": "sideboard_side",
+        "label": "餐边柜旁",
+        "rx": 0.86,
+        "ry": 0.74,
+        "zone": "open"
+      },
+      {
+        "id": "north",
+        "label": "餐厅上侧",
+        "rx": 0.54,
+        "ry": 0.24,
+        "zone": "open"
+      },
+      {
+        "id": "west",
+        "label": "餐桌左侧",
+        "rx": 0.18,
+        "ry": 0.52,
+        "zone": "open"
+      }
+    ]
+  },
+  "study": {
+    "covers": [
+      {
+        "id": "desk_upper",
+        "name": "书桌",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.12,
+          0.5,
+          0.14
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "桌下",
+          "腿部"
+        ],
+        "text": "书桌挡住桌下的腿和身体，只露出上半身"
+      },
+      {
+        "id": "bookshelf",
+        "name": "书架",
+        "kind": "wardrobe",
+        "rect": [
+          0.78,
+          0.2,
+          0.14,
+          0.36
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "书架挡住半个身位，只看到半个身子"
+      }
+    ],
+    "pair": {
+      "rx": 0.31,
+      "ry": 0.22,
+      "cover": "desk_upper"
+    },
+    "observer": {
+      "rx": 0.48,
+      "ry": 0.5,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "书房中央",
+        "rx": 0.52,
+        "ry": 0.48,
+        "zone": "open"
+      },
+      {
+        "id": "door_side",
+        "label": "书房门口",
+        "rx": 0.58,
+        "ry": 0.76,
+        "zone": "open"
+      },
+      {
+        "id": "left_floor",
+        "label": "窗边",
+        "rx": 0.22,
+        "ry": 0.7,
+        "zone": "open"
+      },
+      {
+        "id": "table_side",
+        "label": "茶几旁",
+        "rx": 0.36,
+        "ry": 0.68,
+        "zone": "open"
+      },
+      {
+        "id": "shelf_back",
+        "label": "书架后",
+        "rx": 0.88,
+        "ry": 0.74,
+        "cover": "bookshelf",
+        "zone": "behind"
+      }
+    ]
+  },
+  "bath": {
+    "covers": [
+      {
+        "id": "shower_glass",
+        "name": "磨砂玻璃",
+        "kind": "glass",
+        "rect": [
+          0.62,
+          0.14,
+          0.28,
+          0.52
+        ],
+        "level": "blurred",
+        "visClarity": 0.25,
+        "partsVisible": [
+          "轮廓",
+          "姿态"
+        ],
+        "partsHidden": [
+          "五官",
+          "表情",
+          "细节"
+        ],
+        "text": "隔着磨砂玻璃只能看到模糊的轮廓和移动的色块，看不清脸和具体动作"
+      },
+      {
+        "id": "bathtub",
+        "name": "浴缸边沿",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.44,
+          0.38,
+          0.28
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "浴缸边沿挡住腰部以下，只露出头和肩膀"
+      }
+    ],
+    "pair": {
+      "rx": 0.76,
+      "ry": 0.4,
+      "cover": "shower_glass"
+    },
+    "observer": {
+      "rx": 0.48,
+      "ry": 0.58,
+      "face": "right"
+    },
+    "spots": [
+      {
+        "id": "sink_side",
+        "label": "洗手台旁",
+        "rx": 0.3,
+        "ry": 0.4,
+        "zone": "open"
+      },
+      {
+        "id": "center",
+        "label": "浴室中央",
+        "rx": 0.5,
+        "ry": 0.74,
+        "zone": "open"
+      },
+      {
+        "id": "door_side",
+        "label": "浴室门口",
+        "rx": 0.3,
+        "ry": 0.84,
+        "zone": "open"
+      },
+      {
+        "id": "tub_side",
+        "label": "浴缸旁",
+        "rx": 0.44,
+        "ry": 0.66,
+        "zone": "open"
+      },
+      {
+        "id": "shower_front",
+        "label": "淋浴房前",
+        "rx": 0.6,
+        "ry": 0.8,
+        "zone": "open"
+      }
+    ]
+  },
+  "toilet": {
+    "covers": [
+      {
+        "id": "partition",
+        "name": "隔断柜",
+        "kind": "furniture",
+        "rect": [
+          0.66,
+          0.58,
+          0.24,
+          0.16
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "隔断柜挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "sink",
+        "name": "洗手台",
+        "kind": "furniture",
+        "rect": [
+          0.7,
+          0.26,
+          0.2,
+          0.14
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "洗手台挡住腰部以下，只露出头和肩"
+      }
+    ],
+    "pair": {
+      "rx": 0.78,
+      "ry": 0.565,
+      "cover": "partition"
+    },
+    "observer": {
+      "rx": 0.78,
+      "ry": 0.82,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "客卫中央",
+        "rx": 0.34,
+        "ry": 0.62,
+        "zone": "open"
+      },
+      {
+        "id": "door_side",
+        "label": "客卫门口",
+        "rx": 0.34,
+        "ry": 0.84,
+        "zone": "open"
+      },
+      {
+        "id": "toilet_side",
+        "label": "马桶旁",
+        "rx": 0.32,
+        "ry": 0.44,
+        "zone": "open"
+      },
+      {
+        "id": "left_corner",
+        "label": "角落",
+        "rx": 0.22,
+        "ry": 0.72,
+        "zone": "open"
+      },
+      {
+        "id": "sink_side",
+        "label": "洗手台旁",
+        "rx": 0.52,
+        "ry": 0.36,
+        "zone": "open"
+      }
+    ]
+  },
+  "entry": {
+    "covers": [
+      {
+        "id": "shoe_cabinet",
+        "name": "鞋柜",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.16,
+          0.48,
+          0.13
+        ],
+        "level": "partial",
+        "visClarity": 0.55,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "鞋柜挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "bench",
+        "name": "换鞋凳",
+        "kind": "furniture",
+        "rect": [
+          0.68,
+          0.4,
+          0.22,
+          0.22
+        ],
+        "level": "partial",
+        "visClarity": 0.6,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "腿部"
+        ],
+        "text": "换鞋凳挡住腿部，只露出上半身"
+      }
+    ],
+    "pair": {
+      "rx": 0.3,
+      "ry": 0.225,
+      "cover": "shoe_cabinet"
+    },
+    "observer": {
+      "rx": 0.3,
+      "ry": 0.42,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "hall_side",
+        "label": "玄关过道",
+        "rx": 0.56,
+        "ry": 0.64,
+        "zone": "open"
+      },
+      {
+        "id": "mat",
+        "label": "地垫旁",
+        "rx": 0.38,
+        "ry": 0.78,
+        "zone": "open"
+      },
+      {
+        "id": "bench_side",
+        "label": "换鞋凳旁",
+        "rx": 0.8,
+        "ry": 0.78,
+        "zone": "open"
+      },
+      {
+        "id": "center",
+        "label": "玄关中央",
+        "rx": 0.56,
+        "ry": 0.4,
+        "zone": "open"
+      },
+      {
+        "id": "north_east",
+        "label": "门口右侧",
+        "rx": 0.78,
+        "ry": 0.28,
+        "zone": "open"
+      }
+    ]
+  },
+  "balcony": {
+    "covers": [
+      {
+        "id": "cabinet",
+        "name": "阳台柜",
+        "kind": "furniture",
+        "rect": [
+          0.14,
+          0.14,
+          0.22,
+          0.18
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "阳台柜挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "planter",
+        "name": "花箱",
+        "kind": "furniture",
+        "rect": [
+          0.56,
+          0.14,
+          0.22,
+          0.18
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "花箱挡住下半身，只露出头和肩膀"
+      }
+    ],
+    "pair": {
+      "rx": 0.25,
+      "ry": 0.23,
+      "cover": "cabinet"
+    },
+    "observer": {
+      "rx": 0.25,
+      "ry": 0.54,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "阳台中央",
+        "rx": 0.5,
+        "ry": 0.58,
+        "zone": "open"
+      },
+      {
+        "id": "rail_side",
+        "label": "栏杆边",
+        "rx": 0.4,
+        "ry": 0.84,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "阳台右侧",
+        "rx": 0.8,
+        "ry": 0.64,
+        "zone": "open"
+      },
+      {
+        "id": "planter_side",
+        "label": "花箱旁",
+        "rx": 0.62,
+        "ry": 0.42,
+        "zone": "open"
+      },
+      {
+        "id": "corner",
+        "label": "角落",
+        "rx": 0.86,
+        "ry": 0.85,
+        "zone": "open"
+      }
+    ]
+  },
+  "cloak": {
+    "covers": [
+      {
+        "id": "wardrobe_top",
+        "name": "衣柜门",
+        "kind": "wardrobe",
+        "rect": [
+          0.06,
+          0.12,
+          0.88,
+          0.18
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "衣柜门只留出半个身位，只看到半个身子"
+      },
+      {
+        "id": "wardrobe_side",
+        "name": "衣柜门",
+        "kind": "wardrobe",
+        "rect": [
+          0.06,
+          0.38,
+          0.16,
+          0.48
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "衣柜门只留出半个身位，只看到半个身子"
+      },
+      {
+        "id": "dress_glass",
+        "name": "试衣镜",
+        "kind": "glass",
+        "rect": [
+          0.74,
+          0.42,
+          0.16,
+          0.36
+        ],
+        "level": "blurred",
+        "visClarity": 0.25,
+        "partsVisible": [
+          "轮廓",
+          "姿态"
+        ],
+        "partsHidden": [
+          "五官",
+          "表情",
+          "细节"
+        ],
+        "text": "试衣镜映出模糊的轮廓，看不清细节"
+      }
+    ],
+    "pair": {
+      "rx": 0.5,
+      "ry": 0.215,
+      "cover": "wardrobe_top"
+    },
+    "observer": {
+      "rx": 0.5,
+      "ry": 0.58,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "衣帽间中央",
+        "rx": 0.45,
+        "ry": 0.62,
+        "zone": "open"
+      },
+      {
+        "id": "door_side",
+        "label": "衣帽间门口",
+        "rx": 0.5,
+        "ry": 0.86,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "镜子旁",
+        "rx": 0.62,
+        "ry": 0.48,
+        "zone": "open"
+      },
+      {
+        "id": "left_back",
+        "label": "衣架间",
+        "rx": 0.28,
+        "ry": 0.72,
+        "zone": "open"
+      },
+      {
+        "id": "south_east",
+        "label": "右下角",
+        "rx": 0.66,
+        "ry": 0.8,
+        "zone": "open"
+      }
+    ]
+  },
+  "storage": {
+    "covers": [
+      {
+        "id": "shelf_top",
+        "name": "货架",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.14,
+          0.88,
+          0.14
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "货架挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "shelf_mid",
+        "name": "货架",
+        "kind": "furniture",
+        "rect": [
+          0.06,
+          0.36,
+          0.88,
+          0.14
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "货架挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "boxes",
+        "name": "纸箱堆",
+        "kind": "furniture",
+        "rect": [
+          0.72,
+          0.5,
+          0.2,
+          0.36
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "纸箱堆挡住下半身，只露出头和肩"
+      }
+    ],
+    "pair": {
+      "rx": 0.4,
+      "ry": 0.21,
+      "cover": "shelf_top"
+    },
+    "observer": {
+      "rx": 0.4,
+      "ry": 0.74,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "left_floor",
+        "label": "储物间左侧",
+        "rx": 0.3,
+        "ry": 0.76,
+        "zone": "open"
+      },
+      {
+        "id": "center",
+        "label": "储物间中央",
+        "rx": 0.55,
+        "ry": 0.76,
+        "zone": "open"
+      },
+      {
+        "id": "mid_floor",
+        "label": "货架间",
+        "rx": 0.3,
+        "ry": 0.54,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "纸箱旁",
+        "rx": 0.62,
+        "ry": 0.58,
+        "zone": "open"
+      },
+      {
+        "id": "corner",
+        "label": "角落",
+        "rx": 0.86,
+        "ry": 0.82,
+        "zone": "open"
+      }
+    ]
+  },
+  "laundry": {
+    "covers": [
+      {
+        "id": "washer",
+        "name": "洗衣机",
+        "kind": "furniture",
+        "rect": [
+          0.08,
+          0.24,
+          0.22,
+          0.3
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "洗衣机挡住下半身，只露出头和肩"
+      },
+      {
+        "id": "rack",
+        "name": "晾衣架",
+        "kind": "furniture",
+        "rect": [
+          0.1,
+          0.64,
+          0.8,
+          0.08
+        ],
+        "level": "partial",
+        "visClarity": 0.35,
+        "partsVisible": [
+          "头部"
+        ],
+        "partsHidden": [
+          "头部以下"
+        ],
+        "text": "晾衣架和衣物挡住头部以下，只露出头"
+      }
+    ],
+    "pair": {
+      "rx": 0.5,
+      "ry": 0.61,
+      "cover": "rack"
+    },
+    "observer": {
+      "rx": 0.5,
+      "ry": 0.83,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "洗衣房中央",
+        "rx": 0.5,
+        "ry": 0.46,
+        "zone": "open"
+      },
+      {
+        "id": "left_floor",
+        "label": "水盆旁",
+        "rx": 0.3,
+        "ry": 0.84,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "洗衣机旁",
+        "rx": 0.7,
+        "ry": 0.84,
+        "zone": "open"
+      },
+      {
+        "id": "right_mid",
+        "label": "烘干机旁",
+        "rx": 0.86,
+        "ry": 0.56,
+        "zone": "open"
+      },
+      {
+        "id": "washer_side",
+        "label": "左侧过道",
+        "rx": 0.25,
+        "ry": 0.58,
+        "zone": "open"
+      }
+    ]
+  },
+  "den": {
+    "covers": [
+      {
+        "id": "sofa_den",
+        "name": "影音沙发",
+        "kind": "sofa",
+        "rect": [
+          0.2,
+          0.42,
+          0.4,
+          0.14
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "肩膀"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "影音沙发靠背挡住腰部以下，只露出头和肩膀"
+      },
+      {
+        "id": "equipment",
+        "name": "影音设备柜",
+        "kind": "wardrobe",
+        "rect": [
+          0.68,
+          0.36,
+          0.22,
+          0.36
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "影音设备柜挡住半个身位，只看到半个身子"
+      }
+    ],
+    "pair": {
+      "rx": 0.3,
+      "ry": 0.41,
+      "cover": "sofa_den"
+    },
+    "observer": {
+      "rx": 0.3,
+      "ry": 0.66,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "center",
+        "label": "影音室中央",
+        "rx": 0.51,
+        "ry": 0.68,
+        "zone": "open"
+      },
+      {
+        "id": "left_floor",
+        "label": "左侧地面",
+        "rx": 0.22,
+        "ry": 0.78,
+        "zone": "open"
+      },
+      {
+        "id": "right_floor",
+        "label": "地毯边",
+        "rx": 0.58,
+        "ry": 0.8,
+        "zone": "open"
+      },
+      {
+        "id": "sofa_mid",
+        "label": "沙发旁",
+        "rx": 0.55,
+        "ry": 0.52,
+        "zone": "open"
+      },
+      {
+        "id": "screen_side",
+        "label": "幕布旁",
+        "rx": 0.6,
+        "ry": 0.26,
+        "zone": "open"
+      }
+    ]
+  },
+  "garage": {
+    "covers": [
+      {
+        "id": "car",
+        "name": "车体",
+        "kind": "furniture",
+        "rect": [
+          0.1,
+          0.4,
+          0.58,
+          0.44
+        ],
+        "level": "partial",
+        "visClarity": 0.5,
+        "partsVisible": [
+          "头部",
+          "上半身"
+        ],
+        "partsHidden": [
+          "腰部以下"
+        ],
+        "text": "车体挡住车门旁的人下半身"
+      },
+      {
+        "id": "tool_shelf",
+        "name": "工具架",
+        "kind": "wardrobe",
+        "rect": [
+          0.76,
+          0.18,
+          0.16,
+          0.48
+        ],
+        "level": "partial",
+        "visClarity": 0.45,
+        "partsVisible": [
+          "半身"
+        ],
+        "partsHidden": [
+          "另一半身体"
+        ],
+        "text": "工具架挡住半个身位，只看到半个身子"
+      }
+    ],
+    "pair": {
+      "rx": 0.39,
+      "ry": 0.385,
+      "cover": "car"
+    },
+    "observer": {
+      "rx": 0.39,
+      "ry": 0.88,
+      "face": "up"
+    },
+    "spots": [
+      {
+        "id": "tool_side",
+        "label": "工具架旁",
+        "rx": 0.78,
+        "ry": 0.74,
+        "zone": "open"
+      },
+      {
+        "id": "left_floor",
+        "label": "车库左侧",
+        "rx": 0.2,
+        "ry": 0.88,
+        "zone": "open"
+      },
+      {
+        "id": "right_mid",
+        "label": "车头旁",
+        "rx": 0.66,
+        "ry": 0.7,
+        "zone": "open"
+      },
+      {
+        "id": "north",
+        "label": "车库后侧",
+        "rx": 0.3,
+        "ry": 0.3,
+        "zone": "open"
+      },
+      {
+        "id": "south_east",
+        "label": "卷帘门侧",
+        "rx": 0.78,
+        "ry": 0.88,
+        "zone": "open"
+      }
+    ]
+  },
+  "hall": {
+    "covers": [],
+    "pair": null,
+    "observer": null,
+    "spots": [
+      {
+        "id": "hall_left",
+        "label": "走廊左段",
+        "rx": 0.26,
+        "ry": 0.75,
+        "zone": "open"
+      },
+      {
+        "id": "hall_mid",
+        "label": "走廊中段",
+        "rx": 0.44,
+        "ry": 0.75,
+        "zone": "open"
+      },
+      {
+        "id": "hall_right",
+        "label": "走廊右段",
+        "rx": 0.62,
+        "ry": 0.75,
+        "zone": "open"
+      },
+      {
+        "id": "hall_far",
+        "label": "走廊尽头",
+        "rx": 0.8,
+        "ry": 0.75,
+        "zone": "open"
+      },
+      {
+        "id": "hall_west",
+        "label": "走廊拐角",
+        "rx": 0.12,
+        "ry": 0.75,
+        "zone": "open"
+      }
+    ]
+  }
+};
+});
+
 __def("engine/schedule.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -6115,6 +7861,169 @@ module.exports = {
 };
 });
 
+__def("engine/stage.js", function (module, exports, require, __dirname, Buffer) {
+// 场景舞台（服务端）：与前端 src/hudmap/stage.js 同一套站位/视野规则。
+// 默认数据在 scene-stages.js（由前端 DEFAULT_SCENE_STAGES 同步生成）；会话可用 homeMapConfig.sceneStages 覆盖。
+const DEFAULT_SCENE_STAGES = require('./scene-stages.js');
+
+const clamp = (v, d, lo, hi) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d;
+};
+const str = (v, d, n) => String(v == null ? d : v).slice(0, n);
+
+function normCover(c, i, covers) {
+    if (!c || typeof c !== 'object') return null;
+    const r = Array.isArray(c.rect) ? c.rect.map(Number) : [Number(c.rx), Number(c.ry), Number(c.rw), Number(c.rh)];
+    if (r.length < 4 || r.some(v => !Number.isFinite(v))) return null;
+    const kind = ['sofa', 'blanket', 'glass', 'wardrobe', 'furniture'].includes(String(c.kind)) ? String(c.kind) : 'furniture';
+    return {
+        id: str(c.id, `cover_${i + 1}`, 32),
+        name: str(c.name, '遮挡物', 20),
+        kind,
+        rect: [clamp(r[0], 0.2, 0, 1), clamp(r[1], 0.3, 0, 1), clamp(r[2], 0.2, 0.01, 1), clamp(r[3], 0.2, 0.01, 1)],
+        level: kind === 'glass' ? 'blurred' : (['partial', 'blurred', 'silhouette'].includes(String(c.level)) ? String(c.level) : 'partial'),
+        visClarity: clamp(c.visClarity, kind === 'glass' ? 0.25 : 0.5, 0, 1),
+        partsVisible: Array.isArray(c.partsVisible) ? c.partsVisible.map(String).filter(Boolean).slice(0, 8) : [],
+        partsHidden: Array.isArray(c.partsHidden) ? c.partsHidden.map(String).filter(Boolean).slice(0, 8) : [],
+        text: str(c.text || c.note, '', 240),
+    };
+}
+
+function normAnchor(a, coverIds) {
+    if (!a || typeof a !== 'object') return null;
+    const cover = a.cover && coverIds.has(String(a.cover)) ? String(a.cover) : '';
+    return { rx: clamp(a.rx, 0.5, 0.08, 0.92), ry: clamp(a.ry, 0.6, 0.12, 0.94), cover, face: str(a.face, '', 8) };
+}
+
+function normalizeSceneStages(raw) {
+    const src = raw && typeof raw === 'object' ? raw : DEFAULT_SCENE_STAGES;
+    const out = {};
+    for (const key of Object.keys(src)) {
+        const s = src[key];
+        if (!s || typeof s !== 'object') continue;
+        const covers = [];
+        const ids = new Set();
+        for (const rawC of (Array.isArray(s.covers) ? s.covers : [])) {
+            const c = normCover(rawC, covers.length, covers);
+            if (!c) continue;
+            if (ids.has(c.id)) c.id = `cover_${covers.length + 1}`;
+            ids.add(c.id);
+            covers.push(c);
+        }
+        const spots = [];
+        for (const rawSp of (Array.isArray(s.spots) ? s.spots : [])) {
+            if (!rawSp || typeof rawSp !== 'object') continue;
+            const coverId = rawSp.cover && ids.has(String(rawSp.cover)) ? String(rawSp.cover) : '';
+            spots.push({
+                id: str(rawSp.id, `spot_${spots.length + 1}`, 32),
+                label: str(rawSp.label || rawSp.name, `站位${spots.length + 1}`, 16),
+                rx: clamp(rawSp.rx, 0.5, 0.08, 0.92),
+                ry: clamp(rawSp.ry, 0.6, 0.12, 0.94),
+                cover: coverId,
+                zone: coverId ? (rawSp.zone === 'front' ? 'front' : 'behind') : 'open',
+            });
+        }
+        out[str(key, '', 24)] = { covers, pair: normAnchor(s.pair, ids), observer: normAnchor(s.observer, ids), spots };
+    }
+    return out;
+}
+
+function sceneStageFor(sceneStages, sceneId) {
+    const map = sceneStages && typeof sceneStages === 'object' ? sceneStages : DEFAULT_SCENE_STAGES;
+    const key = String(sceneId || '').trim();
+    if (map[key]) return map[key];
+    if (['guest', 'maid', 'child', 'bedroom'].includes(key) && map.mine) return map.mine;
+    return map.mine || { covers: [], pair: null, observer: null, spots: [] };
+}
+
+function coverById(stageDef, id) {
+    if (!stageDef || !id) return null;
+    return (stageDef.covers || []).find(c => c.id === id) || null;
+}
+
+function segRectHit(ax, ay, bx, by, r) {
+    const [rx, ry, rw, rh] = r;
+    let t0 = 0, t1 = 1;
+    const dx = bx - ax, dy = by - ay;
+    const p = [-dx, dx, -dy, dy];
+    const q = [ax - rx, rx + rw - ax, ay - ry, ry + rh - ay];
+    for (let i = 0; i < 4; i++) {
+        if (Math.abs(p[i]) < 1e-9) {
+            if (q[i] < 0) return null;
+        } else {
+            const t = q[i] / p[i];
+            if (p[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+            else { if (t < t0) return null; if (t < t1) t1 = t; }
+        }
+    }
+    return t0 <= t1 ? { t0, t1 } : null;
+}
+
+function coversAlongRay(stageDef, a, b) {
+    if (!stageDef || !a || !b) return [];
+    const out = [];
+    for (const c of (stageDef.covers || [])) {
+        if (segRectHit(a.rx, a.ry, b.rx, b.ry, c.rect)) out.push(c);
+    }
+    return out;
+}
+
+function resolveStageCover(stageDef, viewerPos, targetPos) {
+    if (!stageDef || !targetPos) return null;
+    // 只有明确带 cover 的藏身位才被家具遮挡；前景观察位 / 普通空地不会被误判
+    return targetPos.cover ? coverById(stageDef, targetPos.cover) : null;
+}
+
+function assignSceneStage(sceneStages, sceneId, people, pairInfo) {
+    const stageDef = sceneStageFor(sceneStages, sceneId);
+    const list = Array.isArray(people) ? people.filter(Boolean) : [];
+    const placements = list.map((p, i) => ({ index: i, name: String((p && p.name) || '').trim() }));
+    if (!placements.length) return { stageDef, placements: [] };
+    const byName = name => placements.find(p => p.name === String(name || '').trim());
+    let front = pairInfo && pairInfo.frontName ? byName(pairInfo.frontName) : null;
+    let back = pairInfo && pairInfo.backName ? byName(pairInfo.backName) : null;
+    if ((!front || !back || front === back) && placements.length >= 2) {
+        front = placements[0];
+        back = placements[1];
+    }
+    const used = new Set();
+    if (stageDef.pair && front && back && front !== back) {
+        const a = stageDef.pair;
+        Object.assign(front, { rx: a.rx, ry: a.ry, cover: a.cover, zone: a.cover ? 'behind' : 'open', spotId: 'pair', spotLabel: '双人藏身位', pairRole: 'front', face: 'down' });
+        Object.assign(back, { rx: a.rx, ry: a.ry, cover: a.cover, zone: a.cover ? 'behind' : 'open', spotId: 'pair', spotLabel: '双人藏身位', pairRole: 'back', face: 'down' });
+        used.add(front.index); used.add(back.index);
+    }
+    const rest = placements.filter(p => !used.has(p.index));
+    const spots = Array.isArray(stageDef.spots) ? stageDef.spots.slice() : [];
+    let spotIdx = 0;
+    if (stageDef.observer && rest.length) {
+        const o = rest.shift();
+        const ob = stageDef.observer;
+        Object.assign(o, { rx: ob.rx, ry: ob.ry, cover: ob.cover || '', zone: 'front', spotId: 'observer', spotLabel: '前景观察位', observer: true, face: ob.face || 'up' });
+    }
+    for (const p of rest) {
+        const sp = spots[spotIdx++ % Math.max(1, spots.length)];
+        if (sp) Object.assign(p, { rx: sp.rx, ry: sp.ry, cover: sp.cover || '', zone: sp.zone || 'open', spotId: sp.id, spotLabel: sp.label, face: '' });
+        else Object.assign(p, { rx: 0.18 + (p.index % 4) * 0.18, ry: 0.68 + Math.floor(p.index / 4) * 0.12, cover: '', zone: 'open', spotId: `fallback_${p.index}`, spotLabel: '普通站位', face: '' });
+    }
+    for (const p of placements) {
+        if (p.rx == null) Object.assign(p, { rx: 0.5, ry: 0.7, cover: '', zone: 'open', spotId: 'default', spotLabel: '房间中央', face: '' });
+    }
+    return { stageDef, placements };
+}
+
+module.exports = {
+    DEFAULT_SCENE_STAGES,
+    normalizeSceneStages,
+    sceneStageFor,
+    coverById,
+    coversAlongRay,
+    resolveStageCover,
+    assignSceneStage,
+};
+});
+
 __def("engine/state.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -6686,7 +8595,7 @@ const KNOWN_TAGS = new Set([
     'map_update', 'map_move', 'clock', 'choices', 'next', 'qte', 'session_end', 'bg', 'sfx', 'ambient',
     'widget', 'whisper', 'notes', 'illustrate', 'html', 'interrupt', 'emote', 'combat', 'document',
     // 色色向追踪 / 世界状态（对齐 Marinara 的 World State / Character Tracker / Relationship Tracker / Quest Tracker）
-    'char', 'bond', 'presence', 'time', 'quest',
+    'char', 'bond', 'presence', 'time', 'quest', 'stage',
     // NTR 情景插件：只更新该 HUD 控件 config 里的阶段 / 数值（记录与位置统一走酒馆历史与 [char]）
     'ntr',
 ]);
@@ -7176,6 +9085,12 @@ function executeTag(state, name, raw, execCtx, result) {
         case 'next': {
             const who = String(raw || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/^(?:角色|next)\s*[:：]\s*/i, '').trim().slice(0, 60);
             if (who) {
+                const absent = ((state.hud && Array.isArray(state.hud.chars)) ? state.hud.chars : [])
+                    .find(c => c && String(c.name || '').trim() === who && c.present === false);
+                if (absent) {
+                    addLog(state, 'next', `下一拍忽略：${who} 已不在场 / 已睡着`);
+                    return {};
+                }
                 if (state.active) state.active.nextSpeaker = who;
                 const widgets = (state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
                 const hw = widgets.find(w => w && w.type === 'host_director');
@@ -7232,6 +9147,8 @@ function executeTag(state, name, raw, execCtx, result) {
             const lp = looseParams(raw);
             const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
             if (!who) return { error: '缺少角色名' };
+            // 本拍锁定角色时，不允许顺手改其他角色的位置 / 在场状态（避免配角被模型硬拉进屋）。
+            if (result.lockedSpeaker && who !== result.lockedSpeaker && who !== String(state.playerName || '').trim()) return {};
             const entry = stateUtil.ensureChar(state, who);
             const limits = { mood: 60, look: 300, outfit: 200, thinks: 300, stage: 40, note: 300, location: 60 };
             const parts = [];
@@ -7243,9 +9160,50 @@ function executeTag(state, name, raw, execCtx, result) {
             const presentRaw = lp.present;
             entry.present = presentRaw === undefined ? true : !(String(presentRaw).toLowerCase() === 'no' || String(presentRaw).toLowerCase() === 'false' || String(presentRaw) === '0');
             entry.updatedAt = new Date().toISOString();
+            // 玩家自己的位置变了就同步 active.location，避免图表仍把玩家画在旧房间。
+            if (String(entry.name || '').trim() === String(state.playerName || '').trim() && entry.location && state.active) {
+                state.active.location = String(entry.location).trim();
+            }
             const text = `${entry.name}${parts.length ? ' · ' + parts.join('｜') : ''}`;
             result.cards.push(makeCard('char', '角色状态', text, { name: entry.name }));
             addLog(state, 'char', text);
+            return {};
+        }
+        case 'stage': {
+            const lp = looseParams(raw);
+            const clear = String(lp.clear || '').toLowerCase();
+            if (clear === '1' || clear === 'true' || clear === 'yes') {
+                state.active.stageCues = [];
+                addLog(state, 'stage', '清空舞台调度');
+                return {};
+            }
+            const who = String(lp.who || lp.name || (lp.__comma && lp.__comma.positional[0]) || '').trim().slice(0, 80);
+            if (!who) return { error: '缺少角色名' };
+            const cue = {
+                who,
+                room: String(lp.room || lp.location || '').trim().slice(0, 60),
+                at: String(lp.at || lp.anchor || lp.spot || '').trim().slice(0, 40),
+                pose: String(lp.pose || '').trim().slice(0, 40),
+                with: String(lp.with || lp.partner || '').trim().slice(0, 80),
+                cover: String(lp.cover || '').trim().slice(0, 40),
+                act: String(lp.act || lp.actionText || '').trim().slice(0, 120),
+                action: String(lp.action || '').trim().slice(0, 80),
+                role: String(lp.role || '').trim().toLowerCase().slice(0, 8),
+                face: String(lp.face || '').trim().toLowerCase().slice(0, 8),
+                updatedAt: new Date().toISOString(),
+            };
+            const list = Array.isArray(state.active.stageCues) ? state.active.stageCues : [];
+            const next = list.filter(c => c && String(c.who || '').trim().toLowerCase() !== who.toLowerCase());
+            next.push(cue);
+            state.active.stageCues = next.slice(-16);
+            if (cue.room) {
+                const entry = stateUtil.ensureChar(state, who);
+                entry.location = cue.room;
+                if (String(entry.name || '').trim() === String(state.playerName || '').trim() && state.active) {
+                    state.active.location = String(cue.room).trim();
+                }
+            }
+            addLog(state, 'stage', `${who} → ${cue.room || '?'}${cue.at ? '·' + cue.at : ''}${cue.pose ? ' / ' + cue.pose : ''}${cue.with ? ' × ' + cue.with : ''}`);
             return {};
         }
         case 'bond': {
@@ -7280,6 +9238,11 @@ function executeTag(state, name, raw, execCtx, result) {
             const raw2 = lp.present !== undefined ? lp.present : (lp.action !== undefined ? lp.action : 'yes');
             entry.present = !(String(raw2).toLowerCase() === 'no' || String(raw2).toLowerCase() === 'false' || String(raw2).toLowerCase() === 'leave' || String(raw2).toLowerCase() === 'remove');
             entry.updatedAt = new Date().toISOString();
+            if (entry.present === false && state.active && String(state.active.nextSpeaker || '').trim() === String(entry.name || '').trim()) {
+                state.active.nextSpeaker = '';
+                result.nextSpeaker = undefined;
+                addLog(state, 'next', `下一拍改回主主持：${entry.name} 已离开 / 睡着`);
+            }
             const text = `${entry.name} ${entry.present ? '在场' : '离开'}`;
             result.cards.push(makeCard('presence', '在场角色', text, { name: entry.name, present: entry.present }));
             addLog(state, 'presence', text);
@@ -7452,30 +9415,64 @@ function stripOuterQuotes(s) {
     return m && m[2].trim() ? m[2].trim() : t;
 }
 
-function parseSpeakerLine(line) {
+// 模型有时会沿用聊天里的干净格式写成 `王秀兰: …` / `王秀兰（气音）: …`。
+// 只在名字确实是当前角色表 / 队伍 / 群成员里的角色时，才当作台词行，避免把普通叙述误判成说话人。
+const PLAIN_SPEAKER_LINE_RE = /^\s*(?:\*{1,2})?([^\s:：\[\]【】*（）()]{1,24})(?:\s*[（(]([^）)]{1,16})[）)])?\s*(?:\*{1,2})?\s*[:：]\s*(\S.*)$/;
+
+function knownSpeakerNames(state) {
+    const names = new Set();
+    const add = (n) => {
+        const v = String(n || '').trim();
+        if (v) names.add(v);
+    };
+    for (const c of ((state && state.hud && state.hud.chars) || [])) add(c && c.name);
+    for (const m of ((state && state.roster && state.roster.members) || [])) add(m && m.name);
+    for (const p of ((state && state.party) || [])) add(p && p.name);
+    add('');
+    names.delete(String((state && state.playerName) || '').trim());
+    for (const skip of ['旁白', '你', '我', '玩家']) names.delete(skip);
+    return names;
+}
+
+function parseSpeakerLine(line, knownNames) {
     const raw = String(line || '');
     const normalized = raw.replace(/^\s*\*{1,2}\s*([^*\n]{1,24}?)\s*\*{1,2}\s*/, '$1 ');
     const m = SPEAKER_LINE_RE.exec(normalized);
-    if (!m) return null;
-    const name = String(m[1] || m[2] || '').trim();
-    if (!name || name.length > 40) return null;
-    // 方括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
-    if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
-    const typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
-    const isWhisper = typeRaw.startsWith('whisper');
-    let target = '';
-    if (isWhisper) {
-        const t = /whisper\s*[:：]\s*(.*)$/.exec(typeRaw);
-        target = t ? t[1].trim() : '';
+    if (m) {
+        const name = String(m[1] || m[2] || '').trim();
+        if (!name || name.length > 40) return null;
+        // 方括号里像 `widget: …` / `skill_check: …` 这样的指令标签不是说话人
+        if (/^[A-Za-z_][\w-]*\s*[:：=]/.test(name)) return null;
+        const typeRaw = String(m[3] || '').toLowerCase().replace(/\s+/g, '');
+        const isWhisper = typeRaw.startsWith('whisper');
+        let target = '';
+        if (isWhisper) {
+            const t = /whisper\s*[:：]\s*(.*)$/.exec(typeRaw);
+            target = t ? t[1].trim() : '';
+        }
+        // 三个括号时第三槽是表情；两个括号时没有表情
+        return {
+            raw,
+            name: name.slice(0, 40),
+            type: isWhisper ? 'whisper' : typeRaw,
+            whisperTarget: target.slice(0, 40),
+            expression: String(m[4] || '').trim().slice(0, 40),
+            content: m[5],
+        };
     }
-    // 三个括号时第三槽是表情；两个括号时没有表情
+    const pm = PLAIN_SPEAKER_LINE_RE.exec(normalized);
+    if (!pm) return null;
+    const plainName = String(pm[1] || '').trim();
+    if (!plainName || plainName.length > 40 || !knownNames || !knownNames.has(plainName)) return null;
+    if (/^[A-Za-z_][\w-]*$/.test(plainName)) return null;
+    const expr = String(pm[2] || '').trim();
     return {
         raw,
-        name: name.slice(0, 40),
-        type: isWhisper ? 'whisper' : typeRaw,
-        whisperTarget: target.slice(0, 40),
-        expression: String(m[4] || '').trim().slice(0, 40),
-        content: m[5],
+        name: plainName.slice(0, 40),
+        type: 'main',
+        whisperTarget: '',
+        expression: expr ? expr.slice(0, 40) : '',
+        content: pm[3],
     };
 }
 
@@ -7491,7 +9488,7 @@ function speakerLineCanonical(sp) {
 // 普通聊天正文显示用的干净台词行：不出现任何 [main] / [smug] 之类标签
 function speakerLineVisible(sp) {
     const who = sp.name;
-    const z = speakerExprZh(sp.expression);
+    const z = speakerExprZh(sp.expression) || String(sp.expressionLabel || '').trim();
     const expr = z ? `（${z}）` : '';
     const content = String(sp.content || '').trim();
     if (sp.type === 'thought') return `${who}${expr}（心想）：${content}`;
@@ -7532,9 +9529,15 @@ function processTurn(state, text, options = {}) {
 
     // 1.5 原版台词行整行保护：换成占位符，避免 [whisper: 目标] 之类的槽位被指令标签解析掉
     const speakerLines = [];
+    const knownNames = knownSpeakerNames(state);
+    const lockedSpeaker = String((options && options.lockedSpeaker) || '').trim();
+    const playerName = String((state && state.playerName) || '').trim();
+    result.lockedSpeaker = lockedSpeaker;
     result.text = result.text.split(/\r?\n/).map(line => {
-        const sp = parseSpeakerLine(line);
+        const sp = parseSpeakerLine(line, knownNames);
         if (!sp) return line;
+        // 本拍锁定了唯一接话 / 行动对象时，模型硬写出来的其他角色台词行直接丢弃。
+        if (lockedSpeaker && sp.name !== lockedSpeaker && sp.name !== playerName) return '';
         speakerLines.push(sp);
         return `@@MARI_SL_${speakerLines.length - 1}@@`;
     }).join('\n');
@@ -8299,6 +10302,7 @@ module.exports = {
                     "supportHostName": "配角主持",
                     "supportHostPrompt": "",
                     "supportScope": "",
+                    "lockPrompt": "",
                     "nextPrompt": "结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字，不要写解释）；如果下一拍属于配角范围，就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。"
                 }
             }

@@ -8,6 +8,8 @@ import {
 } from './model.js';
 import { makeFloatingPanel } from '../floating-panel.js';
 import { makeDraggable } from '../draggable.js';
+import { resolveHudHomeMapConfig } from '../hudmap/config.js';
+import { inferPairPoseId, pairPoseSvg, pairPoseLabel } from '../hudmap/pose.js';
 
 export function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -233,6 +235,8 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
             if (level === 'none') cap = '看不见（只能听到声音）';
             else if (visibleParts.length) cap = `可见：${visibleParts.join('、')}`;
             else if (vis.via) cap = vis.via;
+            const stageSpot = c.stage && c.stage.spotLabel ? c.stage.spotLabel : '';
+            if (stageSpot) cap = `${stageSpot}${cap ? ' · ' + cap : ''}`;
             const coverHtml = (level === 'partial' || level === 'none') && coverOcc
                 ? `<i class="yy-ntr-cover kind-${esc(coverOcc.kind || 'furniture')}"><em>${esc(coverOcc.name || '遮挡')}</em></i>` : '';
             const frostHtml = blurIt ? '<i class="yy-ntr-frost"></i>' : '';
@@ -266,6 +270,19 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
         }
         if (scene.maskPct > 0) occNotes.unshift(`同房声源掩蔽约 ${scene.maskPct}%：听不清的字用「□」代替`);
         const stateNow = actions && actions.getState ? actions.getState() : null;
+        const mapCfg = resolveHudHomeMapConfig(stateNow || {}, null);
+        const pairText = [
+            bubbles.map(b => b && (b.maskedText || b.text || b.content || '')).join(' '),
+            chars.map(c => c && (c.name || '')).join(' '),
+            stateNow && stateNow.mapCaption, stateNow && stateNow.stageBeat,
+        ].filter(Boolean).join(' ');
+        const pairPoseId = inferPairPoseId(pairText, mapCfg.pairPoses);
+        const pairPoseHtml = chars.length >= 2
+            ? `<div class="yy-ntr-pairstage" data-ntr-pair-pose="${esc(pairPoseId)}">
+                <div class="yy-ntr-pairstage-head"><b>🎎 双人姿势 · ${esc(pairPoseLabel(pairPoseId, mapCfg.pairPoses))}</b><span>${esc(chars[0].name || 'A')} × ${esc(chars[1].name || 'B')}</span></div>
+                ${pairPoseSvg(pairPoseId, mapCfg.pairPoses, { aName: chars[0].name, bName: chars[1].name, className: 'yy-ntr-pair-svg' })}
+            </div>`
+            : '';
         const moveByWho = new Map();
         for (const m of (Array.isArray(stateNow && stateNow.turnMoves) ? stateNow.turnMoves : [])) {
             if (!m || !m.who) continue;
@@ -284,6 +301,7 @@ export function createNtrUI({ actions, doc = document, win = window } = {}) {
                 ${headMask}
             </div>
             <div class="yy-ntr-sstage-room light-${esc(room.light || 'on')}">
+                ${pairPoseHtml}
                 <div class="yy-ntr-sstage-actors">${actorsHtml || '<div class="yy-ntr-hint">当前房间里没有可展示的角色。</div>'}</div>
             </div>
             ${emitterHtml}
