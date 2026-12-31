@@ -62,17 +62,20 @@
     box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45);
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
-    transform: translateX(104%);
+    /* 关闭时不再用 translateX(104%) 停在视口外——手机 Chrome 会把它算进页面滚动宽度，整页被撑出横向滚动条。
+       改为原地透明隐藏，打开时用入场动画滑入（见 #yy-ntr-drawer.open） */
+    transform: none;
     opacity: 0;
     visibility: hidden;
-    transition: transform 0.22s ease, opacity 0.18s ease, visibility 0s linear 0.22s;
+    transition: opacity 0.18s ease, visibility 0s linear 0.22s;
     pointer-events: none;
     font-size: 13px;
     line-height: 1.5;
     text-align: left;
     box-sizing: border-box;
 }
-#yy-ntr-drawer.open { transform: none; opacity: 1; visibility: visible; transition: transform 0.22s ease, opacity 0.18s ease, visibility 0s; pointer-events: auto; }
+@keyframes yyNtrDrawerIn { from { transform: translateX(36px); opacity: 0; } to { transform: none; opacity: 1; } }
+#yy-ntr-drawer.open { transform: none; opacity: 1; visibility: visible; transition: none; pointer-events: auto; animation: yyNtrDrawerIn 0.22s ease; }
 #yy-ntr-drawer *, #yy-ntr-stage *, #yy-ntr-toast { box-sizing: border-box; }
 #yy-ntr-drawer button, #yy-ntr-stage button, #yy-ntr-drawer select, #yy-ntr-stage select {
     font: inherit;

@@ -471,7 +471,10 @@ export function createUI(handlers) {
         bar.style.display = '';
         panel.style.display = settings.showPanel ? '' : 'none';
         if (state) {
-            subtitle.textContent = `${state.world?.name || '未命名'}${state.roster?.isGroup ? ` · 群聊（${(state.roster.members || []).length} 人）` : ''} · 第 ${state.active?.sessionNumber || 1} 场 · 第 ${state.active?.turnNumber || 0} 回合`;
+            // 标题回退：世界观名 → 群聊名 → 首位角色名（单角色扮演/对话模式没有世界名时不再显示「未命名」）
+            const roster = state.roster || {};
+            const title = state.world?.name || roster.groupName || roster.members?.[0]?.name || '未命名';
+            subtitle.textContent = `${title}${roster.isGroup ? ` · 群聊（${(roster.members || []).length} 人）` : ''} · 第 ${state.active?.sessionNumber || 1} 场 · 第 ${state.active?.turnNumber || 0} 回合`;
         } else subtitle.textContent = '';
         applyStage(state);
         migrateHudState(state);

@@ -1053,13 +1053,40 @@ body.mari-game-open.mari-game-narr-collapsed .mari-game-narr{max-height:none}
 #mari-game-toggle:hover{border-color:#ff8ab5}
 body.mari-game-open #mari-game-toggle{display:none}
 @media (max-width:760px){
-  .mari-game-mapbox{width:min(248px,64vw)}
-  .mari-game-corners{top:56px;gap:6px}
-  .mari-gcorner{padding:5px 9px;font-size:13px}
-  .mari-game-narr{bottom:126px;max-height:38vh}
-  .mari-game-narr-body{font-size:15px;line-height:1.8}
-  .mari-game-actions{bottom:64px}
+  /* 顶栏：状态 pills 固定左上、单行可横滑；右上「角色 / 退出」缩小，避免互相压住 */
+  .mari-game-pills{position:fixed;left:10px;right:148px;top:9px;width:auto;flex-wrap:nowrap;overflow-x:auto;gap:4px;z-index:5;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mari-game-pills::-webkit-scrollbar{display:none}
+  .mari-game-pill{font-size:11px;padding:2px 8px;flex:0 0 auto}
+  .mari-game-topright{top:7px;right:8px;gap:4px}
+  .mari-game-bubble,.mari-game-exit{padding:4px 7px;font-size:11px}
+  .mari-game-bubble svg,.mari-game-exit svg{display:none}
+  /* 地图列：窄列 + 限高（可上下滑），底边停在叙述框上方，不再压住叙述/操作区 */
+  .mari-game-mapbox{top:44px;left:10px;width:calc(100vw - 132px);max-height:calc(100vh - 44px - 128px - 40vh - 8px);overflow-y:auto;overflow-x:hidden;padding-right:2px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none}
+  .mari-game-mapbox::-webkit-scrollbar{display:none}
+  .mari-game-map{max-height:180px}
+  .mari-game-mapctl button{font-size:10.5px;padding:3px 7px}
+  /* 右侧四角按钮列 / 弹层 */
+  .mari-game-corners{top:46px;right:8px;gap:5px}
+  .mari-gcorner{padding:4px 8px;font-size:12px;min-width:40px}
+  .mari-game-pop{right:8px;top:46px;width:min(330px,92vw);max-height:64vh}
+  /* 叙述框：内部纵向分区滚动；选项区在框内滚动，不再溢出到操作栏下面（防止点选项被按钮抢走） */
+  .mari-game-narr{bottom:128px;max-height:40vh;overflow:hidden}
+  .mari-game-narr-body{font-size:15px;line-height:1.8;flex:1 1 auto;min-height:60px}
+  .mari-game-stream{max-height:20vh}
+  .mari-game-choices{flex:0 0 auto;max-height:24vh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  /* 操作区：第 1 行右对齐（自动播放/下一步），第 2 行次要按钮可横滑 */
+  .mari-game-actions{bottom:54px;left:10px;right:10px;width:auto;transform:none;flex-wrap:wrap;gap:6px;align-items:center}
+  .mari-game-act-right{order:1;width:100%;flex-wrap:nowrap;justify-content:flex-end}
+  .mari-game-act-left{order:2;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mari-game-act-left::-webkit-scrollbar{display:none}
+  .mari-game-actions button{padding:5px 10px;font-size:12px;white-space:nowrap;flex:0 0 auto}
+  .mari-game-next{padding:6px 18px !important}
+  .mari-game-inputbar{bottom:8px}
+  .mari-game-inputbar input{padding:7px 10px;font-size:13px}
+  .mari-game-inputbar button{padding:7px 14px;font-size:13px}
   .mari-game-sprite{display:none}
+  /* 收起叙述：地图铺满上方（越过上面的限高与滑动） */
+  body.mari-game-open.mari-game-narr-collapsed .mari-game-mapbox{top:42px;bottom:128px;left:8px;right:8px;width:auto;max-height:none;overflow:hidden;padding-right:0}
 }
 
 /* 全屏游戏界面打开时：左下角 Marinara 面板默认隐藏，由游戏界面「⋯ 更多」切换显示 */

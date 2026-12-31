@@ -49,6 +49,8 @@
     height: 100dvh;
     z-index: 2147483400;
     pointer-events: none;
+    /* 关闭状态的抽屉 translateX(104%) 仍在视口右侧占位，手机上会把整页撑出横向滚动条；在根容器裁掉 */
+    overflow: hidden;
     color: var(--yyhub-ink);
     font-size: 14px;
     line-height: 1.45;
