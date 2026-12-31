@@ -152,3 +152,39 @@ test('Conversation 模式：注入对话提示词、不写游戏控件、默认�
         cleanupChat(chatId);
     }
 });
+
+test('显式 members 隔离旧聊天名单，rp-lock 接口同步开关状态', { skip: !helpers && '无 express' }, async () => {
+    const { createHarness, testChatId, cleanupChat } = helpers;
+    const h = await createHarness();
+    const cA = testChatId('old_roster');
+    const cB = testChatId('new_roster');
+    try {
+        await h.call('POST', '/roster/sync', {
+            chatId: cA, isGroup: true, groupName: '旧群', members: [{ name: '王建国' }, { name: '王秀兰' }],
+        });
+        await h.call('POST', '/session/launch-setup', { chatId: cA, mode: 'roleplay' });
+        const l = await h.call('POST', '/session/launch-setup', {
+            chatId: cB, mode: 'roleplay', roleplaySpeakerLock: true,
+            members: [{ name: '王秀兰' }], isGroup: false,
+        });
+        assert.equal(l.status, 200);
+        const names = (l.data.state.roster.members || []).map(m => m.name);
+        assert.ok(names.includes('王秀兰') && !names.includes('王建国'), '显式 members 时不残留旧聊天成员');
+        const off = await h.call('POST', '/session/rp-lock', { chatId: cB, enabled: false });
+        assert.equal(off.data.roleplaySpeakerLock, false);
+        const st = await h.call('GET', '/state?chatId=' + encodeURIComponent(cB), {});
+        assert.equal(st.data.state.roleplaySpeakerLock, false);
+    } finally {
+        cleanupChat(cA); cleanupChat(cB);
+    }
+});
+
+test('历史改写识别消息 extra.mariCharacter 作为真实说话人', () => {
+    const tpLib = require(path.join(serverRoot, 'engine/turn-policy.js'));
+    const out = tpLib.rewriteHistoryForSpeaker([
+        { role: 'assistant', name: '旁白', content: '秀兰抬头看他', extra: { mariCharacter: '王秀兰' } },
+        { role: 'assistant', name: '王建国', content: '我在旁边打呼噜' },
+    ], '王秀兰', '玩家');
+    assert.equal(out[0].role, 'assistant');
+    assert.equal(out[1].role, 'user');
+});

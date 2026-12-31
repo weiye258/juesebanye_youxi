@@ -190,10 +190,10 @@ export function createGameUI(handlers) {
         }
         return;
     }
-    const choiceBtn = t.closest('[data-choice]');
+        const choiceBtn = t.closest('[data-choice]');
         if (choiceBtn) {
             const text = choiceBtn.getAttribute('data-choice') || '';
-            if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+            if (gs.generating || (handlers.isBusy && handlers.isBusy())) { if (handlers.showToast) handlers.showToast('正在生成中…可点「打断」中止后再选'); return; }
             closePop();
             if (handlers.onChoose) handlers.onChoose(text);
             return;
@@ -223,7 +223,7 @@ export function createGameUI(handlers) {
         if (g === 'autoplay') return toggleAutoPlay();
         if (g === 'interrupt') { if (handlers.onInterrupt) handlers.onInterrupt(); return; }
         if (g === 'continue') {
-            if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+            if (gs.generating || (handlers.isBusy && handlers.isBusy())) { if (handlers.showToast) handlers.showToast('正在生成中…可点「打断」中止后再继续'); return; }
             if (handlers.onContinue) handlers.onContinue();
             return;
         }

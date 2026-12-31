@@ -20,7 +20,20 @@ function registerLaunchRoutes(router) {
         const b = req.body || {};
         const mode = ['conversation', 'roleplay', 'game'].includes(String(b.mode || '')) ? String(b.mode) : 'roleplay';
         const fresh = stateUtil.defaultState(cur.chatId);
-        fresh.roster = cur.roster || fresh.roster;
+        fresh.roster = Object.assign({}, cur.roster || fresh.roster);
+        // 显式传入本次选择的角色名单时，绝不沿用旧聊天 roster（防止旧聊天的王建国混进新档候选）
+        if (Array.isArray(b.members) && b.members.length) {
+            fresh.roster = {
+                isGroup: b.isGroup !== undefined ? !!b.isGroup : fresh.roster.isGroup,
+                groupName: String(b.groupName || fresh.roster.groupName || '').slice(0, 120),
+                groupId: String(b.groupId || fresh.roster.groupId || '').slice(0, 80),
+                members: b.members.slice(0, 40).map(m => ({
+                    name: String((m && (m.name || m)) || '').trim().slice(0, 80),
+                    avatar: String((m && m.avatar) || '').slice(0, 200),
+                })).filter(m => m.name),
+                updatedAt: new Date().toISOString(),
+            };
+        }
         if (b.keepWorld === true) {
             fresh.world = cur.world || fresh.world;
             fresh.hud = cur.hud || fresh.hud;
@@ -135,6 +148,14 @@ function registerLaunchRoutes(router) {
         stateUtil.saveState(state);
         logEvent(`claim-start 认领成功 → phase=active（skipOpening=${skipOpening}）`);
         res.json({ ok: true, status: 'active', alreadyStarted: false, skipOpening, state: publicSummary(state) });
+    }));
+
+    router.post('/session/rp-lock', guard((req, res) => {
+        const state = getState(req, res);
+        if (!state) return;
+        state.roleplaySpeakerLock = !!(req.body && req.body.enabled !== false);
+        stateUtil.saveState(state);
+        res.json({ ok: true, roleplaySpeakerLock: state.roleplaySpeakerLock, state: publicSummary(state) });
     }));
 
     router.post('/turn/policy', guard((req, res) => {

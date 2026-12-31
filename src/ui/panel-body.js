@@ -150,6 +150,23 @@ export function createPanelBody(deps) {
                     settings[key] = el.type === 'checkbox' ? !!el.checked : (el.type === 'number' ? Number(el.value) : el.value);
                 }
                 await handlers.saveSettings();
+                if (key === 'roleplaySpeakerLock') {
+                    try {
+                        const lockOn = settings.roleplaySpeakerLock !== false;
+                        const { api } = await import('../api.js');
+                        const { applyGroupPolicy } = await import('../session-launcher.js');
+                        const stMod = await import('/scripts/st-context.js');
+                        const live = stMod.getContext();
+                        const cid = (live && live.chatId) || (getLastState() && getLastState().chatId);
+                        if (getLastState()) getLastState().roleplaySpeakerLock = lockOn;
+                        if (cid) { try { await api.setRoleplayLock(cid, lockOn); } catch (_) {} }
+                        if (live && live.groupId && getLastState() && getLastState().mode === 'roleplay') {
+                            await applyGroupPolicy(live.groupId, { activation_strategy: lockOn ? 2 : 0 });
+                            showToast(lockOn ? '已开启发言锁定（群策略已设为手动，由程序指定每拍回应角色）' : '已关闭发言锁定（群策略已恢复自然回复）');
+                        }
+                        try { window.dispatchEvent(new CustomEvent('mari-refresh-nextbar')); } catch (_) {}
+                    } catch (err) { showToast('同步发言锁定状态失败：' + (err && err.message ? err.message : err)); }
+                }
                 if (key === 'showStage') applyStage(getLastState());
                 if (key === 'stageOpacity') applyStage(getLastState());
                 if (key === 'showHud' || key === 'hudNodeMap' || key === 'hudHomeMap' || key === 'hudHomeMapConfig') {

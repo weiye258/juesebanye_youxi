@@ -70,6 +70,7 @@ export const DEFAULT_SETTINGS = {
     gameAutoNarrate: true,
     // 0 = 完全跟随酒馆「回复长度」（max_tokens），程序不擅自改大或改小；填正数才按填的值限制
     gameReplyTokens: 0,
+    contextBudgetLimit: 0, // 上下文体检卡的手动上限；0 = 自动读取酒馆 openai_max_context
     roleplayReplyTokens: 0,
     // 扮演模式是否开启全屏游戏界面（默认关闭，保持角色卡聊天原生体验）
     roleplayGameScreen: false,
@@ -306,6 +307,66 @@ export function createUI(handlers) {
 
 
     // 「日志」页：异步读取大模型请求日志（发给模型的内容 / 模型返回 / tokens / 花费）
+    // 上下文占用体检：直接读最近一次真实发给模型的 messages，按角色与注入块拆账，与酒馆上下文上限对比。
+    async function buildContextBudgetHtml(entries) {
+        const list = (Array.isArray(entries) ? entries : []).filter(e => e && e.request && Array.isArray(e.request.messages) && e.request.messages.length);
+        if (!list.length) return `<div style="margin-bottom:10px;padding:10px 12px;border-radius:10px;background:rgba(148,163,184,.08);border:1px solid rgba(148,163,184,.2);font-size:12px;color:#cbd5e1">📊 <b>上下文占用体检</b>：还没有带完整请求记录的大模型调用（跑一轮生成后这里会显示各块 token 占比）。</div>`;
+        const last = list[0];
+        const msgs = last.request.messages;
+        const buckets = {
+            inject: { label: '插件注入提示块（规则/状态/锁定块）', chars: 0 },
+            system: { label: '系统设定与角色卡（含世界书系统条）', chars: 0 },
+            assistant: { label: '历史回复（角色 / 主持人）', chars: 0 },
+            user: { label: '历史玩家输入与尾部指令', chars: 0 },
+        };
+        const flat = [];
+        let totalChars = 0;
+        for (const m of msgs) {
+            const txt = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+            const len = txt.length;
+            totalChars += len;
+            let bk = 'user';
+            if (m._mari) bk = 'inject';
+            else if (m.role === 'system') bk = 'system';
+            else if (m.role === 'assistant') bk = 'assistant';
+            buckets[bk].chars += len;
+            flat.push({ role: m.role || '?', isInject: !!m._mari, chars: len, preview: txt.replace(/\s+/g, ' ').slice(0, 40) });
+        }
+        let limit = Number(settings.contextBudgetLimit) || 0;
+        try {
+            const oai = await import('/scripts/openai.js');
+            const s = oai && (oai.oai_settings || oai.settings);
+            const v = s && Number(s.openai_max_context || s.max_context);
+            if (v > 0) limit = v;
+        } catch (_) {}
+        if (!(limit > 0)) limit = 20000;
+        const realTotal = Number(last.promptTokens) > 0 ? Number(last.promptTokens) : Math.round(totalChars / 1.8);
+        const estScale = totalChars > 0 ? realTotal / totalChars : 1 / 1.8;
+        const pct = Math.round(realTotal / limit * 100);
+        const color = pct >= 95 ? '#ef4444' : (pct >= 80 ? '#f59e0b' : '#22c55e');
+        const order = ['inject', 'system', 'assistant', 'user'];
+        const barSegs = order.map((k, i) => {
+            const w = totalChars > 0 ? (buckets[k].chars / totalChars * 100) : 0;
+            const c = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24'][i];
+            return w > 0 ? `<span style="display:inline-block;height:100%;width:${w.toFixed(2)}%;background:${c}"></span>` : '';
+        }).join('');
+        const rows = order.map((k, i) => {
+            const tk = Math.round(buckets[k].chars * estScale);
+            const c = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24'][i];
+            return `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;font-size:12px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${c};margin-right:6px"></span>${buckets[k].label}</span><span>~${tk.toLocaleString()} tok（${(buckets[k].chars).toLocaleString()} 字）</span></div>`;
+        }).join('');
+        flat.sort((a, b) => b.chars - a.chars);
+        const top = flat.slice(0, 5).map(m => `<div style="font-size:11px;color:#94a3b8;padding:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">[${esc(m.role)}${m.isInject ? '·注入' : ''}] ${(m.chars).toLocaleString()} 字（~${Math.round(m.chars * estScale)} tok）｜${esc(m.preview)}…</div>`).join('');
+        return `<div style="margin-bottom:12px;padding:11px 12px;border-radius:10px;background:rgba(15,23,42,.72);border:1px solid rgba(56,189,248,.28)">`
+            + `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><b style="font-size:13px">📊 上下文占用体检（最近一次真实请求）</b><span style="font-size:11px;color:#94a3b8">${esc(last.kind || last.name || '')} · ${esc(String(last.ts || '').slice(11, 19))}</span></div>`
+            + `<div style="height:10px;border-radius:6px;background:rgba(148,163,184,.16);overflow:hidden;margin-bottom:6px">${barSegs}</div>`
+            + `<div style="font-size:12px;color:${color};margin-bottom:6px">输入约 <b>${realTotal.toLocaleString()}</b> tok / 酒馆上下文上限 <b>${limit.toLocaleString()}</b>（${pct}%）${pct >= 95 ? ' · ⚠ 已接近或超出上限，酒馆会自动截断历史或报错' : pct >= 80 ? ' · 偏紧，留意世界书与历史膨胀' : ' · 余量充足'}</div>`
+            + rows
+            + `<div style="margin-top:6px;font-size:11px;color:#94a3b8">最大占用 Top 5 消息块（方便看出是哪块吃上下文）：</div>` + top
+            + `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#cbd5e1">上限读数不对时手动指定：<input type="number" min="1000" step="1000" data-ctx-limit-input value="${limit}" style="width:110px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:3px 6px"> tok（只用于此体检显示，不改酒馆设置）<button type="button" data-ctx-budget-refresh style="padding:3px 9px;border-radius:6px;border:1px solid #38bdf8;background:transparent;color:#7dd3fc;cursor:pointer">重新体检</button></div>`
+            + `</div>`;
+    }
+
     async function loadLlmLogs() {
         const box = body.querySelector('#mari-llm-log');
         if (!box) return;
@@ -313,7 +374,19 @@ export function createUI(handlers) {
             const res = handlers.llmLogs ? await handlers.llmLogs() : { entries: [] };
             const cur = body.querySelector('#mari-llm-log');
             if (!cur) return;
-            cur.innerHTML = renderLlmLogEntries((res && res.entries) || [], { priceIn: settings.llmPriceIn, priceCache: settings.llmPriceCache, priceOut: settings.llmPriceOut });
+            const entries = (res && res.entries) || [];
+            const budgetHtml = await buildContextBudgetHtml(entries);
+            const cur2 = body.querySelector('#mari-llm-log');
+            if (!cur2) return;
+            cur2.innerHTML = budgetHtml + renderLlmLogEntries(entries, { priceIn: settings.llmPriceIn, priceCache: settings.llmPriceCache, priceOut: settings.llmPriceOut });
+            const inp = cur2.querySelector('[data-ctx-limit-input]');
+            if (inp) inp.addEventListener('change', async () => {
+                settings.contextBudgetLimit = Math.max(1000, Number(inp.value) || 0);
+                if (handlers.saveSettings) await handlers.saveSettings();
+                loadLlmLogs();
+            });
+            const rb = cur2.querySelector('[data-ctx-budget-refresh]');
+            if (rb) rb.addEventListener('click', () => loadLlmLogs());
         } catch (err) {
             const cur = body.querySelector('#mari-llm-log');
             if (cur) cur.innerHTML = `<div class="mari-empty">读取大模型日志失败：${esc(err && err.message ? err.message : err)}</div>`;

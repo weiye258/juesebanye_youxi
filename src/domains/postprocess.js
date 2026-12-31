@@ -202,7 +202,7 @@ async function applyProcessedResult(chatId, messageId, originalText, res, opts =
     try { await ctx.saveChat(); } catch (_) { /* ignore */ }
     const cards = (res.cards || []).filter(c => c && c.type !== 'whisper');
     rt.recentEvents = rt.recentEvents.concat(cards).slice(-40);
-    if (settings.writeCardsToChat && res.cards && res.cards.length) {
+    if (!opts.skipCardsToChat && settings.writeCardsToChat && res.cards && res.cards.length) {
         try {
             const cardsText = res.cards.map(c => `[${c.title}] ${c.text}`).join('\n');
             ctx.sendSystemMessage('generic', cardsText);

@@ -45,6 +45,9 @@ export const api = {
     async turnPolicy(chatId, payload = {}) {
         return request('POST', '/turn/policy', Object.assign({ chatId }, payload || {}));
     },
+    async setRoleplayLock(chatId, enabled) {
+        return request('POST', '/session/rp-lock', { chatId, enabled: enabled !== false });
+    },
     async syncRoster(chatId, roster) {
         return request('POST', '/roster/sync', Object.assign({ chatId }, roster || {}));
     },

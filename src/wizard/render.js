@@ -409,7 +409,8 @@ export function createWizardRender(deps) {
             <div class="mari-wiz-summary">
                 ${rows.map(([k, v]) => `<div class="mari-wiz-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
             </div>
-            ${wz.state.mode === 'game'
+            ${wz.state.mode !== 'conversation' ? `<label class="mari-wiz-field"><input type="checkbox" data-wiz-check="inheritTemplate" ${wz.state.inheritTemplate ? 'checked' : ''}> 继承同名群最近一份世界与设置模板（默认不勾 = 干净新档，不串旧剧情）</label>` : ''}
+                ${wz.state.mode === 'game'
                 ? '点「创建并进入准备」会在酒馆新建聊天/群聊（不继承同名旧群世界），停在「世界准备（Setup）」画面：生成或粘贴蓝图 JSON、预览确认后才会出现「开始游戏」按钮。'
                 : `点「创建并开局」，会在酒馆里${sel.length > 1 ? '新建一个群聊并打开' : '为这个角色新建聊天并打开'}，按「${esc(modeInfo.label)}」独立规则装配提示词与控件。`}</div>`;
     }

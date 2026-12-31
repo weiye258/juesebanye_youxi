@@ -91,6 +91,19 @@ async function createMarinaraSession(payload) {
     if (payload.playerName) worldSrc.playerName = payload.playerName;
     const memberNames = sel.map(ch => ch.name);
     const pName = payload.playerName || worldSrc.playerName || (getContext().name1 || '玩家');
+    const memberObjs = sel.map(ch => ({ name: ch.name, avatar: ch.avatar }));
+    // 先把本次选择的成员同步到新档（绝不沿用旧聊天 roster）；只有显式勾选 inheritTemplate 才继承同名群模板
+    try {
+        const gid = getContext().groupId || '';
+        const grp = gid ? (getContext().groups || []).find(g => g && String(g.id) === String(gid)) : null;
+        await api.syncRoster(chatId, {
+            isGroup: sel.length > 1 || !!gid,
+            groupName: (grp && grp.name) || payload.name || '',
+            groupId: gid ? String(gid) : '',
+            members: memberObjs,
+            inheritTemplate: payload.inheritTemplate === true,
+        });
+    } catch (err) { console.warn('[yanyuantai] initial roster sync failed', err); }
     // 创建向导里的多主持人 / 阵营配置 → 写成会话里的「下一拍调度」控件（主持控制与提示词都从这里生效）。
     if (payload.mode === 'game' && payload.hosts && payload.hosts.main && payload.hosts.support) {
         const h = payload.hosts;
@@ -139,6 +152,9 @@ async function createMarinaraSession(payload) {
     if (mode === 'game') {
         const sc = await api.launchSetup(chatId, {
             mode: 'game',
+            keepWorld: payload.inheritTemplate === true,
+            members: memberObjs,
+            isGroup: sel.length > 1 || !!getContext().groupId,
             playerName: pName,
             playerIsParty: !!payload.playerIsParty,
             worldName: worldSrc.name || payload.name || '',
@@ -165,6 +181,8 @@ async function createMarinaraSession(payload) {
         const lockOn = payload.roleplaySpeakerLock !== false && (!settings || settings.roleplaySpeakerLock !== false);
         const sc = await api.launchSetup(chatId, {
             mode: 'roleplay',
+            members: memberObjs,
+            isGroup: sel.length > 1 || !!getContext().groupId,
             playerName: pName,
             roleplaySpeakerLock: lockOn,
             overview: worldSrc.overview || '',
@@ -197,7 +215,15 @@ async function createMarinaraSession(payload) {
             // 开启发言锁定时把 rosters 同步进 presenceFacts 候选（launch-setup 已 ensureChar 到 hud.chars）
         } else if (openingMode === 'ai' && typeof generateContinueMessage === 'function') {
             await refresh();
-            await generateContinueMessage(chatId, { targetSpeaker: payload.preferredFirst || undefined });
+            try {
+                await generateContinueMessage(chatId, { targetSpeaker: payload.preferredFirst || undefined });
+                try { sessionStorage.removeItem('mari.rp.openingFail.' + chatId); } catch (_) {}
+            } catch (err) {
+                // 不向上抛出，保证下方群发言策略（锁定时 2=MANUAL）依然落盘；留下可一键重试的恢复条
+                try { sessionStorage.setItem('mari.rp.openingFail.' + chatId, '1'); } catch (_) {}
+                console.warn('[yanyuantai] AI opening failed, retry banner shown', err);
+                setTimeout(() => { try { window.dispatchEvent(new CustomEvent('mari-refresh-nextbar')); } catch (_) {} }, 300);
+            }
         }
         if (getContext().groupId) {
             await applyGroupPolicy(getContext().groupId, { activation_strategy: lockOn ? 2 : 0 });
@@ -206,6 +232,8 @@ async function createMarinaraSession(payload) {
         // 对话模式（Conversation）：只装配对话提示词，不写世界/HUD，不进游戏状态机
         await api.launchSetup(chatId, {
             mode: 'conversation',
+            members: memberObjs,
+            isGroup: sel.length > 1 || !!getContext().groupId,
             playerName: pName,
             conversationPrompt: payload.conversationPrompt || '',
             conversationPromptEnabled: payload.conversationPromptEnabled !== false,

@@ -30,7 +30,7 @@ export function nextBarHtml(opts = {}) {
                     ${speakers.map(s => `<option value="${esc(s.name)}" ${opts.selectedSpeaker === s.name ? 'selected' : ''}>${esc(s.name)}${s.blockedReason ? '（' + esc(s.blockedReason) + '）' : ''}</option>`).join('')}
                 </select></label>` : ''}
                 ${canRollback ? `<button type="button" class="mari-next-rollback" data-mari-next-rollback ${lock ? 'disabled' : ''} title="回退上一轮：删掉最近这一轮，数值与聊天记录一起回到这一轮之前">↶ 回退上一轮</button>` : ''}
-                ${canContinue ? `<button type="button" class="mari-next-continue" data-mari-next-continue ${lock ? 'disabled' : ''}>${opts.busy ? '⏳ 正在推进下一步…' : '让主持人继续（不用输入）'}</button>` : ''}
+                ${canContinue ? `<button type="button" class="mari-next-continue" data-mari-next-continue ${lock ? 'disabled' : ''}>${opts.busy ? '⏳ 正在回应…' : (opts.mode === 'roleplay' ? '让角色继续（不用输入）' : '让主持人继续（不用输入）')}</button>` : ''}
             </span>
         </div>
         ${list.length ? `<div class="mari-next-list">${list.map((c, i) => `<button type="button" class="mari-next-choice" data-mari-next-idx="${i}" ${lock ? 'disabled' : ''}><b>${i + 1}</b><span>${esc(c)}</span></button>`).join('')}</div>` : ''}

@@ -12,15 +12,17 @@ export function createTurnsGameTurn(deps) {
 // 主持模式下拦截「输入框回车 / 点发送按钮」：不用酒馆自带群聊群发，改由主持人统一写一条旁白。
 // （设置里「主持模式由主持人统一叙事」可关闭，关闭后走酒馆原生发送，只是回复长度由 CHAT_COMPLETION_SETTINGS_READY 兜底提升）
 function gameTurnInterceptActive() {
-    if (!settings.enabled || settings.gameAutoNarrate === false) return false;
+    if (!settings.enabled) return false;
     if (!rt.state || !hasGameScreenMode(rt.state)) return false;
     if (rt.state.mode === 'conversation') return false;
-    // 扮演模式：开启发言锁定时接管输入发送，确保先记录「睡着/离场」事实并锁定唯一回应角色
+    // 扮演模式：开启发言锁定时接管输入发送，确保先记录「睡着/离场」事实并锁定唯一回应角色；
+    // 不受主持模式专用开关 gameAutoNarrate 影响（关掉「主持人统一叙事」不应连带关掉扮演锁定）
     if (rt.state.mode === 'roleplay') {
         const lockOn = settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false;
         if (rt.nextBusy || rt.stGenerating || rt.openingBusy) return false;
         return lockOn && currentChatId() === rt.state.chatId;
     }
+    if (settings.gameAutoNarrate === false) return false;
     // 主持控制归「下一拍调度」控件：控件不存在、或关掉主持控制，就回到酒馆原生发言逻辑。
     const hw = ((rt.state.hud && rt.state.hud.widgets) || []).find(w => w && w.type === 'host_director' && w.enabled !== false);
     if (!hw || (hw.config && hw.config.hostControl === false)) return false;

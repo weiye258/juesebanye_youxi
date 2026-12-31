@@ -504,7 +504,7 @@ rt.gameUI = createGameUI({
     renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks,
     saveWidgets: handlers.saveWidgets,
     showToast: (m) => showToast(m),
-    isBusy: () => rt.nextBusy,
+    isBusy: () => ((rt.turnRunning || 0) > 0) || !!rt.nextBusy,
     isStartScreenOpen: () => { try { return isStartScreenOpen() || startScreenEligible(); } catch (_) { return false; } },
     onChoose: (text) => chooseNextTurn(text),
     onPlayerText: (text) => { playerTurn(text); },
@@ -651,6 +651,11 @@ ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_COMBINE_PROMPTS, async data => 
         const extra = {};
         if (mapCfg) extra.homeMapConfig = mapCfg;
         try { extra.ruleConfig = resolveHudRuleConfig(rt.state); } catch (_) { /* ignore */ }
+        if (rt.state.mode === 'roleplay' && settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false) {
+            extra.speakerLock = true;
+            if (rt.activeRpSpeaker) extra.targetSpeaker = rt.activeRpSpeaker;
+            else if (rt.rpSpeakerManualOnce) extra.targetSpeaker = rt.rpSpeakerManualOnce;
+        }
         const prep = await api.prepare(currentChatId(), extra);
         data.prompt = `${prep.stable}\n\n${prep.turn}\n\n${data.prompt}`;
     } catch (_) { /* ignore */ }

@@ -278,8 +278,10 @@ function rewriteHistoryForSpeaker(history, speaker, playerName) {
             continue;
         }
         // assistant（其他角色 / 旁白）
-        const nm = String(m.name || '').trim();
-        if (nm === speaker) {
+        const metaNm = (m.extra && (m.extra.mariCharacter || (m.extra.mariTurn && m.extra.mariTurn.speaker))) || '';
+        const nm = String(metaNm || m.name || '').trim();
+        const effective = nm;
+        if (effective === speaker || nm === speaker) {
             out.push({ role: 'assistant', name: speaker, content });
         } else {
             out.push({ role: 'user', content: `【${nm || '场景旁白'}】${content}` });

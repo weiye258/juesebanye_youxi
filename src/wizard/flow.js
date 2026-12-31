@@ -30,7 +30,7 @@ function freshStateForMode(mode, readPresetWidgets, presetIdsDefault, rulesetId)
         worldgen: null, diceEnabled: false, autoGenWorld: false,
         mainHostName: '主主持', mainHostPrompt: '', supportHostName: '配角主持', supportHostPrompt: '',
         extraSupportChars: '', camps: {},
-        customHud: false, customHudText: '',
+        customHud: false, customHudText: '', inheritTemplate: false,
         // 预置勾选状态按当前模式默认包初始化（用户后续可逐项改，独立保存到本模式草稿）
         presetWidgets: lib.map(w => Object.assign({}, w, { enabled: mode === 'conversation' ? false : (wanted.size ? wanted.has(String(w.id)) : w.enabled !== false) })),
         genPresetIds: [],
@@ -157,7 +157,7 @@ export function createWizardFlow(deps) {
         } catch (err) {
             wz.busy = false;
             wz.el.next.disabled = false;
-            wz.el.next.textContent = '创建并开局';
+            wz.el.next.textContent = wz.state.mode === 'game' ? '创建并进入准备' : '创建并开局';
             setErr(err && err.message ? err.message : String(err));
         }
     }
@@ -244,6 +244,7 @@ export function createWizardFlow(deps) {
             conversationPrompt: wz.state.conversationPrompt || '',
             conversationPromptEnabled: wz.state.conversationPromptEnabled !== false,
             playerIsParty: !!wz.state.playerIsParty,
+            inheritTemplate: !!wz.state.inheritTemplate,
         };
     }
 

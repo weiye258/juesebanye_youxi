@@ -187,6 +187,8 @@ async function generateOpeningMessage(chatId) {
 // 主持模式：走酒馆普通生成流式显示（边生成边写草稿），生成完删除草稿 → 按插件规则解析标签 → 拆成主持/角色正式消息写回；
 // 扮演模式：仍走静默生成，避免改变角色扮演的上下文处理。
 async function generateContinueMessage(chatId, opts = {}) {
+    rt.turnRunning = (rt.turnRunning || 0) + 1;
+    try {
     const action = opts.playerAction ? String(opts.playerAction).trim() : '';
     const directive = opts.directive ? String(opts.directive).trim() : '';
     const isOpening = !!opts.opening && !(rt.state && rt.state.mode === 'conversation');
@@ -254,9 +256,9 @@ async function generateContinueMessage(chatId, opts = {}) {
         forceName: useRpLock ? lockedSpeaker : turnHostName,
     };
     if (useRpLock) genOpts.forceName = lockedSpeaker;
-    // 主持模式走酒馆普通生成链路 → 真正边生成边显示；生成结束时酒馆会先把流式草稿写进聊天，
-    // 这里删除草稿，再按插件流程解析标签、拆分主持/角色消息写回。
-    const useStream = !isRoleplay && typeof llm.streamGenerate === 'function';
+    // 所有模式统一走流式生成：边生成边看到字、手机上不再像卡死，且可用打断键中止；
+    // 生成结束时酒馆会先把流式草稿写进聊天，这里删除草稿，再按插件流程解析标签并写回正式消息。
+    const useStream = typeof llm.streamGenerate === 'function';
     const beforeLen = Array.isArray(getContext().chat) ? getContext().chat.length : -1;
     let text = '';
     let genErr = null;
@@ -272,6 +274,7 @@ async function generateContinueMessage(chatId, opts = {}) {
         genErr = err;
     } finally {
         rt.activeRpSpeaker = '';
+        rt.stGenerating = false; // 无论正常结束、报错还是打断，都确保流式忙碌标记复位
         if (useStream) {
             try {
                 const ch = getContext().chat;
@@ -305,7 +308,7 @@ async function generateContinueMessage(chatId, opts = {}) {
     // 这样即使酒馆 addOneMessage / DOM 渲染报错，也不会在记录里留下未解析的 [choices]/[skill_check] 原始标签。
     let res = null;
     let procErr = null;
-    if (!useRpLock) {
+    {
         try {
             res = await preProcessGeneratedText(chatId, text, { playerAction: isOpening ? '' : action });
         } catch (err) {
@@ -313,7 +316,11 @@ async function generateContinueMessage(chatId, opts = {}) {
             console.warn('[yanyuantai] turn pre-process failed', err);
         }
     }
-    let cleaned = useRpLock ? text.trim() : (res ? String(res.text || '') : stripKnownTagsFallback(text));
+    if (res && (!Array.isArray(res.choices) || !res.choices.length)) {
+        const fc0 = extractFallbackChoices(text);
+        if (fc0.length) res.choices = fc0;
+    }
+    let cleaned = res ? String(res.text || '') : (useRpLock ? text.trim() : stripKnownTagsFallback(text));
     if (!cleaned.trim()) cleaned = opts.fallbackText || '（主持人调整了当前场景）';
     const c = getContext();
     const turnMeta = useRpLock
@@ -327,6 +334,7 @@ async function generateContinueMessage(chatId, opts = {}) {
                     : { kind: 'continue' };
     if (turnHostName && turnHostName !== '旁白') turnMeta.host = turnHostName;
     const extra = { marinara_continue: true, mariTurn: turnMeta };
+    if (useRpLock) extra.mariCharacter = lockedSpeaker;
     if (isOpening) extra.marinara_opening = true;
     if (res) {
         extra.mariProcessed = true;
@@ -393,7 +401,7 @@ async function generateContinueMessage(chatId, opts = {}) {
     try { await c.saveChat(); } catch (_) { /* ignore */ }
     const idx = c.chat.length - 1;
     if (res) {
-        await applyProcessedResult(chatId, idx, text, res, { skipTextOverwrite: splitOn });
+        await applyProcessedResult(chatId, idx, text, res, { skipTextOverwrite: splitOn, skipCardsToChat: useRpLock });
     } else if (useRpLock) {
         try { rt.ui.render(rt.state, rt.recentEvents); } catch (_) { /* ignore */ }
         try { refreshNextBar(); } catch (_) { /* ignore */ }
@@ -405,6 +413,10 @@ async function generateContinueMessage(chatId, opts = {}) {
         try { if (rt.gameUI) rt.gameUI.onMessageProcessed(chatId); } catch (_) { /* ignore */ }
     }
     return { idx };
+    } finally {
+        rt.turnRunning = Math.max(0, (rt.turnRunning || 1) - 1);
+        rt.stGenerating = false;
+    }
 }
 
     return { dismissedStart, startScreenEligible, maybeShowStartScreen, generateOpeningMessage, generateContinueMessage };
