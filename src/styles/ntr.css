@@ -316,7 +316,9 @@
 #yy-ntr-drawer code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #ffd6ea; }
 
 @media (max-width: 720px) {
-    #yy-ntr-fab { bottom: 168px; }
+    /* 窄屏：NTR 悬浮球跟秘语球一起竖排在右上；全屏游戏界面里右侧已有「NTR 模拟」入口，不再悬浮挡选项 */
+    #yy-ntr-fab { top: calc(162px + env(safe-area-inset-top, 0px)); bottom: auto; }
+    body.mari-game-open #yy-ntr-fab { display: none !important; }
     #yy-ntr-stage { left: 8px; bottom: 70px; width: calc(100vw - 16px); max-height: 46vh; overflow-y: auto; }
     .yy-ntr-leak-bubble { max-width: 56%; }
     .yy-ntr-role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

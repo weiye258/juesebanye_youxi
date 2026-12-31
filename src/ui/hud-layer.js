@@ -256,7 +256,8 @@ export function createHudLayer(deps) {
 
     function applyHud(state) {
         const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation';
-        hudRoot.style.display = show ? 'block' : 'none';
+        // 显示时不写 inline display（桌面默认 block，手机窄屏样式表里把它改成 flex 竖排）；隐藏时写 none
+        hudRoot.style.display = show ? '' : 'none';
         syncFeatureWidgets(settings.enabled, state);
         if (!show) return;
         loadHiddenWidgets(state.chatId);

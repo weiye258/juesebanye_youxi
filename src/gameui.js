@@ -127,6 +127,16 @@ export function createGameUI(handlers) {
             'mari.winpos.gamemodal'
         );
         gs.root.addEventListener('click', onClick);
+        // 输入框回车（含手机输入法「发送 / 前往」键）直接发送，和点「发送」按钮等价；输入法组字中不触发
+        gs.root.addEventListener('keydown', e => {
+            if (e.key !== 'Enter' && e.keyCode !== 13) return;
+            if (e.isComposing || e.keyCode === 229) return;
+            const t = e.target;
+            if (!t || !t.closest || !t.closest('input[data-el="input"], [data-el="input"]')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            submitInput();
+        }, true);
         document.addEventListener('mousedown', e => {
             if (!gs.popKind || !gs.root) return;
             if (e.target.closest && (e.target.closest('.mari-game-pop') || e.target.closest('.mari-gcorner'))) return;
