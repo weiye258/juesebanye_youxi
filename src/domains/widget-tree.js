@@ -169,7 +169,25 @@ export function effectiveWidgetOwner(widgets, w) {
     return '';
 }
 
-/** 父控件被隐藏 / 禁用时，子控件一起隐藏；子控件自己的隐藏状态不变 */
+/** 控件自身是否处于「未启用」状态：数据里 enabled=false，或插件自己的开关被关掉 */
+export function isWidgetDisabled(w) {
+    if (!w) return true;
+    if (w.enabled === false) return true;
+    // 秘语 Hub 有自己的「启用秘语 Hub」开关（localStorage yyhub_v1.settings.enabled）
+    if (w.type === 'hub') {
+        try {
+            const ls = (typeof localStorage !== 'undefined') ? localStorage : null;
+            const raw = ls && ls.getItem('yyhub_v1');
+            if (raw) {
+                const data = JSON.parse(raw);
+                if (data && data.settings && data.settings.enabled === false) return true;
+            }
+        } catch (_) { /* 读不到就按启用处理 */ }
+    }
+    return false;
+}
+
+/** 父控件被隐藏 / 禁用时，子控件一起隐藏；子控件自己的隐藏状态不变；控件自身未启用 / 插件被关闭时也不显示 */
 export function isWidgetHidden(widgets, wOrId, hiddenSet) {
     const list = Array.isArray(widgets) ? widgets : [];
     const byId = mapWidgets(list);
@@ -177,8 +195,9 @@ export function isWidgetHidden(widgets, wOrId, hiddenSet) {
     if (!w) return false;
     const hidden = id => !!(hiddenSet && typeof hiddenSet.has === 'function' && hiddenSet.has(String(id)));
     if (hidden(w.id)) return true;
+    if (isWidgetDisabled(w)) return true;
     for (const a of ancestorsOf(list, w)) {
-        if (hidden(a.id) || a.enabled === false) return true;
+        if (hidden(a.id) || isWidgetDisabled(a)) return true;
     }
     return false;
 }

@@ -93,7 +93,7 @@ import { createTurns } from './src/domains/turns.js';
 import { createPostprocess } from './src/domains/postprocess.js';
 import { createSessionOps } from './src/domains/session-ops.js';
 import { createPresetLib } from './src/domains/preset-lib.js';
-import { hasGameScreenMode } from './src/core/mode.js';
+import { hasGameScreenMode, usesFullScreenGameUI } from './src/core/mode.js';
 import { initFeatures, getFeatureController } from './src/core/features.js';
 import './src/hub/feature.js'; // 注册内置功能插件：秘语 Hub（独立界面 + 设置页分组都走功能注册表）
 import './src/ntr/feature.js'; // 注册内置功能插件：NTR 模拟（声音传播 / 遮挡地图 / 视角记录 / 上下文检查器）
@@ -534,6 +534,13 @@ rt.gameUI = createGameUI({
     onExit: () => {
         rt.gameScreenDismissed = true;
         rt.gameUI.setOpen(false);
+        // 退出全屏后普通酒馆页面不残留 HUD 控件（全屏游戏界面承载时这些控件只在全屏里出现）
+        try {
+            if (usesFullScreenGameUI(settings, rt.state)) {
+                const hud = document.getElementById('mari-hud');
+                if (hud) hud.style.display = 'none';
+            }
+        } catch (_) { /* ignore */ }
         showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「游戏界面」可重新打开');
     },
 });

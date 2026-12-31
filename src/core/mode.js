@@ -3,3 +3,12 @@
 export function hasGameScreenMode(st) {
     return !!st && (st.mode === 'game' || st.mode === 'roleplay');
 }
+
+// 当前会话是否属于「由全屏游戏界面承载 HUD 控件」的情况：
+// 主持模式默认走全屏；扮演模式只有勾选了 roleplayGameScreen 才走全屏（否则保留普通页面 HUD）。
+// 走全屏时，普通页面的 #mari-hud 一律隐藏——退出全屏后也不再把控件铺回酒馆聊天页。
+export function usesFullScreenGameUI(settings, st) {
+    if (!settings || settings.gameScreen === false || !hasGameScreenMode(st)) return false;
+    if (st.mode === 'game') return true;
+    return settings.roleplayGameScreen === true;
+}

@@ -65,6 +65,28 @@ test('隐藏联动：父控件隐藏/禁用时子控件跟随隐藏，子控件�
     assert.equal(srvTree.isWidgetHidden(widgets, 'gauge', new Set(['map'])), true);
     const disabled = widgets.map(w => (w.id === 'rules' ? Object.assign({}, w, { enabled: false }) : w));
     assert.equal(feTree.isWidgetHidden(disabled, 'gauge', new Set()), true);
+    // 控件自身 enabled=false（未启用）时也不显示，而不是只在有子控件时生效
+    assert.equal(feTree.isWidgetHidden(disabled, 'rules', new Set()), true);
+});
+
+test('未启用的插件控件不出现在游戏界面：enabled=false 或秘语 Hub 关闭「启用秘语 Hub」都隐藏', () => {
+    const widgets = [
+        { id: 'hub', type: 'hub', label: '秘语 Hub' },
+        { id: 'ntr', type: 'ntr_sim', label: 'NTR 模拟', enabled: false },
+        { id: 'map', type: 'homemap', label: '地图' },
+    ];
+    const prevLs = globalThis.localStorage;
+    try {
+        globalThis.localStorage = { getItem: () => null };
+        assert.equal(feTree.isWidgetHidden(widgets, 'ntr', new Set()), true, 'enabled=false 的插件控件隐藏');
+        assert.equal(feTree.isWidgetHidden(widgets, 'hub', new Set()), false, 'Hub 默认启用时显示');
+        globalThis.localStorage = { getItem: k => k === 'yyhub_v1' ? JSON.stringify({ settings: { enabled: false } }) : null };
+        assert.equal(feTree.isWidgetHidden(widgets, 'hub', new Set()), true, 'Hub 关闭启用开关后隐藏');
+        globalThis.localStorage = { getItem: k => k === 'yyhub_v1' ? JSON.stringify({ settings: { enabled: true } }) : null };
+        assert.equal(feTree.isWidgetHidden(widgets, 'hub', new Set()), false, 'Hub 启用开关打开时显示');
+    } finally {
+        if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+    }
 });
 
 test('提示词汇总：父控件默认把子控件提示词缩进汇总，关掉汇总后子控件独立输出，事件规则不发给模型', () => {

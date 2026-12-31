@@ -16,6 +16,7 @@ import { pairPoseOptionsHtml } from '../widgets/editor-fields.js';
 import { renderWidget, renderMap, renderCharCards, renderQuestCard, renderClocks } from './widgets-view.js';
 import { syncFeatureWidgets } from '../widgets/feature-widgets.js';
 import { isWidgetHidden } from '../domains/widget-tree.js';
+import { usesFullScreenGameUI } from '../core/mode.js';
 
 export function createHudLayer(deps) {
     const { settings, handlers, hudRoot, hudEls, hiddenWidgets, blankWidget, newWidgetId, loadCollapsed, loadHiddenWidgets, showToast, getLastState } = deps;
@@ -256,7 +257,11 @@ export function createHudLayer(deps) {
     }
 
     function applyHud(state) {
-        const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation';
+        const fullscreen = usesFullScreenGameUI(settings, state);
+        // 主持模式 / 开启全屏的扮演模式：HUD 控件只属于全屏游戏界面。
+        // 全屏打开时由 body.mari-game-open 隐藏，退出全屏后普通酒馆页面同样不显示（只留右下角「游戏界面」入口可重开）。
+        // 未启用全屏（关闭 gameScreen 或扮演模式未开 roleplayGameScreen）时才在普通页面显示 HUD。
+        const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation' && !fullscreen;
         // 显示时不写 inline display（桌面默认 block，手机窄屏样式表里把它改成 flex 竖排）；隐藏时写 none
         hudRoot.style.display = show ? '' : 'none';
         syncFeatureWidgets(settings.enabled, state);
@@ -282,9 +287,8 @@ export function createHudLayer(deps) {
             const enemies = (a.combat.enemies || []).slice(0, 3).join('、');
             hudEls.pills.innerHTML += `<span class="mari-hud-pill mari-hud-combat">${icon('swords')} 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
         }
-        // 主持模式 + 开了全屏游戏界面时，地图类控件只归属全屏游戏界面，退出后普通页面不残留；
-        // 扮演模式没有全屏游戏界面，地图由普通 HUD 直接显示。
-        const mapsInGameOnly = settings.gameScreen !== false && (state.mode === 'game' || state.mode === 'roleplay');
+        // 能走到这里说明当前不在全屏游戏界面承载模式，普通页面 HUD 的地图类控件按控件显隐正常显示
+        const mapsInGameOnly = false;
         // 节点地图控件（type=nodemap）
         const nodeW = nodemapWidget(state);
         const showMap = !mapsInGameOnly && (nodeW ? !hiddenOf(nodeW) : settings.hudNodeMap !== false);

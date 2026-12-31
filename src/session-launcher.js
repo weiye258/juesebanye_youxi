@@ -13,6 +13,10 @@ export function resolveSelectedPresetWidgets(presetLibrary, selectedIds, ctxInfo
     const members = Array.isArray(ctxInfo.memberNames) ? ctxInfo.memberNames.filter(Boolean) : [];
     const out = raw.map(w => {
         const c = clone(w);
+        // 预置库里的 enabled 表示「向导里有没有勾选」（保存时统一落成 false），
+        // 既然这个预置被选中加入本会话，装进会话的控件就必须是启用状态，
+        // 否则服务端会按 enabled=false 跳过它，游戏界面却还显示它。
+        c.enabled = true;
         if (c.type === 'schedule') {
             try {
                 const cfg = resolveScheduleCharactersForState(parseScheduleConfig(c.scheduleConfig), {
@@ -48,12 +52,14 @@ export function resolveSelectedPresetWidgets(presetLibrary, selectedIds, ctxInfo
 // 把预置控件装进当前会话（预置优先排前，按 id 去重；保留已有的其他控件直到凑满上限 12）
 export async function installPresetWidgets(api, chatId, state, presetWidgets, modeLabelText) {
     if (!Array.isArray(presetWidgets) || !presetWidgets.length || !chatId) return;
+    // 写进聊天会话的预置控件一律视为启用（预置库里的 enabled 只是向导勾选态）
+    const enabledWidgets = presetWidgets.map(w => (w && typeof w === 'object') ? Object.assign({}, w, { enabled: true }) : w);
     const cur = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
-    const ids = new Set(presetWidgets.map(w => String(w && w.id || '')).filter(Boolean));
+    const ids = new Set(enabledWidgets.map(w => String(w && w.id || '')).filter(Boolean));
     const keyOf = w => `${w && w.type}|${w && (w.label || w.id)}`;
-    const keys = new Set(presetWidgets.map(keyOf));
+    const keys = new Set(enabledWidgets.map(keyOf));
     const rest = cur.filter(w => w && !ids.has(String(w.id || '')) && !keys.has(keyOf(w)));
-    const next = [...presetWidgets, ...rest].slice(0, 12);
+    const next = [...enabledWidgets, ...rest].slice(0, 12);
     await api.saveWidgets(chatId, next);
     return next.length;
 }

@@ -296,6 +296,9 @@ function normalizeWidget(raw, idx = 0) {
         w.config = cfgObj;
         if (cfgObj.promptLine != null) w.promptLine = String(cfgObj.promptLine).slice(0, 1000);
     }
+    // 会话里的控件一律为启用态：enabled=false 只属于预置库/向导的勾选状态，
+    // 不能被旧版前端缓存或未勾选预置克隆带进存档，否则会出现「服务端当它没启用、界面却显示它」。
+    w.enabled = true;
     return w;
 }
 

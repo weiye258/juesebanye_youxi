@@ -765,7 +765,7 @@ __def("engine/buildInfo.js", function (module, exports, require, __dirname, Buff
 
 // 前后端版本自检用：与前端 src/version.js 保持一致（单测会比对两边常量）。
 // 更新了扩展 / 服务端插件但忘记重启酒馆进程时，前端会比较 /status 返回的 build 并弹提示。
-const BUILD_ID = '2026-12-31.3';
+const BUILD_ID = '2026-12-31.4';
 const migrations = require('./migrations');
 
 module.exports = {
@@ -1183,6 +1183,9 @@ function normalizeWidget(raw, idx = 0) {
         w.config = cfgObj;
         if (cfgObj.promptLine != null) w.promptLine = String(cfgObj.promptLine).slice(0, 1000);
     }
+    // 会话里的控件一律为启用态：enabled=false 只属于预置库/向导的勾选状态，
+    // 不能被旧版前端缓存或未勾选预置克隆带进存档，否则会出现「服务端当它没启用、界面却显示它」。
+    w.enabled = true;
     return w;
 }
 
