@@ -79,6 +79,81 @@ function mentionedInText(room, text, charNames) {
     return false;
 }
 
+// 计算当前应显示的房间 id（2D 户型图和 3D 地图台共用同一套上下文筛选规则）：
+// 当前房 + 主要角色所在房 → 本回合移动 / 窥视 → 可选正文提及；默认最多 maxRooms=2 间。
+export function resolveVisibleRoomIds(state, cfg, opts = {}) {
+    const rooms = (cfg && Array.isArray(cfg.rooms)) ? cfg.rooms : [];
+    const vis = (cfg && cfg.visibility) || {};
+    const maxRooms = Math.max(1, Math.min(6, Math.floor(Number(vis.maxRooms) || 2)));
+    const visibleIds = new Set();
+    if (vis.mode === 'all') {
+        for (const r of rooms) visibleIds.add(r.id);
+        return visibleIds;
+    }
+    const live = Object.prototype.hasOwnProperty.call(opts, 'live') ? opts.live : getMapLive((state && state.chatId) || 'global');
+    const currentRoom = Object.prototype.hasOwnProperty.call(opts, 'currentRoom')
+        ? opts.currentRoom
+        : resolveSelfRoom(state, rooms, matchRoom(String((state && state.active && (state.active.location || state.active.whereYouAre)) || '').trim(), rooms));
+    const occMap = Object.prototype.hasOwnProperty.call(opts, 'occMap')
+        ? opts.occMap
+        : roomOccupants(state, rooms, currentRoom);
+    const chatMessages = opts.chatMessages || readChatMessages();
+    const recentCount = Math.max(1, Number(cfg.visibility && cfg.visibility.recentMessages) || 8);
+    const recentChat = chatMessages.slice(-recentCount).join('\n');
+    const peekList = (state && state.ruleEffects && Array.isArray(state.ruleEffects.peeks)) ? state.ruleEffects.peeks : [];
+    const activePeekIds = new Set(peekList.map(a => a && a.peepId).filter(Boolean));
+    const addVisible = id => {
+        if (!id || visibleIds.has(id) || visibleIds.size >= maxRooms) return;
+        if (rooms.some(r => r.id === id)) visibleIds.add(id);
+    };
+    // 1) 当前所在房间最优先
+    if (vis.includeCurrent !== false && currentRoom) addVisible(currentRoom.id);
+    // 2) 本回合移动的起止房间优先于普通在场角色（保证场景播放能演到起点房）
+    if (visibleIds.size < maxRooms && vis.includeMoves !== false) {
+        for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
+            if (!m) continue;
+            for (const key of ['fromRoom', 'toRoom']) if (m[key]) addVisible(m[key]);
+        }
+    }
+    // 3) 主要角色所在的房间（按户型顺序补入；远处背景 NPC 不把地图拉远）
+    if (visibleIds.size < maxRooms && vis.includeOccupants !== false) {
+        for (const r of rooms) {
+            const list = occMap.get(r.id);
+            if (Array.isArray(list) && list.some(o => o && o.main)) addVisible(r.id);
+        }
+    }
+    if (visibleIds.size < maxRooms && vis.includePeeps !== false) {
+        const orderedPeeps = [...((cfg && cfg.peepPoints) || [])].sort((a, b) => Number(activePeekIds.has(b.id)) - Number(activePeekIds.has(a.id)));
+        for (const p of orderedPeeps) {
+            if (activePeekIds.has(p.id)) {
+                addVisible(p.from);
+                addVisible(p.to);
+            }
+        }
+    }
+    // 4) 正文仅提到房间名不再默认把房间拉出来（避免旁白提到「楼下夜市」就多一间）
+    if (visibleIds.size < maxRooms && vis.includeMentions === true) {
+        const contextText = [
+            state && state.mapCaption, state && state.stageBeat,
+            live && live.contextText, live && live.narration,
+            recentChat,
+        ].filter(Boolean).join('\n');
+        const charNames = new Set();
+        for (const c of ((state && state.hud && state.hud.chars) || [])) if (c && c.name) charNames.add(String(c.name).trim().toLowerCase());
+        for (const n of ((state && state.world && state.world.npcs) || [])) if (n && n.name) charNames.add(String(n.name).trim().toLowerCase());
+        if (state && state.playerName) charNames.add(String(state.playerName).trim().toLowerCase());
+        charNames.add('你');
+        if (contextText) {
+            for (const r of rooms) if (!visibleIds.has(r.id) && visibleIds.size < maxRooms && mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
+        }
+    }
+    // 没开局 / 空上下文时仍给出整张预览，避免地图空白
+    if (!visibleIds.size) for (const r of rooms) visibleIds.add(r.id);
+    for (const id of Array.from(visibleIds)) if (!rooms.some(r => r.id === id)) visibleIds.delete(id);
+    if (!visibleIds.size) for (const r of rooms) visibleIds.add(r.id);
+    return visibleIds;
+}
+
 export function renderHudHomeMap(state, settings, widget) {
     const cfg = resolveHudHomeMapConfig(state, settings, widget);
     const eff = cfg.effects;
@@ -123,65 +198,11 @@ export function renderHudHomeMap(state, settings, widget) {
     const recentChat = chatMessages.slice(-recentCount).join('\n');
 
     const vis = cfg.visibility || {};
-    const maxRooms = Math.max(1, Math.min(6, Math.floor(Number(vis.maxRooms) || 2)));
-    const visibleIds = new Set();
-    let compacted = false;
-    if (vis.mode === 'all') {
-        for (const r of cfg.rooms) visibleIds.add(r.id);
-    } else {
-        const addVisible = id => {
-            if (!id || visibleIds.has(id) || visibleIds.size >= maxRooms) return;
-            if (cfg.rooms.some(r => r.id === id)) visibleIds.add(id);
-        };
-        // 1) 当前所在房间最优先
-        if (vis.includeCurrent !== false && currentRoom) addVisible(currentRoom.id);
-        // 2) 主要角色所在的房间（按户型顺序补入；远处背景 NPC 不把地图拉远）
-        if (vis.includeOccupants !== false) {
-            for (const r of cfg.rooms) {
-                const list = occMap.get(r.id);
-                if (Array.isArray(list) && list.some(o => o && o.main)) addVisible(r.id);
-            }
-        }
-        // 3) 本回合有移动路径 / 正在发生的窥视，在名额内补入
-        if (visibleIds.size < maxRooms && vis.includeMoves !== false) {
-            for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
-                if (!m) continue;
-                for (const key of ['fromRoom', 'toRoom']) if (m[key]) addVisible(m[key]);
-            }
-        }
-        if (visibleIds.size < maxRooms && vis.includePeeps !== false) {
-            const orderedPeeps = [...(cfg.peepPoints || [])].sort((a, b) => Number(activePeepIds.has(b.id)) - Number(activePeepIds.has(a.id)));
-            for (const p of orderedPeeps) {
-                if (peekList.some(a => a && a.peepId === p.id) || activePeepIds.has(p.id)) {
-                    addVisible(p.from);
-                    addVisible(p.to);
-                }
-            }
-        }
-        // 4) 正文仅提到房间名不再默认把房间拉出来（避免旁白提到「楼下夜市」就多一间）
-        if (visibleIds.size < maxRooms && vis.includeMentions === true) {
-            const contextText = [
-                state && state.mapCaption, state && state.stageBeat,
-                live && live.contextText, live && live.narration,
-                recentChat,
-            ].filter(Boolean).join('\n');
-            const charNames = new Set();
-            for (const c of ((state && state.hud && state.hud.chars) || [])) if (c && c.name) charNames.add(String(c.name).trim().toLowerCase());
-            for (const n of ((state && state.world && state.world.npcs) || [])) if (n && n.name) charNames.add(String(n.name).trim().toLowerCase());
-            if (state && state.playerName) charNames.add(String(state.playerName).trim().toLowerCase());
-            charNames.add('你');
-            if (contextText) {
-                for (const r of cfg.rooms) if (!visibleIds.has(r.id) && visibleIds.size < maxRooms && mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
-            }
-        }
-        // 没开局 / 空上下文时仍给出整张预览，避免地图空白
-        if (!visibleIds.size) for (const r of cfg.rooms) visibleIds.add(r.id);
-    }
-    for (const id of Array.from(visibleIds)) if (!cfg.rooms.some(r => r.id === id)) visibleIds.delete(id);
-    if (!visibleIds.size) for (const r of cfg.rooms) visibleIds.add(r.id);
+    const visibleIds = resolveVisibleRoomIds(state, cfg, { currentRoom, occMap, live, chatMessages });
     const visibleRooms = cfg.rooms.filter(r => visibleIds.has(r.id));
     // 两间房若原本相距很远或上下相隔，横向紧凑贴合，避免中间出现大片空白
     let displayRooms = visibleRooms;
+    let compacted = false;
     if (vis.mode !== 'all' && vis.compact !== false && visibleRooms.length === 2) {
         const sorted = [...visibleRooms].sort((a, b) => (Number(a.x) - Number(b.x)) || (Number(a.y) - Number(b.y)));
         const [a, b] = sorted;

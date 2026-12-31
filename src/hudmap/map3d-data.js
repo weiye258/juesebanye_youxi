@@ -5,7 +5,7 @@ import { assignSceneStage } from './stage.js';
 import { inferPairPoseId } from './pose.js';
 import { PAIR_VRMA_CATALOG } from './pair-actions-catalog.js';
 import { getMapLive } from './live.js';
-import { readChatMessages, cleanNarration, stripMapTags } from './render.js';
+import { readChatMessages, cleanNarration, stripMapTags, resolveVisibleRoomIds } from './render.js';
 import { roomSceneKey } from './room-scene.js';
 import { findSoloState, findSoloAction, resolveSoloActionText, resolveSoloStateText } from './solo-actions-catalog.js';
 
@@ -459,12 +459,14 @@ export function resolveMap3dView(state, cfg) {
         return true;
     });
 
-    // 3D 地图不再限制「上下文里只显示 2 间房」：3D 空间可以直接展示整套户型，
-    // 否则角色一进主卧 / 卫生间等非当前房就会从 3D 舞台上消失。所有房间都保留真实坐标。
+    // 3D 地图台和 2D 户型图共用同一套「上下文可见房间」筛选：默认只显示当前房 + 主要角色所在房（最多 maxRooms 间），
+    // 不再把整套房子所有房间都摊开；两间相距远的房间照样横向紧凑贴合。
+    const chatMessages = readChatMessages();
+    const visibleIds = resolveVisibleRoomIds(state, cfg, { currentRoom, occMap, live, chatMessages });
     // 二楼房间在 3D 中与一楼并排展示：同一套 x3d/y3d 户型，二楼整体向右平移一个房体宽度，
     // 避免两层叠在同一位置导致俯视时墙、家具、房名和角色全部互相遮挡。
     const FLOOR_3D_SPREAD_X = 820;
-    const rooms3d = rooms.map(r => {
+    const visibleRooms = rooms.filter(r => visibleIds.has(r.id)).map(r => {
         const fl = Math.max(1, Math.round(Number(r.floor) || 1));
         return {
             ...r,
@@ -475,12 +477,10 @@ export function resolveMap3dView(state, cfg) {
             renderFloor: 1,
         };
     });
-    const visibleIds = new Set(rooms3d.map(r => r.id));
-    const visibleRooms = rooms3d.filter(r => visibleIds.has(r.id));
-    const displayRooms = layoutDisplayRooms(visibleRooms, false);
+    const displayRooms = layoutDisplayRooms(visibleRooms, true);
 
     // 只保留两间可见房之间的门，并映射到紧凑/真实布局
-    const origById = new Map(rooms3d.map(r => [r.id, r]));
+    const origById = new Map(visibleRooms.map(r => [r.id, r]));
     const dispById = new Map(displayRooms.map(r => [r.id, r]));
     const doors = [];
     const rawDoors = (cfg.doors && typeof cfg.doors === 'object') ? cfg.doors : {};
@@ -500,7 +500,6 @@ export function resolveMap3dView(state, cfg) {
     }
 
     // 双人动作场景文字：和 2D 户型图同一套来源（旁白 / 台词 / 最近剧情），再按房间补上在场角色台词与动作
-    const chatMessages = readChatMessages();
     const recentCount = Math.max(1, Number(cfg.visibility && cfg.visibility.recentMessages) || 8);
     const recentChat = chatMessages.slice(-recentCount).join('\n');
     const pairSpeeches = live && live.speeches && typeof live.speeches === 'object' ? Object.values(live.speeches).join(' ') : '';
@@ -606,7 +605,9 @@ export function resolveMap3dView(state, cfg) {
         stageLog,
         stageCues: collectStageCues(state),
         skippedSupport: Array.from(skippedSupport),
-        compacted: false,
-        scopeNote: `全部 ${visibleRooms.length} 间`,
+        compacted: visibleRooms.length === 2 && (!cfg.visibility || (cfg.visibility.mode !== 'all' && cfg.visibility.compact !== false)),
+        scopeNote: (cfg.visibility && cfg.visibility.mode === 'all')
+            ? `全部 ${visibleRooms.length} 间`
+            : `上下文 ${visibleRooms.length}/${rooms.length} 间`,
     };
 }

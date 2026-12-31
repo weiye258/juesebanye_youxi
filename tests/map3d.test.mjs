@@ -125,13 +125,19 @@ test('3D 房间布局：相邻两间保留原有相对位置（门墙能接上�
     assert.equal(view.doors.some(d => [d.a, d.b].includes('living') && [d.a, d.b].includes('kitchen')), false);
 });
 
-test('3D 视角：整套户型全部展开（不再限制 2 间房）、同房双人位前后错开、有台词的角色带气泡文本', () => {
+test('3D 视角：跟随上下文只展示当前房/主要角色所在房（默认最多 2 间）、同房双人位前后错开、有台词的角色带气泡文本', () => {
     const state = makeState();
     const cfg = resolveHudHomeMapConfig(state, {}, state.hud.widgets[0]);
     const view = resolveMap3dView(state, cfg);
-    assert.equal(view.displayRooms.length, cfg.rooms.length, '3D 地图默认展示全部房间');
-    assert.equal(view.visibleIds.size, cfg.rooms.length);
-    assert.equal(view.scopeNote, `全部 ${cfg.rooms.length} 间`);
+    assert.equal(view.displayRooms.length, 2, '3D 地图默认最多展示 2 间相关房间');
+    assert.equal(view.visibleIds.size, 2);
+    assert.ok(view.visibleIds.has('living') && view.visibleIds.has('kitchen'), '当前客厅 + 主要角色陈婶所在厨房');
+    assert.equal(view.scopeNote, `上下文 2/${cfg.rooms.length} 间`);
+    // 切换成「全部房间」模式才整套展开
+    cfg.visibility = { ...(cfg.visibility || {}), mode: 'all' };
+    const allView = resolveMap3dView(state, cfg);
+    assert.equal(allView.displayRooms.length, cfg.rooms.length, 'visibility=all 时展开整套户型');
+    assert.equal(allView.scopeNote, `全部 ${cfg.rooms.length} 间`);
     const front = view.actors.find(a => a.name === '王秀兰');
     const back = view.actors.find(a => a.name === '我');
     assert.equal(front.pairRole, 'front');
