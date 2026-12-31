@@ -9,7 +9,7 @@ import { readChatMessages, cleanNarration, stripMapTags } from './render.js';
 import { roomSceneKey } from './room-scene.js';
 import { findSoloState, findSoloAction, resolveSoloActionText, resolveSoloStateText } from './solo-actions-catalog.js';
 
-// house-state-3d 资源服务 /api/info 里的全部 VRM（体积从几 MB 到 180MB 不等）
+// 言渊台 3D 资源服务（yanyuantai-3d-res） /api/info 里的全部 VRM（体积从几 MB 到 180MB 不等）
 export const VRM_MODEL_OPTIONS = [
     { file: 'flower_full.vrm', label: '花梨 flower（轻量 10.9MB）' },
     { file: 'yuna_full.vrm', label: 'Yuna（轻量 22.3MB）' },

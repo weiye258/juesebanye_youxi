@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 /*
- * house-state-3d 手机资源服务（纯 Node，无第三方依赖）
+ * 言渊台 3D 资源服务（纯 Node，无第三方依赖，随酒馆服务端插件 yanyuantai-3d-res 一起启动）
  * 只做三件事：静态文件 + CORS + Range（glb/vrm/vrma 大文件分段加载）+ /__health 健康检查
- * 默认端口 8752；可用环境变量 HOUSE3D_PORT 覆盖。
+ * 资源目录：命令行参数 argv[2] 或环境变量 YT3D_RES_DIR（由插件管理器传入）
+ * 端口：环境变量 YT3D_PORT，默认 8760；监听地址 YT3D_HOST，默认 0.0.0.0
  */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const ROOT = __dirname;
+const ROOT = path.resolve(String(process.argv[2] || process.env.YT3D_RES_DIR || '').trim() || '.');
 const VERSION = '1.0.0';
-const PORT = Math.max(1, Math.min(65535, parseInt(process.env.HOUSE3D_PORT || '8752', 10) || 8752));
-const HOST = process.env.HOUSE3D_HOST || '0.0.0.0';
+const DEFAULT_PORT = 8760;
+const PORT = Math.max(1, Math.min(65535, parseInt(process.env.YT3D_PORT || String(DEFAULT_PORT), 10) || DEFAULT_PORT));
+const HOST = process.env.YT3D_HOST || '0.0.0.0';
+const SERVICE_ID = 'yanyuantai-3d-res';
 
 const MIME = {
     '.html': 'text/html; charset=utf-8',
@@ -39,9 +42,10 @@ const MIME = {
 
 function listDir(rel, exts) {
     try {
-        return fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })
+        const dir = path.join(ROOT, rel);
+        return fs.readdirSync(dir, { withFileTypes: true })
             .filter(d => d.isFile() && (!exts || exts.some(e => d.name.toLowerCase().endsWith(e))))
-            .map(d => ({ name: d.name, url: '/' + rel.split(path.sep).join('/') + '/' + encodeURIComponent(d.name), size: fs.statSync(path.join(ROOT, rel, d.name)).size }))
+            .map(d => ({ name: d.name, url: '/' + rel.split(path.sep).join('/') + '/' + encodeURIComponent(d.name), size: fs.statSync(path.join(dir, d.name)).size }))
             .sort((a, b) => a.name.localeCompare(b.name));
     } catch (e) { return []; }
 }
@@ -49,9 +53,10 @@ function listDir(rel, exts) {
 function infoPayload() {
     return {
         ok: true,
-        service: 'house-state-3d-res',
+        service: SERVICE_ID,
         version: VERSION,
         port: PORT,
+        root: ROOT,
         map: { name: '理想公寓 1LDK', url: '/map/apartment/scene.glb', size: (() => { try { return fs.statSync(path.join(ROOT, 'map/apartment/scene.glb')).size; } catch (e) { return 0; } })() },
         models: listDir(path.join('models', 'vrm'), ['.vrm']),
         idle: listDir(path.join('models', 'vrm'), ['.vrma']),
@@ -152,16 +157,15 @@ function lanIps() {
 
 server.on('error', (err) => {
     if (err && err.code === 'EADDRINUSE') {
-        console.error(`\n[house-state-3d] 端口 ${PORT} 已被占用：换个端口，例如 HOUSE3D_PORT=8753 node server.js\n`);
-    } else console.error('[house-state-3d] 服务启动失败:', err && err.message || err);
+        console.error(`\n[yanyuantai-3d] 端口 ${PORT} 已被占用：换个端口，例如 YT3D_PORT=8761 node asset-server.cjs\n`);
+    } else console.error('[yanyuantai-3d] 服务启动失败:', err && err.message || err);
     process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {
-    console.log(`\n[house-state-3d] 3D 资源服务已启动 · v${VERSION}`);
+    console.log(`\n[yanyuantai-3d] 言渊台 3D 资源服务已启动 · v${VERSION}`);
     console.log(`  本机地址:   http://127.0.0.1:${PORT}`);
     console.log(`  局域网地址: ${lanIps().map(ip => `http://${ip}:${PORT}`).join('  ') || '无'}`);
     console.log(`  健康检查:   http://127.0.0.1:${PORT}/__health`);
     console.log(`  资源目录:   ${ROOT}\n`);
-    console.log('在酒馆「房屋剧本 · 3D」设置里把上面的地址填为资源服务地址，点「保存并连接」。按 Ctrl+C 停止服务。\n');
 });

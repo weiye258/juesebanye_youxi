@@ -1,5 +1,5 @@
 // 演员台（D:\ai\live2d-pet\actor-stage.html）动作 / 姿势库的可迁移目录。
-// 全部条目都保留：底姿势状态 + 头部/上身/全身叠加动作，路径相对 8752 资源服务的 models/vrm 根。
+// 全部条目都保留：底姿势状态 + 头部/上身/全身叠加动作，路径相对言渊台 3D 资源服务（8760 端口）的 models/vrm 根。
 const SW = 'actions/shapeweld/';
 const BASE = 'actions/';
 

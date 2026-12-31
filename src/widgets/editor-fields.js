@@ -141,7 +141,7 @@ export function hmSyncPeepEditorFromTextarea(body) {
 }
 
 // ── 地图台 3D / 小人设置（VRM 模型映射 + 简易/VRM 切换）──
-const HM3D_DEFAULT_RESOURCE = 'http://127.0.0.1:8752';
+const HM3D_DEFAULT_RESOURCE = 'http://127.0.0.1:8760';
 
 function hmMap3dCharacterNames(cfgObj, state) {
     const names = [];
@@ -205,9 +205,9 @@ export function hmMap3dEditorHtml(cfgText, state) {
         <label>待机动作 VRMA 文件名（资源服务 /models/vrm/ 下）
             <input type="text" data-hm3d="idleAction" value="${esc(idleAction)}" placeholder="idle_loop.vrma">
         </label>
-        <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="autoResource"${m3.autoResource !== false ? ' checked' : ''}> 自动连接「房屋剧本」3D 资源服务（推荐，开启后一般不用手动填地址）</label>
-        <label>VRM 资源服务地址（house-state-3d）
-            <input type="text" data-hm3d="resourceBase" value="${esc(resourceBase)}" placeholder="${esc(HM3D_DEFAULT_RESOURCE)}"><div class="mari-hint" style="margin-top:4px">和「房屋剧本」完全共用一套资源服务：把 <code>house-state-3d</code> 资源包（含 <code>models</code> 文件夹）放到手机存储根目录的 <code>house-state-3d</code> 文件夹，跑过 <code>install.sh</code> 后重启一次酒馆，插件会自动拉起资源服务并在这里自动找到它。需要连接另一台电脑/服务器时，把上方「自动连接」关掉或在框里直接填它的地址（如 <code>http://192.168.1.10:8752</code>）。</div>
+        <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="autoResource"${m3.autoResource !== false ? ' checked' : ''}> 自动连接言渊台 3D 资源服务（推荐，开启后一般不用手动填地址）</label>
+        <label>VRM 资源服务地址（yanyuantai-3d）
+            <input type="text" data-hm3d="resourceBase" value="${esc(resourceBase)}" placeholder="${esc(HM3D_DEFAULT_RESOURCE)}"><div class="mari-hint" style="margin-top:4px">言渊台自带的 3D 资源服务（插件 <code>yanyuantai-3d-res</code>，端口 8760），不依赖其它插件：把资源包（含 <code>models</code> 文件夹）放到手机存储根目录的 <code>yanyuantai-3d</code> 文件夹（旧名 <code>house-state-3d</code> 也能识别），跑过 <code>install.sh</code> 后重启一次酒馆，插件会自动拉起资源服务并在这里自动找到它。需要连接另一台电脑/服务器时，把上方「自动连接」关掉或在框里直接填它的地址（如 <code>http://192.168.1.10:8760</code>）。</div>
         </label>
         <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="mainAvatars"${mainAvatars ? ' checked' : ''}> 给主主持人名下角色配 3D 小人</label>
         <label class="mari-wg-ed-check"><input type="checkbox" data-hm3d="supportAvatars"${supportAvatars ? ' checked' : ''}> 副主持人名下角色也配 3D 小人（配角阵营角色上台；偷看中的旁观者仍不上台）</label>
@@ -276,7 +276,7 @@ export function hmReadMap3dFields(body) {
     return {
         enabled: mode !== '2d',
         avatarMode: mode === '3d-simple' ? 'simple' : 'vrm',
-        resourceBase: val('resourceBase') || HM3D_DEFAULT_RESOURCE,
+        resourceBase: (() => { const v = val('resourceBase'); return (!v || v === 'http://127.0.0.1:8752') ? HM3D_DEFAULT_RESOURCE : v; })(),
         autoResource: (() => { const el = box.querySelector('[data-hm3d="autoResource"]'); return el ? !!el.checked : true; })(),
         models,
         defaultModel: val('defaultModel'),

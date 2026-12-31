@@ -663,7 +663,7 @@ export function openStageStudio(hostEl, opts = {}) {
             } else if (waited >= 30000) {
                 clearInterval(studio.waitCtrlTimer); studio.waitCtrlTimer = 0;
                 const topEl = studio.rootEl && studio.rootEl.querySelector('[data-ss-hudtop]');
-                if (topEl) topEl.textContent = '3D 场景加载超时，请确认 8752 资源服务在线后点「重载 VRM」再试';
+                if (topEl) topEl.textContent = '3D 场景加载超时，请确认言渊台 3D 资源服务（8760 端口）在线后点「重载 VRM」再试';
             }
         }, 300);
     }

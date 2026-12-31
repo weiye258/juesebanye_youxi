@@ -70,12 +70,12 @@ export const DEFAULT_HUD_HOME_MAP = {
         includePeeps: true,
     },
     // 3D 地图台：同一份 rooms/doors 配置用 Three.js 程序化生成剖面户型；
-    // 角色可选简易积木小人或 house-state-3d 资源服务里的 VRM 小人；主/副主持人名下角色可分别选择是否配小人。
+    // 角色可选简易积木小人或言渊台 3D 资源服务（自带 server 插件 yanyuantai-3d-res）里的 VRM 小人；主/副主持人名下角色可分别选择是否配小人。
     map3d: {
         enabled: true,            // false = 用回原 2D SVG 户型图
         avatarMode: 'vrm',        // simple = 代码积木小人；vrm = 现成 VRM + VRMA 待机动作
-        resourceBase: 'http://127.0.0.1:8752',
-        autoResource: true,      // 默认开启：自动连接房屋剧本的 house-state-3d 资源服务；手动填了非默认地址时以手填为准
+        resourceBase: 'http://127.0.0.1:8760',
+        autoResource: true,      // 默认开启：自动连接言渊台 3D 资源服务（随酒馆启动）；手动填了非默认地址时以手填为准
         models: {},               // 角色名 → VRM 文件名；留空 = 自动按顺序分配不同模型
         defaultModel: '',         // 未指定角色统一使用的模型；留空 = 自动分配
         idleAction: 'idle_loop.vrma',
