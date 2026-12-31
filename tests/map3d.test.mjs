@@ -147,6 +147,19 @@ test('3D 视角：跟随上下文只展示当前房/主要角色所在房（默�
     assert.ok(view.narration.length > 0);
 });
 
+test('3D 视角：未知地点且暂无登场角色时也只显示一间默认房，不摊开整套户型', () => {
+    const state = makeState();
+    state.active = { location: '未知地点', gameTime: { hour: 8, minute: 0 } };
+    state.hud = { chars: [], widgets: state.hud.widgets };
+    state.turnMoves = [];
+    const cfg = resolveHudHomeMapConfig(state, {}, state.hud.widgets[0]);
+    const view = resolveMap3dView(state, cfg);
+    assert.equal(view.displayRooms.length, 1, '空上下文只留一间房预览');
+    assert.equal(view.visibleIds.size, 1);
+    assert.ok(view.visibleIds.has('entry'), '默认取玄关作预览');
+    assert.equal(view.scopeNote, `上下文 1/${cfg.rooms.length} 间`);
+});
+
 test('3D 视角：玩家位置以角色档案为准，不因 active.location 陈旧被钉在旧房间', () => {
     const state = makeState();
     state.active.location = '客厅';

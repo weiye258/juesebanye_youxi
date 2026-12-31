@@ -147,10 +147,15 @@ export function resolveVisibleRoomIds(state, cfg, opts = {}) {
             for (const r of rooms) if (!visibleIds.has(r.id) && visibleIds.size < maxRooms && mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
         }
     }
-    // 没开局 / 空上下文时仍给出整张预览，避免地图空白
-    if (!visibleIds.size) for (const r of rooms) visibleIds.add(r.id);
+    // 没开局 / 空上下文（未知地点、暂无登场角色）时也只给一间默认房预览，不再把整套房子全部摊开
+    const fallbackRoom = ['entry', 'living', 'hall'].map(sc => rooms.find(r => String(r.scene || '') === sc)).find(Boolean) || rooms[0];
+    if (!visibleIds.size) {
+        if (fallbackRoom) visibleIds.add(fallbackRoom.id);
+    }
     for (const id of Array.from(visibleIds)) if (!rooms.some(r => r.id === id)) visibleIds.delete(id);
-    if (!visibleIds.size) for (const r of rooms) visibleIds.add(r.id);
+    if (!visibleIds.size) {
+        if (fallbackRoom) visibleIds.add(fallbackRoom.id);
+    }
     return visibleIds;
 }
 
