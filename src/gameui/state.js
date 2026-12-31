@@ -1,5 +1,7 @@
 // 全屏游戏界面（gameui）共享运行态对象（P3 拆分：把 createGameUI 闭包里的可变状态集中到 gs）
 // 主闭包与子模块（hud-view / playback / modals）共用同一个 gs 对象读写。
+import { isWidgetHidden } from '../domains/widget-tree.js';
+
 export function createGameState(handlers) {
     const getSettings = () => (handlers.getSettings ? handlers.getSettings() : {}) || {};
     const getState = () => (handlers.getState ? handlers.getState() : null);
@@ -14,7 +16,8 @@ export function createGameState(handlers) {
     }
     function visibleWidgets(state) {
         const hidden = hiddenSet(state);
-        return (((state && state.hud && state.hud.widgets) || [])).filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hidden.has(String(w.id)));
+        const all = ((state && state.hud && state.hud.widgets) || []);
+        return all.filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !isWidgetHidden(all, w, hidden));
     }
     const R = {
         renderWidget: handlers.renderWidget,

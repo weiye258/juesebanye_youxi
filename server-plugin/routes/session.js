@@ -5,6 +5,7 @@ const { getState, logEvent, guard } = require('./kit');
 const { publicSummary } = require('./summary');
 const stateUtil = require('../engine/state');
 const hud = require('../engine/hud');
+const widgetTree = require('../engine/widget-tree');
 const rulesets = require('../engine/rulesets');
 const world = require('../engine/world');
 const scheduleEngine = require('../engine/schedule');
@@ -107,7 +108,9 @@ function registerSessionRoutes(router) {
         const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
         if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
         const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
-        const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        let next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        // 父子归属校验：清掉指向不存在 / 自指 / 成环的 parentId；旧事件规则只有 mapWidgetId 时自动补归属
+        next = widgetTree.normalizeWidgetParents(next);
         // 旧页面缓存可能带着很久以前的控件列表回来保存（host_director 还是初始的空配置）。
         // 如果它提交的主持人配置是「全空 + 关掉主持控制」而服务端已有有效配置，保留服务端配置，避免旧缓存把主/副主持覆盖没。
         const oldHost = before.find(w => w && w.type === 'host_director');

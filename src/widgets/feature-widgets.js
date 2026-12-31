@@ -1,6 +1,7 @@
 // 功能型控件（秘语 Hub / NTR 模拟）的存在性判断：控件在 state.hud.widgets 里且未被隐藏时，对应引擎才工作。
 import { rt } from '../state/store.js';
 import { getFeatureController } from '../core/features.js';
+import { isWidgetHidden } from '../domains/widget-tree.js';
 
 /** 功能 id → 控件类型 */
 export const FEATURE_WIDGET_TYPES = { hub: 'hub', 'ntr-sim': 'ntr_sim' };
@@ -22,7 +23,7 @@ export function isFeatureWidgetActive(featureId, state = (rt && rt.state)) {
     const type = FEATURE_WIDGET_TYPES[String(featureId || '')];
     if (!type || !state || !state.hud || !Array.isArray(state.hud.widgets)) return false;
     const hidden = hiddenWidgetIds(state.chatId || 'global');
-    return state.hud.widgets.some(w => w && w.type === type && !hidden.has(String(w.id)));
+    return state.hud.widgets.some(w => w && w.type === type && !isWidgetHidden(state.hud.widgets, w, hidden));
 }
 
 /** 按当前状态 + 总开关，把各功能 controller 的 hostEnabled 同步为“控件存在且未隐藏” */

@@ -6,6 +6,7 @@ const hud = require('./hud');
 const perception = require('./perception');
 const ruleEngine = require('./ruleEngine');
 const presets = require('./prompt-presets');
+const widgetTree = require('./widget-tree');
 
 // 所有大段提示词都从 prompt-presets.js 读取（默认中文；设置页可改、可落盘、立即生效）。
 const P = (key) => presets.get(key);
@@ -253,7 +254,8 @@ function hudWidgetsForHost(state) {
     if (!info) return widgets;
     return widgets.filter(w => {
         if (!w || w.type === 'host_director') return false;
-        const owner = String(w.owner || '').trim();
+        // 子控件自己没填归属时跟随最近父控件的归属主持人
+        const owner = widgetTree.effectiveWidgetOwner(widgets, w);
         if (!owner) return !info.isSupport;
         const isSup = ownerIsSupport(owner, info.cfg);
         return info.isSupport ? isSup : !isSup;

@@ -398,14 +398,14 @@ function rulesFields(w, ctx) {
             ? (maps.length
                 ? `<div class="mari-wg-ed-grid"><label>作用地图（可选；主持模式只执行 narrate / set_widget，地图动作仅切回扮演模式时生效）
                             <select data-wg-field="mapWidgetId">
-                                <option value="" ${!pickedMapId ? 'selected' : ''}>不绑定（主持模式可留空）</option>
+                                <option value="" ${!pickedMapId ? 'selected' : ''}>不显式绑定（优先跟随所属父控件里的地图；主持模式可留空）</option>
                                 ${maps.map(m => `<option value="${esc(m.id)}" ${pickedMapId === String(m.id) ? 'selected' : ''}>${esc((m.icon || '🏠') + ' ' + (m.label || m.id))}（${esc(m.id)}）</option>`).join('')}
                             </select></label></div>`
                 : `<div class="mari-hint">当前是主持模式：只有一个主持人模型，事件规则只执行 <b>narrate</b>（把事件提示塞进主持人下一轮）和 <b>set_widget</b>；不需要家庭户型图，地图移动 / 门缝窥视 / 角色主动回复只在扮演模式执行。</div>`)
             : (maps.length
                 ? `<div class="mari-wg-ed-grid"><label>作用地图（角色移动 / 门缝窥视依赖它；只能选当前会话已有的家庭户型图）
                             <select data-wg-field="mapWidgetId">
-                                <option value="" ${!pickedMapId ? 'selected' : ''}>自动（当前会话第一张家庭户型图）</option>
+                                <option value="" ${!pickedMapId ? 'selected' : ''}>自动（所属父控件里的家庭户型图 → 当前会话第一张家庭户型图）</option>
                                 ${maps.map(m => `<option value="${esc(m.id)}" ${pickedMapId === String(m.id) ? 'selected' : ''}>${esc((m.icon || '🏠') + ' ' + (m.label || m.id))}（${esc(m.id)}）</option>`).join('')}
                             </select></label></div>`
                 : `<div class="mari-hint" style="color:#ff9a9a">当前会话没有 HUD 家庭户型图控件：事件规则的移动 / 门缝窥视动作无法生效，也无法保存。请先添加「🏠 家庭户型图」控件。</div>`);

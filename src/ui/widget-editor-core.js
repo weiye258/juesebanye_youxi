@@ -17,7 +17,7 @@ export function createWidgetEditorCore(deps) {
     } = deps;
 
     function blankWidget(type = 'stat_block') {
-        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [] };
+        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [], parentId: '', aggregateChildren: true };
         Object.assign(w, widgetTypeDefaults(type, { state: getLastState(), settings }));
         const def = getWidgetType(type);
         if (def && def.custom) {
@@ -226,6 +226,9 @@ export function createWidgetEditorCore(deps) {
             const prevPos = fieldVal('position');
             const prevAccent = fieldVal('accent');
             const prevPrompt = fieldVal('prompt');
+            const prevParent = fieldVal('parentId');
+            const prevAggEl = body.querySelector('[data-wg-field="aggregateChildren"]');
+            const prevAgg = prevAggEl ? !!prevAggEl.checked : true;
             const prevType = wes.editorEl.dataset.wtype || 'stat_block';
             const prevBlank = blankWidget(prevType);
             const nextType = sel.value;
@@ -236,6 +239,8 @@ export function createWidgetEditorCore(deps) {
             if (prevPos && prevPos !== prevBlank.position) draft.position = prevPos;
             if (prevAccent && prevAccent !== prevBlank.accent) draft.accent = prevAccent;
             if (prevPrompt && prevPrompt !== prevBlank.prompt) draft.prompt = prevPrompt;
+            draft.parentId = prevParent;
+            draft.aggregateChildren = prevAgg;
             // 只有旧类型本身支持阈值触发时才沿用旧表单里的触发行，否则保留新类型的默认示例触发
             if (isThresholdWidgetType(prevType)) {
                 draft.mapTriggers = readMapTriggerRows(body);
@@ -311,7 +316,7 @@ export function createWidgetEditorCore(deps) {
         const scope = wes.editorEl && wes.editorEl.dataset.scope === 'preset' ? 'preset' : 'chat';
         if (!id) return;
         if (scope === 'preset') {
-            const next = presetWidgetList().filter(w => w.id !== id);
+            const next = presetWidgetList().filter(w => w.id !== id).map(w => (String(w.parentId || '') === id ? Object.assign({}, w, { parentId: '' }) : w));
             closeWidgetEditor();
             try {
                 if (handlers.savePresetWidgets) await handlers.savePresetWidgets(next);
@@ -322,11 +327,13 @@ export function createWidgetEditorCore(deps) {
         if (!getLastState()) return;
         const all = (getLastState().hud && getLastState().hud.widgets) || [];
         const removed = all.find(w => w.id === id);
-        const next = all.filter(w => w.id !== id);
+        let next = all.filter(w => w.id !== id);
         if (removed && removed.type === 'homemap' && next.some(w => w && w.type === 'rules') && (!getLastState() || getLastState().mode !== 'game')) {
             showToast('扮演模式的事件规则依赖家庭户型图，请先删除事件规则控件再删户型图（或切到主持模式后删除）');
             return;
         }
+        // 删除父控件时保留子控件，只把它们的归属清空变回独立控件（不误删配置）
+        next = next.map(w => (w && String(w.parentId || '') === id ? Object.assign({}, w, { parentId: '' }) : w));
         closeWidgetEditor();
         try {
             if (handlers.saveWidgets) await handlers.saveWidgets(next);

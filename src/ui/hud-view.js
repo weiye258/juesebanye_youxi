@@ -6,6 +6,7 @@ import { clamp100, fmtTimer } from '../widgets/render-body.js';
 import { ruleWidgetStatus, ruleEventRows } from '../rules.js';
 import { scheduleSnapshot } from '../schedule.js';
 import { deltaFor, fmtDelta, recentDeltas } from '../widgets/delta.js';
+import { isWidgetHidden } from '../domains/widget-tree.js';
 
 function clockOf(ts) {
     const d = new Date(Number(ts) || 0);
@@ -33,7 +34,7 @@ export function renderHud(state, events) {
     ).join('');
     let __hidden = new Set();
     if (state && state.chatId) { try { JSON.parse(localStorage.getItem(`mari.hiddenWidgets.${state.chatId}`) || '[]').forEach(id => __hidden.add(String(id))); } catch (_) { /* ignore */ } }
-    const widgets = ((state.hud && state.hud.widgets) || []).filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && !__hidden.has(String(w.id))).map(w => {
+    const widgets = ((state.hud && state.hud.widgets) || []).filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && !isWidgetHidden(state.hud.widgets, w, __hidden)).map(w => {
         let summary = '';
         if (w.type === 'stat_block') summary = (w.stats || []).map(s => `${s.name} ${s.value}`).join(' / ');
         else if (w.type === 'list') summary = (w.items || []).join(' / ') || '（空）';

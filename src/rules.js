@@ -4,6 +4,7 @@
 import { readScheduleField } from './schedule.js';
 import { widgetKindOf } from './widgets/definitions.js';
 import { getWidgetType } from './widgets/registry.js';
+import { resolveHostWidget } from './domains/widget-tree.js';
 
 export const DEFAULT_RULE_CONFIG = {
     version: 1,
@@ -205,7 +206,10 @@ export function ruleWidgetStatus(state, widget) {
     const allWidgets = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
     const mapWidgets = allWidgets.filter(x => x && String(x.type || '').toLowerCase() === 'homemap');
     const pickedMapId = String(w.mapWidgetId != null ? w.mapWidgetId : ((w.config && w.config.mapWidgetId) || '')).trim();
-    const activeMap = pickedMapId ? (mapWidgets.find(x => String(x.id) === pickedMapId) || null) : (mapWidgets[0] || null);
+    const parentMap = resolveHostWidget(allWidgets, w, ['homemap']);
+    const activeMap = pickedMapId
+        ? (mapWidgets.find(x => String(x.id) === pickedMapId) || null)
+        : (parentMap || mapWidgets[0] || null);
     const rules = (cfg.rules || []).filter(r => r && typeof r === 'object' && r.enabled !== false && r.when).map((rule, i) => {
         const id = String(rule.id || `rule_${i + 1}`);
         const isGame = !!(state && state.mode === 'game');

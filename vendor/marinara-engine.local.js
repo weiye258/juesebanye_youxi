@@ -879,6 +879,7 @@ __def("engine/hud.js", function (module, exports, require, __dirname, Buffer) {
 
 const scheduleEngine = require('./schedule');
 const ntr = require('./ntr');
+const widgetTree = require('./widget-tree');
 
 const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
@@ -898,6 +899,7 @@ const CUSTOM_RESERVED_KEYS = new Set([
     'value', 'max', 'startingValue', 'dangerBelow', 'milestones', 'count', 'stats',
     'items', 'seconds', 'running', 'slots', 'categories', 'contents', 'valueHints',
     'prompt', 'boundChar', 'thresholds', 'sendTriggers', 'mapTriggers', 'owner',
+    'parentId', 'aggregateChildren',
     'homeMapConfig', 'ruleConfig', 'mapWidgetId', 'scheduleConfig', 'scheduleRuntime',
     'actorA', 'actorB', 'pose', 'poseLabel',
 ]);
@@ -983,8 +985,12 @@ function normalizeWidget(raw, idx = 0) {
         prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
         // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
         boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
-        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持）
+        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持，父控件有归属时子控件跟随父控件）
         owner: String(raw.owner != null ? raw.owner : (cfg.owner != null ? cfg.owner : '')).slice(0, 60),
+        // 所属父控件（子控件仍独立渲染/独立定位，只表示归属；父控件隐藏时子控件一起隐藏）
+        parentId: String(pick('parentId') != null ? pick('parentId') : '').trim().slice(0, 60),
+        // 作为父控件时：提示词是否把子控件提示词一起汇总到自己名下（可关）
+        aggregateChildren: (pick('aggregateChildren') !== undefined && pick('aggregateChildren') !== null ? pick('aggregateChildren') : true) !== false,
         // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
         thresholds: [],
     };
@@ -1029,7 +1035,7 @@ function normalizeWidget(raw, idx = 0) {
         if (hm && typeof hm === 'object') {
             try { hm = JSON.stringify(hm); } catch (_) { hm = ''; }
         }
-        w.homeMapConfig = String(hm || '').slice(0, 30000);
+        w.homeMapConfig = String(hm || '').slice(0, 500000);
     }
     if (type === 'rules') {
         let rc = pick('ruleConfig');
@@ -1145,9 +1151,10 @@ function widgetBrief(w) {
 }
 
 function widgetPromptLines(state) {
-    const widgets = (state.hud.widgets || []);
+    const widgets = (state.hud.widgets || []).filter(Boolean);
     if (!widgets.length) return [];
-    const lines = widgets.map(w => {
+    // 单个控件的提示词行（返回 null = 不发给模型，例如事件规则）
+    const lineOf = w => {
         if (!w) return null;
         const kind = widgetKind(w.type);
         if (kind === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
@@ -1200,7 +1207,47 @@ function widgetPromptLines(state) {
         if (customPrompt) desc += ` | 提示词：${customPrompt}`;
         if (w.custom && w.promptLine) desc += ` | 控件摘要：${String(w.promptLine).slice(0, 1000)}`;
         return desc;
-    }).filter(Boolean);
+    };
+
+    // 父子归属：父控件（aggregateChildren !== false）把子控件提示词缩进汇总在自己下面；
+    // 关掉汇总的子控件按顶级独立输出。子控件仍保留自己的 [id] 行，模型照常能更新它。
+    const byId = new Map();
+    for (const w of widgets) if (w && w.id != null && !byId.has(String(w.id))) byId.set(String(w.id), w);
+    const childrenMap = new Map();
+    const roots = [];
+    for (const w of widgets) {
+        if (!w || w.id == null) continue;
+        const p = widgetTree.widgetParentId(w);
+        if (p && p !== String(w.id) && byId.has(p)) {
+            if (!childrenMap.has(p)) childrenMap.set(p, []);
+            childrenMap.get(p).push(w);
+        } else roots.push(w);
+    }
+    const lines = [];
+    const emitted = new Set();
+    const emit = (w, depth, ownerRoot) => {
+        const id = String(w.id);
+        if (emitted.has(id)) return;
+        emitted.add(id);
+        const own = lineOf(w);
+        if (own) {
+            if (depth > 0 && ownerRoot) {
+                lines.push('  '.repeat(depth) + own + `（归属父控件：[${ownerRoot.id}] ${widgetTree.widgetLabel(ownerRoot)}）`);
+            } else {
+                lines.push(own);
+            }
+        }
+        const kids = (childrenMap.get(id) || []).filter(c => c && c.enabled !== false);
+        if (w.aggregateChildren === false) {
+            for (const c of kids) emit(c, 0, null);
+        } else {
+            const childDepth = own ? depth + 1 : depth;
+            const childOwner = own ? (ownerRoot || w) : ownerRoot;
+            for (const c of kids) emit(c, childDepth, childOwner);
+        }
+    };
+    for (const r of roots) emit(r, 0, null);
+    for (const w of widgets) if (w && w.id != null) emit(w, 0, null);
     return lines;
 }
 
@@ -3913,6 +3960,7 @@ const hud = require('./hud');
 const perception = require('./perception');
 const ruleEngine = require('./ruleEngine');
 const presets = require('./prompt-presets');
+const widgetTree = require('./widget-tree');
 
 // 所有大段提示词都从 prompt-presets.js 读取（默认中文；设置页可改、可落盘、立即生效）。
 const P = (key) => presets.get(key);
@@ -4160,7 +4208,8 @@ function hudWidgetsForHost(state) {
     if (!info) return widgets;
     return widgets.filter(w => {
         if (!w || w.type === 'host_director') return false;
-        const owner = String(w.owner || '').trim();
+        // 子控件自己没填归属时跟随最近父控件的归属主持人
+        const owner = widgetTree.effectiveWidgetOwner(widgets, w);
         if (!owner) return !info.isSupport;
         const isSup = ownerIsSupport(owner, info.cfg);
         return info.isSupport ? isSup : !isSup;
@@ -4654,6 +4703,7 @@ const perception = require('./perception');
 const hud = require('./hud');
 const scheduleEngine = require('./schedule');
 const { widgetKind } = require('./widgetRegistry');
+const widgetTree = require('./widget-tree');
 
 const norm = v => String(v == null ? '' : v).trim().toLowerCase();
 const finiteNum = v => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -4672,14 +4722,17 @@ function readStateRuleConfig(state) {
 }
 
 // 事件规则作用地图：只认当前会话里真实存在的 HUD 家庭户型图控件；
-// rules 控件上的 mapWidgetId 指定用哪一张，留空时自动用第一张。没有户型图控件就返回空字符串（绝不偷偷用内置默认户型）。
+// 优先级：rules 控件上显式 mapWidgetId → 所属父控件链上最近的家庭户型图（parentId）→ 当前会话第一张。
+// 没有户型图控件就返回 null（绝不偷偷用内置默认户型）。
 function readRulesMapConfig(state, fallbackRaw) {
     const list = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
     const rulesW = readRulesWidget(state);
     if (!rulesW) return null;
     const maps = list.filter(x => x && String(x.type || '').toLowerCase() === 'homemap');
     if (!maps.length) return null;
-    const pickId = String(rulesW.mapWidgetId != null ? rulesW.mapWidgetId : ((rulesW.config && rulesW.config.mapWidgetId) || '')).trim();
+    const parentMap = widgetTree.resolveHostWidget(list, rulesW, ['homemap']);
+    const pickId = String(rulesW.mapWidgetId != null ? rulesW.mapWidgetId : ((rulesW.config && rulesW.config.mapWidgetId) || '')).trim()
+        || String((parentMap && parentMap.id) || '').trim();
     const mapW = pickId ? maps.find(x => String(x.id) === pickId) : maps[0];
     if (!mapW) return null;
     let raw = mapW.homeMapConfig != null ? mapW.homeMapConfig : (mapW.config && mapW.config.homeMapConfig);
@@ -8239,6 +8292,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const storage = require('./storage');
 const migrations = require('./migrations');
+const widgetTree = require('./widget-tree');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const MAX_LOG = 300;
@@ -8411,6 +8465,13 @@ function loadState(chatId) {
         try {
             if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
         } catch (_) { /* ignore */ }
+        // 控件父子归属：清掉指向不存在 / 成环的 parentId；旧事件规则只有 mapWidgetId 时补上 parentId 便于树形展示
+        if (!Array.isArray(merged.hud.widgets)) merged.hud.widgets = [];
+        const fixedWidgets = widgetTree.normalizeWidgetParents(merged.hud.widgets);
+        if (fixedWidgets.some((w, i) => w !== merged.hud.widgets[i])) {
+            merged.hud.widgets = fixedWidgets;
+            mig.changed = true;
+        }
         merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
         if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
@@ -10542,6 +10603,183 @@ module.exports = {
 };
 });
 
+__def("engine/widget-tree.js", function (module, exports, require, __dirname, Buffer) {
+'use strict';
+
+// HUD 控件父子归属（与扩展 src/domains/widget-tree.js 同逻辑，CommonJS 版）：
+// parentId 只表示「所属父控件」；业务逻辑用 resolveHostWidget 沿父链找最近的合适祖先。
+
+function widgetParentId(w) {
+    return String((w && w.parentId) || '').trim();
+}
+
+function widgetLabel(w) {
+    return String((w && (w.label || w.id)) || '').trim();
+}
+
+function mapWidgets(widgets) {
+    const byId = new Map();
+    for (const w of (Array.isArray(widgets) ? widgets : [])) {
+        if (w && w.id != null) {
+            const id = String(w.id);
+            if (id && !byId.has(id)) byId.set(id, w);
+        }
+    }
+    return byId;
+}
+
+function normalizeWidgetParents(widgets) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const byId = mapWidgets(list);
+    const parentOf = new Map();
+    for (const w of list) {
+        if (!w || w.id == null) continue;
+        const id = String(w.id);
+        let p = widgetParentId(w);
+        if (p && (!byId.has(p) || p === id)) p = '';
+        if (!p && String(w.type || '').toLowerCase() === 'rules') {
+            const mapId = String(w.mapWidgetId != null ? w.mapWidgetId : ((w.config && w.config.mapWidgetId) || '')).trim();
+            if (mapId && mapId !== id && byId.has(mapId)) p = mapId;
+        }
+        parentOf.set(id, p);
+    }
+    for (const id of parentOf.keys()) {
+        const seen = new Set([id]);
+        let cur = parentOf.get(id);
+        while (cur) {
+            if (seen.has(cur)) { parentOf.set(id, ''); break; }
+            seen.add(cur);
+            if (!parentOf.has(cur)) break;
+            cur = parentOf.get(cur);
+        }
+    }
+    return list.map(w => {
+        if (!w || w.id == null) return w;
+        const id = String(w.id);
+        const p = parentOf.get(id) || '';
+        const orig = widgetParentId(w);
+        if (p === orig) return w;
+        const copy = Object.assign({}, w);
+        if (p) copy.parentId = p;
+        else delete copy.parentId;
+        return copy;
+    });
+}
+
+function childrenOf(widgets, id) {
+    const target = String(id == null ? '' : id);
+    if (!target) return [];
+    return (Array.isArray(widgets) ? widgets : []).filter(w => w && String(w.id) !== target && widgetParentId(w) === target);
+}
+
+function parentWidgetOf(widgets, wOrId) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const byId = mapWidgets(list);
+    const w = (wOrId && typeof wOrId === 'object') ? wOrId : byId.get(String(wOrId == null ? '' : wOrId));
+    const p = widgetParentId(w);
+    return p ? (byId.get(p) || null) : null;
+}
+
+function ancestorsOf(widgets, wOrId) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const byId = mapWidgets(list);
+    const w = (wOrId && typeof wOrId === 'object') ? wOrId : byId.get(String(wOrId == null ? '' : wOrId));
+    const out = [];
+    const seen = new Set();
+    if (w && w.id != null) seen.add(String(w.id));
+    let cur = w ? byId.get(widgetParentId(w)) : null;
+    while (cur && cur.id != null && !seen.has(String(cur.id))) {
+        out.push(cur);
+        seen.add(String(cur.id));
+        cur = byId.get(widgetParentId(cur));
+    }
+    return out;
+}
+
+function descendantsOf(widgets, id) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const out = [];
+    const seen = new Set([String(id == null ? '' : id)]);
+    const walk = pid => {
+        for (const c of childrenOf(list, pid)) {
+            const cid = String(c.id);
+            if (seen.has(cid)) continue;
+            seen.add(cid);
+            out.push(c);
+            walk(cid);
+        }
+    };
+    walk(String(id == null ? '' : id));
+    return out;
+}
+
+function resolveHostWidget(widgets, wOrId, types) {
+    const want = new Set((Array.isArray(types) ? types : [types]).map(t => String(t || '').toLowerCase()).filter(Boolean));
+    if (!want.size) return null;
+    for (const a of ancestorsOf(widgets, wOrId)) {
+        if (want.has(String(a.type || '').toLowerCase())) return a;
+    }
+    return null;
+}
+
+function effectiveWidgetOwner(widgets, w) {
+    const own = String((w && w.owner) || '').trim();
+    if (own) return own;
+    for (const a of ancestorsOf(widgets, w)) {
+        const o = String((a && a.owner) || '').trim();
+        if (o) return o;
+    }
+    return '';
+}
+
+function isWidgetHidden(widgets, wOrId, hiddenSet) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const byId = mapWidgets(list);
+    const w = (wOrId && typeof wOrId === 'object') ? wOrId : byId.get(String(wOrId == null ? '' : wOrId));
+    if (!w) return false;
+    const hidden = id => !!(hiddenSet && typeof hiddenSet.has === 'function' && hiddenSet.has(String(id)));
+    if (hidden(w.id)) return true;
+    for (const a of ancestorsOf(list, w)) {
+        if (hidden(a.id) || a.enabled === false) return true;
+    }
+    return false;
+}
+
+function orderWidgetsTree(widgets) {
+    const list = (Array.isArray(widgets) ? widgets : []).filter(w => w && w.id != null);
+    const byId = mapWidgets(list);
+    const childrenMap = new Map();
+    const roots = [];
+    for (const w of list) {
+        const p = widgetParentId(w);
+        if (p && p !== String(w.id) && byId.has(p)) {
+            if (!childrenMap.has(p)) childrenMap.set(p, []);
+            childrenMap.get(p).push(w);
+        } else {
+            roots.push(w);
+        }
+    }
+    const out = [];
+    const seen = new Set();
+    const walk = (w, depth, parent) => {
+        const id = String(w.id);
+        if (seen.has(id)) return;
+        seen.add(id);
+        out.push({ widget: w, depth, parent: parent || null });
+        for (const c of (childrenMap.get(id) || [])) walk(c, depth + 1, w);
+    };
+    for (const r of roots) walk(r, 0, null);
+    for (const w of list) walk(w, 0, null);
+    return out;
+}
+
+module.exports = {
+    widgetParentId, widgetLabel, normalizeWidgetParents,
+    childrenOf, parentWidgetOf, ancestorsOf, descendantsOf,
+    resolveHostWidget, effectiveWidgetOwner, isWidgetHidden, orderWidgetsTree,
+};
+});
+
 __def("engine/widgetRegistry.js", function (module, exports, require, __dirname, Buffer) {
 'use strict';
 
@@ -11621,6 +11859,7 @@ const { getState, logEvent, guard } = require('./kit');
 const { publicSummary } = require('./summary');
 const stateUtil = require('../engine/state');
 const hud = require('../engine/hud');
+const widgetTree = require('../engine/widget-tree');
 const rulesets = require('../engine/rulesets');
 const world = require('../engine/world');
 const scheduleEngine = require('../engine/schedule');
@@ -11723,7 +11962,9 @@ function registerSessionRoutes(router) {
         const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
         if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
         const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
-        const next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        let next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
+        // 父子归属校验：清掉指向不存在 / 自指 / 成环的 parentId；旧事件规则只有 mapWidgetId 时自动补归属
+        next = widgetTree.normalizeWidgetParents(next);
         // 旧页面缓存可能带着很久以前的控件列表回来保存（host_director 还是初始的空配置）。
         // 如果它提交的主持人配置是「全空 + 关掉主持控制」而服务端已有有效配置，保留服务端配置，避免旧缓存把主/副主持覆盖没。
         const oldHost = before.find(w => w && w.type === 'host_director');

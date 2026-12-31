@@ -15,6 +15,7 @@ import { fmtTimer } from '../widgets/render-body.js';
 import { pairPoseOptionsHtml } from '../widgets/editor-fields.js';
 import { renderWidget, renderMap, renderCharCards, renderQuestCard, renderClocks } from './widgets-view.js';
 import { syncFeatureWidgets } from '../widgets/feature-widgets.js';
+import { isWidgetHidden } from '../domains/widget-tree.js';
 
 export function createHudLayer(deps) {
     const { settings, handlers, hudRoot, hudEls, hiddenWidgets, blankWidget, newWidgetId, loadCollapsed, loadHiddenWidgets, showToast, getLastState } = deps;
@@ -261,6 +262,9 @@ export function createHudLayer(deps) {
         syncFeatureWidgets(settings.enabled, state);
         if (!show) return;
         loadHiddenWidgets(state.chatId);
+        const allWidgets = (state.hud && state.hud.widgets) || [];
+        // 隐藏按父子归属联动：父控件被隐藏 / 禁用时，子控件一起隐藏（子控件自己的勾选状态不变）
+        const hiddenOf = w => isWidgetHidden(allWidgets, w, hiddenWidgets);
         const cid = state.chatId || 'global';
         const a = state.active || {};
         const t = a.gameTime || {};
@@ -283,7 +287,7 @@ export function createHudLayer(deps) {
         const mapsInGameOnly = settings.gameScreen !== false && (state.mode === 'game' || state.mode === 'roleplay');
         // 节点地图控件（type=nodemap）
         const nodeW = nodemapWidget(state);
-        const showMap = !mapsInGameOnly && (nodeW ? !hiddenWidgets.has(String(nodeW.id)) : settings.hudNodeMap !== false);
+        const showMap = !mapsInGameOnly && (nodeW ? !hiddenOf(nodeW) : settings.hudNodeMap !== false);
         hudEls.map.style.display = showMap ? '' : 'none';
         hudEls.map.innerHTML = showMap ? renderMap(a.map) : '';
         if (showMap) {
@@ -296,7 +300,7 @@ export function createHudLayer(deps) {
         // 家庭户型图控件（type=homemap）
         if (hudEls.homemap) {
             const homeW = homemapWidget(state);
-            const showHome = !mapsInGameOnly && (homeW ? !hiddenWidgets.has(String(homeW.id)) : settings.hudHomeMap !== false);
+            const showHome = !mapsInGameOnly && (homeW ? !hiddenOf(homeW) : settings.hudHomeMap !== false);
             hudEls.homemap.style.display = showHome ? '' : 'none';
             hudEls.homemap.innerHTML = showHome ? renderHudHomeMap(state, settings, homeW) : '';
             if (showHome) {
@@ -314,13 +318,12 @@ export function createHudLayer(deps) {
         // 简易双人姿势舞台（type=pairstage；「双人物理模拟」即使还没有写入控件也自动显示；全屏游戏界面打开时归全屏地图区）
         if (hudEls.pairstage) {
             const pairBase = pairstageWidget(state);
-            const showPair = !!(pairBase && !hiddenWidgets.has(String(pairBase.id)));
+            const showPair = !!(pairBase && !hiddenOf(pairBase));
             if (showPair) renderHudPairStage(state, pairBase);
             else { hudEls.pairstage.style.display = 'none'; }
         }
-        const allWidgets = (state.hud && state.hud.widgets) || [];
         loadCollapsed(state.chatId);
-        const widgets = allWidgets.filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hiddenWidgets.has(String(w.id)));
+        const widgets = allWidgets.filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hiddenOf(w));
         const left = widgets.filter(w => w.position !== 'hud_right');
         const right = widgets.filter(w => w.position === 'hud_right');
         hudEls.bl.innerHTML = left.map(w => renderWidget(w, state)).join('') + renderClocks(state);

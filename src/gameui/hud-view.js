@@ -11,6 +11,7 @@ import { scheduleSnapshot } from '../schedule.js';
 import { makeDraggable } from '../draggable.js';
 import { clamp100, fmtTimer, periodLabel } from './util.js';
 import { widgetKindOf } from '../widgets/definitions.js';
+import { isWidgetHidden } from '../domains/widget-tree.js';
 
 export function groupCornerWidgets(widgets) {
     const groups = { bond: [], foot: [], heat: [], timer: [], schedule: [], rules: [], plugins: [] };
@@ -99,7 +100,9 @@ export function createHudView(gs) {
         const cid = (state && state.chatId) || 'global';
         // 节点地图控件（type=nodemap）
         const nodeW = nodemapWidget(state);
-        const showNodes = nodeW ? !hiddenSet(state).has(String(nodeW.id)) : st.hudNodeMap !== false;
+        const hidden = hiddenSet(state);
+        const allWidgets = (state && state.hud && state.hud.widgets) || [];
+        const showNodes = nodeW ? !isWidgetHidden(allWidgets, nodeW, hidden) : st.hudNodeMap !== false;
         const map = state && state.active && state.active.map;
         if (gs.els.nodemap) gs.els.nodemap.style.display = showNodes ? '' : 'none';
         gs.els.map.style.display = showNodes ? '' : 'none';
@@ -116,7 +119,7 @@ export function createHudView(gs) {
         }
         if (gs.els.homemap) {
             const homeW = homemapWidget(state);
-            const showHome = homeW ? !hiddenSet(state).has(String(homeW.id)) : st.hudHomeMap !== false;
+            const showHome = homeW ? !isWidgetHidden(allWidgets, homeW, hidden) : st.hudHomeMap !== false;
             gs.els.homemap.style.display = showHome ? '' : 'none';
             gs.els.homemap.innerHTML = showHome ? renderHudHomeMap(state, st, homeW) : '';
             if (showHome) {

@@ -1,0 +1,123 @@
+// HUD 控件父子归属（parentId）：规范化、树查询、宿主解析、隐藏联动、提示词汇总、事件规则按父链找地图
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import * as feTree from '../src/domains/widget-tree.js';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const hud = require(path.resolve(__dirname, '../server-plugin/engine/hud.js'));
+const srvTree = require(path.resolve(__dirname, '../server-plugin/engine/widget-tree.js'));
+const ruleEngine = require(path.resolve(__dirname, '../server-plugin/engine/ruleEngine.js'));
+
+test('normalizeWidgetParents：清掉缺失/自指/成环 parentId，旧事件规则 mapWidgetId 自动补归属', () => {
+    const map = { id: 'map1', type: 'homemap', label: '地图' };
+    const rules = { id: 'rules1', type: 'rules', label: '规则', mapWidgetId: 'map1' };
+    const a = { id: 'a', type: 'counter', parentId: 'missing' };
+    const self = { id: 'self', type: 'counter', parentId: 'self' };
+    const c1 = { id: 'c1', type: 'counter', parentId: 'c2' };
+    const c2 = { id: 'c2', type: 'counter', parentId: 'c1' };
+    const child = { id: 'child', type: 'counter', parentId: 'map1' };
+    const out = feTree.normalizeWidgetParents([map, rules, a, self, c1, c2, child]);
+    const by = Object.fromEntries(out.map(w => [w.id, w]));
+    assert.equal(by.rules1.parentId, 'map1');
+    assert.equal(by.a.parentId, undefined);
+    assert.equal(by.self.parentId, undefined);
+    assert.ok(!by.c1.parentId || !by.c2.parentId, '循环引用要被断开');
+    assert.equal(by.child.parentId, 'map1', '合法父子关系保留');
+    // 原始对象不被修改
+    assert.equal(a.parentId, 'missing');
+    // 前后端同逻辑
+    assert.deepEqual(srvTree.normalizeWidgetParents([map, rules, a, self, c1, c2, child]).map(w => w.parentId || ''), out.map(w => w.parentId || ''));
+});
+
+test('控件树查询：父子、祖先、后代、沿父链解析宿主控件、归属主持人继承', () => {
+    const widgets = [
+        { id: 'map', type: 'homemap', label: '地图', owner: '配角主持' },
+        { id: 'rules', type: 'rules', label: '规则', parentId: 'map' },
+        { id: 'gauge', type: 'gauge', label: '数值', parentId: 'rules' },
+        { id: 'other', type: 'counter', label: '独立', owner: '主主持' },
+    ];
+    assert.deepEqual(feTree.childrenOf(widgets, 'map').map(w => w.id), ['rules']);
+    assert.deepEqual(feTree.descendantsOf(widgets, 'map').map(w => w.id), ['rules', 'gauge']);
+    assert.deepEqual(feTree.ancestorsOf(widgets, 'gauge').map(w => w.id), ['rules', 'map']);
+    assert.equal(feTree.resolveHostWidget(widgets, 'gauge', ['homemap']).id, 'map');
+    assert.equal(feTree.resolveHostWidget(widgets, 'other', ['homemap']), null);
+    assert.equal(feTree.effectiveWidgetOwner(widgets, widgets[1]), '配角主持');
+    assert.equal(feTree.effectiveWidgetOwner(widgets, widgets[3]), '主主持');
+    assert.deepEqual(srvTree.orderWidgetsTree(widgets).map(x => [x.widget.id, x.depth]), [['map', 0], ['rules', 1], ['gauge', 2], ['other', 0]]);
+});
+
+test('隐藏联动：父控件隐藏/禁用时子控件跟随隐藏，子控件隐藏不影响父控件', () => {
+    const widgets = [
+        { id: 'map', type: 'homemap' },
+        { id: 'rules', type: 'rules', parentId: 'map' },
+        { id: 'gauge', type: 'gauge', parentId: 'rules' },
+    ];
+    assert.equal(feTree.isWidgetHidden(widgets, 'gauge', new Set(['map'])), true);
+    assert.equal(feTree.isWidgetHidden(widgets, 'map', new Set(['gauge'])), false);
+    assert.equal(feTree.isWidgetHidden(widgets, 'rules', new Set()), false);
+    assert.equal(srvTree.isWidgetHidden(widgets, 'gauge', new Set(['map'])), true);
+    const disabled = widgets.map(w => (w.id === 'rules' ? Object.assign({}, w, { enabled: false }) : w));
+    assert.equal(feTree.isWidgetHidden(disabled, 'gauge', new Set()), true);
+});
+
+test('提示词汇总：父控件默认把子控件提示词缩进汇总，关掉汇总后子控件独立输出，事件规则不发给模型', () => {
+    const state = {
+        hud: {
+            widgets: [
+                { id: 'map', type: 'homemap', label: '地图', icon: '🏠', homeMapConfig: '{"rooms":[{"name":"客厅"}]}' },
+                { id: 'rules', type: 'rules', label: '规则', parentId: 'map' },
+                { id: 'gauge', type: 'gauge', label: '警惕', value: 10, max: 100, parentId: 'rules' },
+                { id: 'counter', type: 'counter', label: '线索数', count: 2, parentId: 'map' },
+            ],
+        },
+    };
+    const lines = hud.widgetPromptLines(state);
+    const mapIdx = lines.findIndex(l => l.includes('[map]'));
+    const gaugeIdx = lines.findIndex(l => l.includes('[gauge]'));
+    const rulesIdx = lines.findIndex(l => l.includes('[rules]'));
+    assert.ok(mapIdx >= 0 && gaugeIdx === mapIdx + 1, '子控件提示词紧跟父控件并缩进汇总');
+    assert.match(lines[gaugeIdx], /^ {2}- \[gauge\]/);
+    assert.match(lines[gaugeIdx], /归属父控件：\[map\] 地图/);
+    assert.equal(rulesIdx, -1, '事件规则不进提示词');
+    const counterLine = lines.find(l => l.includes('[counter]'));
+    assert.ok(counterLine && counterLine.startsWith('  ') && counterLine.includes('归属父控件：[map] 地图'), '多级子控件也汇总在父控件下面');
+
+    // 父控件关闭「提示词并入子控件」
+    state.hud.widgets[0].aggregateChildren = false;
+    const lines2 = hud.widgetPromptLines(state);
+    assert.ok(lines2.find(l => l.includes('[map]')).startsWith('- '));
+    assert.ok(lines2.some(l => l.includes('[gauge]') && !l.startsWith(' ')), '关闭汇总后子控件独立成顶级行');
+    assert.ok(lines2.some(l => l.includes('[counter]') && !l.startsWith(' ')), '关闭汇总后直接子控件也独立成顶级行');
+});
+
+test('事件规则作用地图：显式 mapWidgetId 优先，其次所属父控件链上的家庭户型图，最后第一张', () => {
+    const mkMap = (id, raw) => ({ id, type: 'homemap', label: id, homeMapConfig: JSON.stringify(raw) });
+    const mapA = mkMap('mapA', { rooms: [{ name: 'A' }] });
+    const mapB = mkMap('mapB', { rooms: [{ name: 'B' }] });
+    const rulesParentB = { id: 'rules1', type: 'rules', label: '规则', parentId: 'mapB', mapWidgetId: '' };
+    let res = ruleEngine.readRulesMapConfig({ hud: { widgets: [mapA, mapB, rulesParentB] } });
+    assert.match(res.raw, /"B"/, '没填 mapWidgetId 时用父控件地图 B');
+    rulesParentB.mapWidgetId = 'mapA';
+    res = ruleEngine.readRulesMapConfig({ hud: { widgets: [mapA, mapB, rulesParentB] } });
+    assert.match(res.raw, /"A"/, '显式 mapWidgetId 优先于父控件');
+    const rulesNoBinding = { id: 'rules1', type: 'rules', label: '规则', mapWidgetId: '' };
+    res = ruleEngine.readRulesMapConfig({ hud: { widgets: [mapA, mapB, rulesNoBinding] } });
+    assert.match(res.raw, /"A"/, '都没有绑定时退回第一张地图');
+});
+
+test('normalizeWidget 保留 parentId / aggregateChildren（默认 true）', () => {
+    const w1 = hud.normalizeWidget({ id: 'g', type: 'gauge', label: '数值', parentId: 'map1' });
+    assert.equal(w1.parentId, 'map1');
+    assert.equal(w1.aggregateChildren, true);
+    const w2 = hud.normalizeWidget({ id: 'm', type: 'homemap', label: '地图', aggregateChildren: false });
+    assert.equal(w2.aggregateChildren, false);
+    // 户型 JSON 含 3D 配置后可能超过旧 30000 字上限，不能再被截断成非法 JSON
+    const bigJson = JSON.stringify({ rooms: [{ name: '房间' }], pad: 'x'.repeat(60000) });
+    const w3 = hud.normalizeWidget({ id: 'm2', type: 'homemap', label: '地图2', homeMapConfig: bigJson });
+    assert.equal(w3.homeMapConfig, bigJson);
+    assert.doesNotThrow(() => JSON.parse(w3.homeMapConfig));
+});

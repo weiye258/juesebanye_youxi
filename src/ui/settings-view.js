@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { themeOptionsHtml } from './theme.js';
 import { DEFAULT_PLUGIN_INTEGRATION_PROMPT } from '../core/plugin-prompt.js';
 import { widgetTypeShortName } from '../widgets/registry.js';
+import { orderWidgetsTree, effectiveWidgetOwner } from '../domains/widget-tree.js';
 export const openSettingsGroups = new Set(['basic']);
 
 // 「控件」标签页：原设置页里的 HUD 控件设置单独摘出来，放在「舞台」右边
@@ -21,29 +22,33 @@ export function renderWidgetControls(s, state) {
             const o = String(owner || '').trim();
             return o === supportHostName || o === '配角主持' || o === '副主持' || o.startsWith('配角');
         };
-        const rowHtml = w => {
+        const rowHtml = (w, depth = 0, parent = null) => {
             const posText = w.type === 'homemap' ? '左上地图区·可拖' : w.type === 'nodemap' ? '左上地图区·可拖' : w.type === 'rules' ? '右侧·可拖（显示触发状态）' : (w.position === 'hud_right' ? '右侧·可拖' : '左下·可拖');
             const promptHint = String(w.prompt || '').trim();
+            const parentText = parent ? ` · 属于「${parent.label || parent.id}」` : '';
+            const indent = depth > 0 ? `margin-left:${Math.min(depth, 4) * 16}px;border-left:2px solid rgba(255,255,255,.18);padding-left:6px;` : '';
             return `
-            <div class="mari-hud-item" draggable="true" data-hud-drag="${esc(w.id)}" title="按住拖到上方主持人分组，可改由该主持人携带这个控件">
+            <div class="mari-hud-item" draggable="true" data-hud-drag="${esc(w.id)}" data-parent-id="${esc(parent ? parent.id : '')}" style="${indent}" title="${parent ? `子控件：归属于「${esc(parent.label || parent.id)}」（仍独立显示和拖动）；按住拖到上方主持人分组可改归属主持人` : '按住拖到上方主持人分组，可改由该主持人携带这个控件'}">
                 <label class="mari-hud-item-main">
                     <input type="checkbox" data-hud-widget="${esc(w.id)}" ${hiddenSet.has(String(w.id)) ? '' : 'checked'}>
-                    <span>${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
-                    <em>${esc(widgetTypeShortName(w.type))} · ${esc(posText)}${promptHint ? ' · 有提示词' : ''}</em>
+                    <span>${depth > 0 ? '<span style="opacity:.55">↳ </span>' : ''}${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
+                    <em>${esc(widgetTypeShortName(w.type))} · ${esc(posText)}${promptHint ? ' · 有提示词' : ''}${esc(parentText)}</em>
                 </label>
                 <button type="button" class="mari-hud-edit-btn" data-hud-edit="${esc(w.id)}" title="编辑这个控件（含提示词${w.type === 'homemap' ? '和户型 JSON' : w.type === 'rules' ? '和事件规则 JSON' : ''}）">${icon('pencil')}</button>
             </div>`;
         };
-        const mainWidgets = allWidgets.filter(w => w && !isSupportOwner(w.owner));
-        mainWidgets.sort((a, b) => (b.type === 'host_director' ? 1 : 0) - (a.type === 'host_director' ? 1 : 0));
-        const supportWidgets = allWidgets.filter(w => w && isSupportOwner(w.owner));
+        const ordered = orderWidgetsTree(allWidgets);
+        const mainWidgets = ordered.filter(e => e.widget && !isSupportOwner(effectiveWidgetOwner(allWidgets, e.widget)));
+        // 主持人分组里把 host_director 放最前（原逻辑），子控件紧跟父控件
+        mainWidgets.sort((a, b) => (b.widget.type === 'host_director' ? 1 : 0) - (a.widget.type === 'host_director' ? 1 : 0));
+        const supportWidgets = ordered.filter(e => e.widget && isSupportOwner(effectiveWidgetOwner(allWidgets, e.widget)));
         const hostCfgBtn = (key) => (key === 'main' && hw)
             ? `<button type="button" class="mari-host-cfg-btn" data-hud-edit="${esc(hw.id)}" title="打开「🎬 下一拍调度」控件，填写主主持 / 配角主持名称、负责角色、阵营和提示词">${icon('settings')} 配置主持人</button>`
             : '';
         const hostGroupHtml = (key, title, name, list, hint) => `
             <div class="mari-host-group" data-host-group="${key}" data-host-name="${esc(name)}">
                 <div class="mari-host-group-head"><b>${title} · ${esc(name)}</b><span class="mari-host-group-tools">${hostCfgBtn(key)}<em>${list.length} 个控件</em></span></div>
-                <div class="mari-hud-list">${list.length ? list.map(rowHtml).join('') : `<div class="mari-hint">${hint}</div>`}</div>
+                <div class="mari-hud-list">${list.length ? list.map(e => rowHtml(e.widget, e.depth, e.parent)).join('') : `<div class="mari-hint">${hint}</div>`}</div>
                 <div class="mari-host-resize" data-host-resize="1" title="按住拖动调整这个分组的大小" aria-label="拖动调整分组大小"></div>
             </div>`;
         const widgetRows = [mainWidgets, supportWidgets].some(x => x.length);
@@ -55,7 +60,7 @@ export function renderWidgetControls(s, state) {
                     <b>当前会话的 HUD 控件（拖动归属主持人 / 选显示哪些 / 新增 / 编辑 / 删除）</b>
                     <button type="button" data-mari-action="add-widget">＋ 新增控件</button>
                 </div>
-                <div class="mari-hint">主持人名称、负责角色和提示词在「${icon('settings')} 配置主持人」按钮里改（就是 🎬 下一拍调度控件）。把控件卡片拖到对应主持人分组：主持人发消息生成时只带上自己名下的控件（没分组的默认归主主持）。每个控件都能点 ${icon('pencil')} 编辑自己的标题、配置和「提示词」；勾选 = 显示，取消勾选 = 只是隐藏（数据和存档保留）。全部控件都能按住标题栏拖到任意位置（位置按当前会话记住）。秘语 Hub / NTR 模拟也可以在这里快捷添加和编辑。</div>
+                <div class="mari-hint">主持人名称、负责角色和提示词在「${icon('settings')} 配置主持人」按钮里改（就是 🎬 下一拍调度控件）。把控件卡片拖到对应主持人分组：主持人发消息生成时只带上自己名下的控件（没分组的默认归主主持，子控件未填归属时跟随父控件）。每个控件都能点 ${icon('pencil')} 编辑自己的标题、配置和「提示词」；「所属父控件」只表示归属（子控件仍独立显示、独立拖动和定位），父控件隐藏时子控件一起隐藏，删除父控件只把子控件变回独立控件；勾选 = 显示，取消勾选 = 只是隐藏（数据和存档保留）。全部控件都能按住标题栏拖到任意位置（位置按当前会话记住）。秘语 Hub / NTR 模拟也可以在这里快捷添加和编辑。</div>
                 <div class="mari-host-groups">
                     ${hostGroupHtml('main', '🎭 主主持', mainHostName, mainWidgets, '把主主持要带的控件拖到这里。')}
                     ${hostGroupHtml('support', '🎭 配角主持', supportHostName, supportWidgets, '把配角主持要带的控件拖到这里。')}

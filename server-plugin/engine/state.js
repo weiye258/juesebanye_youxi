@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const storage = require('./storage');
 const migrations = require('./migrations');
+const widgetTree = require('./widget-tree');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const MAX_LOG = 300;
@@ -177,6 +178,13 @@ function loadState(chatId) {
         try {
             if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
         } catch (_) { /* ignore */ }
+        // 控件父子归属：清掉指向不存在 / 成环的 parentId；旧事件规则只有 mapWidgetId 时补上 parentId 便于树形展示
+        if (!Array.isArray(merged.hud.widgets)) merged.hud.widgets = [];
+        const fixedWidgets = widgetTree.normalizeWidgetParents(merged.hud.widgets);
+        if (fixedWidgets.some((w, i) => w !== merged.hud.widgets[i])) {
+            merged.hud.widgets = fixedWidgets;
+            mig.changed = true;
+        }
         merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
         if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];

@@ -6,6 +6,7 @@
 
 const scheduleEngine = require('./schedule');
 const ntr = require('./ntr');
+const widgetTree = require('./widget-tree');
 
 const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
@@ -25,6 +26,7 @@ const CUSTOM_RESERVED_KEYS = new Set([
     'value', 'max', 'startingValue', 'dangerBelow', 'milestones', 'count', 'stats',
     'items', 'seconds', 'running', 'slots', 'categories', 'contents', 'valueHints',
     'prompt', 'boundChar', 'thresholds', 'sendTriggers', 'mapTriggers', 'owner',
+    'parentId', 'aggregateChildren',
     'homeMapConfig', 'ruleConfig', 'mapWidgetId', 'scheduleConfig', 'scheduleRuntime',
     'actorA', 'actorB', 'pose', 'poseLabel',
 ]);
@@ -110,8 +112,12 @@ function normalizeWidget(raw, idx = 0) {
         prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
         // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
         boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
-        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持）
+        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持，父控件有归属时子控件跟随父控件）
         owner: String(raw.owner != null ? raw.owner : (cfg.owner != null ? cfg.owner : '')).slice(0, 60),
+        // 所属父控件（子控件仍独立渲染/独立定位，只表示归属；父控件隐藏时子控件一起隐藏）
+        parentId: String(pick('parentId') != null ? pick('parentId') : '').trim().slice(0, 60),
+        // 作为父控件时：提示词是否把子控件提示词一起汇总到自己名下（可关）
+        aggregateChildren: (pick('aggregateChildren') !== undefined && pick('aggregateChildren') !== null ? pick('aggregateChildren') : true) !== false,
         // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
         thresholds: [],
     };
@@ -156,7 +162,7 @@ function normalizeWidget(raw, idx = 0) {
         if (hm && typeof hm === 'object') {
             try { hm = JSON.stringify(hm); } catch (_) { hm = ''; }
         }
-        w.homeMapConfig = String(hm || '').slice(0, 30000);
+        w.homeMapConfig = String(hm || '').slice(0, 500000);
     }
     if (type === 'rules') {
         let rc = pick('ruleConfig');
@@ -272,9 +278,10 @@ function widgetBrief(w) {
 }
 
 function widgetPromptLines(state) {
-    const widgets = (state.hud.widgets || []);
+    const widgets = (state.hud.widgets || []).filter(Boolean);
     if (!widgets.length) return [];
-    const lines = widgets.map(w => {
+    // 单个控件的提示词行（返回 null = 不发给模型，例如事件规则）
+    const lineOf = w => {
         if (!w) return null;
         const kind = widgetKind(w.type);
         if (kind === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
@@ -327,7 +334,47 @@ function widgetPromptLines(state) {
         if (customPrompt) desc += ` | 提示词：${customPrompt}`;
         if (w.custom && w.promptLine) desc += ` | 控件摘要：${String(w.promptLine).slice(0, 1000)}`;
         return desc;
-    }).filter(Boolean);
+    };
+
+    // 父子归属：父控件（aggregateChildren !== false）把子控件提示词缩进汇总在自己下面；
+    // 关掉汇总的子控件按顶级独立输出。子控件仍保留自己的 [id] 行，模型照常能更新它。
+    const byId = new Map();
+    for (const w of widgets) if (w && w.id != null && !byId.has(String(w.id))) byId.set(String(w.id), w);
+    const childrenMap = new Map();
+    const roots = [];
+    for (const w of widgets) {
+        if (!w || w.id == null) continue;
+        const p = widgetTree.widgetParentId(w);
+        if (p && p !== String(w.id) && byId.has(p)) {
+            if (!childrenMap.has(p)) childrenMap.set(p, []);
+            childrenMap.get(p).push(w);
+        } else roots.push(w);
+    }
+    const lines = [];
+    const emitted = new Set();
+    const emit = (w, depth, ownerRoot) => {
+        const id = String(w.id);
+        if (emitted.has(id)) return;
+        emitted.add(id);
+        const own = lineOf(w);
+        if (own) {
+            if (depth > 0 && ownerRoot) {
+                lines.push('  '.repeat(depth) + own + `（归属父控件：[${ownerRoot.id}] ${widgetTree.widgetLabel(ownerRoot)}）`);
+            } else {
+                lines.push(own);
+            }
+        }
+        const kids = (childrenMap.get(id) || []).filter(c => c && c.enabled !== false);
+        if (w.aggregateChildren === false) {
+            for (const c of kids) emit(c, 0, null);
+        } else {
+            const childDepth = own ? depth + 1 : depth;
+            const childOwner = own ? (ownerRoot || w) : ownerRoot;
+            for (const c of kids) emit(c, childDepth, childOwner);
+        }
+    };
+    for (const r of roots) emit(r, 0, null);
+    for (const w of widgets) if (w && w.id != null) emit(w, 0, null);
     return lines;
 }
 
