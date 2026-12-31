@@ -28,8 +28,38 @@ function uid(prefix) {
 
 export function createEngine({ store, now = () => Date.now() } = {}) {
     let data = store ? store.read() : defaultData();
+    let batchDepth = 0;
+    let batchDirty = false;
 
-    const persist = () => { if (store) store.write(data); };
+    function flushPersist() {
+        if (batchDirty && batchDepth === 0) {
+            batchDirty = false;
+            if (store) store.write(data);
+        }
+    }
+    const persist = () => {
+        if (!store) return;
+        batchDirty = true;
+        flushPersist();
+    };
+
+    function reload() {
+        if (store) data = store.read();
+        return data;
+    }
+
+    // 写操作入口先与 localStorage 最新内容对齐再改，避免多标签页/多实例用旧内存快照全量覆盖彼此的新数据
+    function withReload(fn) {
+        return (...args) => {
+            reload();
+            batchDepth++;
+            try { return fn(...args); }
+            finally {
+                batchDepth--;
+                flushPersist();
+            }
+        };
+    }
 
     function bucket(chatKey) {
         const key = String(chatKey || 'default');
@@ -91,6 +121,7 @@ export function createEngine({ store, now = () => Date.now() } = {}) {
     }
 
     function snapshot(chatKey) {
+        reload(); // 读快照时也同步一次外部写入，避免同页多实例/多标签看到旧内存
         const key = String(chatKey || 'default');
         const b = bucket(key);
         const profiles = Object.keys(b.profiles).map(n => normalizeProfile(b.profiles[n], n));
@@ -110,8 +141,9 @@ export function createEngine({ store, now = () => Date.now() } = {}) {
         };
     }
 
-    return {
+    const api = {
         getSettings,
+        reload,
         snapshot,
         sceneList,
         phraseList,
@@ -361,16 +393,90 @@ export function createEngine({ store, now = () => Date.now() } = {}) {
             return { text: tag ? `${text}\n${tag}` : text, tagged: !!tag };
         },
 
-        /** 给 setExtensionPrompt 用的协议说明（同步关闭或无档案时返回空字符串） */
+        /**
+         * 协议说明（同步关闭时返回空字符串；无档案时也返回协议，打破「没档案→不发协议→永远建不了档案」死循环）。
+         */
         rulesText(chatKey) {
             if (!data.settings.syncToAI) return '';
             const b = bucket(chatKey);
             const name = b.activeChar || '';
-            const prof = name ? b.profiles[name] : null;
-            if (!prof) return '';
             return secretRulesText(name, data.settings.rulesPrompt);
         },
+
+        /**
+         * 随协议一起注入给 AI 的「当前档案快照」：让模型每轮都知道角色最新数值与格式，
+         * 即使用户在酒馆原生输入框直接发消息（没走 Hub 面板的 composeOutgoing）也能对上数值。
+         */
+        activeStateLine(chatKey, fallbackChar = '') {
+            if (!data.settings.syncToAI) return '';
+            const b = bucket(chatKey);
+            const name = cleanName(b.activeChar) || cleanName(fallbackChar) || '';
+            if (name) {
+                if (b.activeChar !== name) b.activeChar = name;
+                const prof = profileOf(chatKey, name, { create: true });
+                if (prof) {
+                    const scene = findScene(b.activeSceneId);
+                    const tag = buildStateTag(prof, { sceneText: scene ? sceneText(scene) : '' });
+                    return tag ? `当前角色最新档案（以此为准，不必复述）：${tag}` : '';
+                }
+            }
+            return '当前角色尚未建档：请根据剧情判断正在互动的角色，在回复末尾的秘语标签「角色：名字」里填上该角色名并给出初始状态或变化量。';
+        },
+
+        /** 把旧 chatKey 桶里的档案/收藏合并进新 key 桶并移除旧桶（迁移只跑一次，不重复累加）。 */
+        mergeChatBucket(fromKey, toKey) {
+            const from = String(fromKey || '');
+            const to = String(toKey || '');
+            if (!from || !to || from === to || !data.chats[from]) return false;
+            const src = data.chats[from];
+            const dst = bucket(to);
+            let touched = false;
+            const srcProfiles = src.profiles && typeof src.profiles === 'object' ? src.profiles : {};
+            for (const n of Object.keys(srcProfiles)) {
+                const clean = cleanName(n);
+                if (!clean) continue;
+                const incoming = normalizeProfile(srcProfiles[n], clean);
+                const existing = dst.profiles[clean];
+                if (existing) {
+                    // 目标桶若只是刚自动建的默认空档案（无历史变更、数值全是初始默认、无标签），让位于旧桶有真实数据的同名档案
+                    const isPlain = (p) => {
+                        const st = (p && p.stats) || {};
+                        const defStats = Object.keys(DEFAULT_STATS).every(k => Number(st[k] ?? DEFAULT_STATS[k]) === DEFAULT_STATS[k]);
+                        const noHist = !Array.isArray(p.history) || p.history.length === 0;
+                        const tg = p.tags || {};
+                        const noTags = !Object.keys(tg).some(k => Array.isArray(tg[k]) && tg[k].length);
+                        return defStats && noHist && noTags;
+                    };
+                    if (!(isPlain(existing) && !isPlain(incoming))) continue;
+                }
+                dst.profiles[clean] = incoming;
+                touched = true;
+            }
+            if (!dst.activeChar && src.activeChar) { dst.activeChar = cleanName(src.activeChar) || ''; touched = true; }
+            if (!dst.activeSceneId && src.activeSceneId) { dst.activeSceneId = src.activeSceneId; touched = true; }
+            if (Array.isArray(src.reviews) && src.reviews.length) {
+                const ids = new Set(dst.reviews.map(r => r.id));
+                for (const r of src.reviews) {
+                    if (r && typeof r.id === 'string' && !ids.has(r.id)) { dst.reviews.push(r); ids.add(r.id); touched = true; }
+                }
+                if (dst.reviews.length > 200) dst.reviews = dst.reviews.slice(-200);
+            }
+            delete data.chats[from];
+            persist();
+            return touched;
+        },
     };
+
+    for (const k of [
+        'ensureChar', 'setActiveChar', 'removeChar', 'setStat', 'stepStat', 'setStage', 'stepStage',
+        'addTag', 'removeTag', 'setNote', 'setCamp', 'applyTagText', 'setActiveScene', 'toggleScene',
+        'saveScene', 'removeScene', 'addPhrase', 'removePhrase', 'toggleReview', 'removeReview',
+        'setSetting', 'clearChat', 'importJson', 'activeStateLine', 'mergeChatBucket',
+    ]) {
+        if (typeof api[k] === 'function') api[k] = withReload(api[k]);
+    }
+
+    return api;
 }
 
 export { DEFAULT_STATS };

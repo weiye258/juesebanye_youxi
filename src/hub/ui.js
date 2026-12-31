@@ -294,7 +294,7 @@ export function createHubUI({ engine, bridge, doc = document, win = window, getH
     function settingsHtml(stt) {
         return `<div class="yyhub-settings">
       <label class="yyhub-set"><input type="checkbox" data-set="enabled"${stt.enabled !== false ? ' checked' : ''}> 启用秘语 Hub（右下角悬浮按钮与抽屉）</label>
-      <label class="yyhub-set"><input type="checkbox" data-set="syncToAI"${stt.syncToAI !== false ? ' checked' : ''}> 发送时附带角色档案标签，让 AI 知道阶段与状态</label>
+      <label class="yyhub-set"><input type="checkbox" data-set="syncToAI"${stt.syncToAI !== false ? ' checked' : ''}> 向 AI 注入档案协议与当前角色数值，并让 AI 回复末尾回报变化</label>
       <label class="yyhub-set"><input type="checkbox" data-set="hideTags"${stt.hideTags !== false ? ' checked' : ''}> 隐藏 AI 回复里的 [秘语｜…] 标签</label>
       <label class="yyhub-set">档案协议提示词（支持 {{who}} / {{activeName}}，清空恢复默认）
         <textarea data-set="rulesPrompt" rows="7" spellcheck="false">${esc(stt.rulesPrompt || '')}</textarea>
@@ -304,12 +304,38 @@ export function createHubUI({ engine, bridge, doc = document, win = window, getH
         <label class="yyhub-btn-file">导入<input type="file" accept=".json,application/json" data-import hidden></label>
         <button type="button" class="yyhub-danger${confirmReset ? ' on' : ''}" data-act="reset-chat">${confirmReset ? '再点一次：确认清空本聊天' : '清空本聊天的档案与收藏'}</button>
       </div>
+      <div class="yyhub-set-btns">
+        <button type="button" data-act="reset-drawer-pos">重置抽屉位置与大小</button>
+      </div>
       <p class="yyhub-set-note">数据存在本机浏览器 localStorage（键名 yyhub_v1），不写入言渊台存档；换设备请用导出 / 导入。酒馆消息照常经过酒馆与言渊台的发送流程。当前聊天标识：<code>${esc(lastChatKey)}</code></p>
     </div>`;
     }
 
     // ── 主渲染 ──────────────────────────────────────────────────────────────
+    function isEditingTextInBody() {
+        try {
+            const ae = doc && doc.activeElement;
+            if (!ae || !bodyEl || !bodyEl.contains(ae)) return false;
+            if (ae.tagName === 'TEXTAREA') return true;
+            if (ae.tagName === 'INPUT') {
+                const t = String(ae.getAttribute('type') || 'text').toLowerCase();
+                return !['checkbox', 'radio', 'range', 'button', 'submit', 'file', 'color'].includes(t);
+            }
+        } catch (_) { /* ignore */ }
+        return false;
+    }
+
+    let renderRetryTimer = 0;
     function render() {
+        // 手机上正在输入时，若因远端状态返回/消息事件重建 innerHTML，会把光标和未 change 的内容冲掉。
+        // 遇到正在文本输入框内编辑时推迟重建，等焦点离开输入框再补渲染。
+        if (bodyEl && rootEl && rootEl.classList.contains('open') && isEditingTextInBody()) {
+            captureDrafts();
+            clearTimeout(renderRetryTimer);
+            renderRetryTimer = setTimeout(() => { try { render(); } catch (_) { /* ignore */ } }, 400);
+            return;
+        }
+        clearTimeout(renderRetryTimer);
         const ck = lastChatKey;
         const snap = engine.snapshot(ck);
         enabled = hostEnabled && snap.settings.enabled !== false;
@@ -432,8 +458,11 @@ export function createHubUI({ engine, bridge, doc = document, win = window, getH
         rootEl.classList.add('open');
         rootEl.setAttribute('aria-hidden', 'false');
         refresh();
+        if (drawerPanel && drawerPanel.clampCurrent) {
+            try { drawerPanel.clampCurrent(); } catch (_) { /* ignore */ }
+        }
         fetchRemoteIfStale();
-        setTimeout(() => { try { drawerEl && drawerEl.focus(); } catch (_) { /* ignore */ } }, 30);
+        setTimeout(() => { try { drawerEl && drawerEl.focus({ preventScroll: true }); } catch (_) { try { drawerEl.focus(); } catch (__) { /* ignore */ } } }, 30);
     }
 
     function close() {
@@ -649,6 +678,12 @@ export function createHubUI({ engine, bridge, doc = document, win = window, getH
             case 'fill': doFill(); break;
             case 'clear-action': actionText = ''; if (actionEl) actionEl.value = ''; break;
             case 'export': doExport(); break;
+            case 'reset-drawer-pos':
+                if (drawerPanel && drawerPanel.reset) {
+                    try { drawerPanel.reset(); } catch (_) { /* ignore */ }
+                    toast('已恢复抽屉默认位置与大小');
+                }
+                break;
             case 'reset-chat':
                 if (!confirmReset) { confirmReset = true; refresh(); break; }
                 engine.clearChat(ck);

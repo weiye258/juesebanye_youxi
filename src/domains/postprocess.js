@@ -19,8 +19,17 @@ export function createPostprocess(deps = {}) {
 
 async function injectPrompt(chat) {
     const chatId = currentChatId();
-    if (!chatId || !settings.enabled || !settings.autoInject) return chat;
     if (!Array.isArray(chat)) return chat;
+    // 功能控件（如秘语 Hub）有自己的启用开关：即使言渊台主开关或「自动注入」关着，也要让 beforePrompt 钩子运行，
+    // 否则用户看到控件开着，模型却收不到规则协议。
+    if (!chatId || !settings.enabled || !settings.autoInject) {
+        const plain = stripInjected(chat);
+        try {
+            const h = await runFeatureHooks('beforePrompt', { chat: plain, chatId });
+            if (h && Array.isArray(h.chat)) return h.chat;
+        } catch (_) { /* ignore */ }
+        return plain;
+    }
     if (!rt.state || rt.state.chatId !== chatId) await refresh();
     if (!rt.state || rt.state.mode === 'conversation') {
         // 对话模式也允许功能插件（如 NTR 模拟）在发送前接管上下文

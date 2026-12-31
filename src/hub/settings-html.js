@@ -7,7 +7,7 @@ export function hubSettingsHtml(controller) {
     const rulesPrompt = typeof st.rulesPrompt === 'string' ? st.rulesPrompt : DEFAULT_HUB_RULES_PROMPT;
     return `
         <label><input type="checkbox" data-hub-setting="enabled" ${st.enabled !== false ? 'checked' : ''}> 启用秘语 Hub（控件存在且勾选后，右下角出现悬浮按钮「秘」与侧滑抽屉：角色亲密档案 / 情景卡 / 意图短语 / 高光回顾）</label>
-        <label><input type="checkbox" data-hub-setting="syncToAI" ${st.syncToAI !== false ? 'checked' : ''}> 发送时附带角色档案标签，让 AI 知道阶段与状态</label>
+        <label><input type="checkbox" data-hub-setting="syncToAI" ${st.syncToAI !== false ? 'checked' : ''}> 向 AI 注入档案协议与当前角色数值，让 AI 在回复末尾回报变化（不受酒馆原生输入框/面板发送限制）</label>
         <label><input type="checkbox" data-hub-setting="hideTags" ${st.hideTags !== false ? 'checked' : ''}> 隐藏 AI 回复里的 [秘语｜…] 标签（只隐藏界面显示，不改聊天原文）</label>
         <label>档案协议提示词（发给模型的规则文本；支持占位符 {{who}} / {{activeName}}，清空恢复默认）
             <textarea data-hub-setting="rulesPrompt" rows="9" spellcheck="false">${esc(rulesPrompt)}</textarea>

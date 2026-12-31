@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# 安装 / 更新「角色扮演游戏插件」到本机 SillyTavern（手机 Termux / Linux）
-# 纯前端扩展：引擎已经打包在扩展里（vendor/），不需要服务端插件，不用改 config.yaml，也不用重启酒馆。
+# 安装 / 更新「言渊台 · Marinara 重构版」到本机 SillyTavern（手机 Termux / Linux）
+# 说明：
+#   - 扩展自带 vendor/marinara-engine.local.js：若酒馆服务端没有启用 marinara-engine 插件，会自动切到浏览器本地引擎；
+#     若服务端已启用插件，则走服务端插件。
+#   - 同一目录名 juesebanye_youxi 酒馆会按「账号目录优先」去重，只加载一份；
+#     但旧版脚本曾把前端扩展额外拷进 data/<账号>/extensions/marinara-engine 等不同名目录，
+#     同名 manifest 会以不同扩展路径被加载多次，导致秘语 Hub 等监听双跑、标签重复入账。
+#     本脚本会自动检测并「先备份、后移除」这类重复副本。
 # 用法: bash install.sh [SillyTavern目录，默认 ~/SillyTavern]
 set -e
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
 ST="${1:-$HOME/SillyTavern}"
+DISPLAY_MARK='"display_name": "言渊台'
 
 if [ ! -d "$ST" ]; then
   echo "找不到 SillyTavern 目录：$ST"
@@ -13,29 +20,67 @@ if [ ! -d "$ST" ]; then
   exit 1
 fi
 
+# 避免把被删过的空 src 拷过去（例如 ~/juesebanye_youxi 软链接指向扩展目录时被 rm 掉源目录）
 copy_ext() {
   local dst="$1"
+  if [ -e "$dst" ] && [ "$dst" -ef "$SRC" ]; then
+    echo "跳过（目标就是当前仓库目录本身）：$dst"
+    return 0
+  fi
+  if [ -L "$dst" ] && [ "$(readlink -f "$dst")" = "$SRC" ]; then
+    echo "跳过（目标是指向当前仓库的软链接）：$dst"
+    return 0
+  fi
   rm -rf "$dst/src" "$dst/vendor"
   mkdir -p "$dst"
   cp -f "$SRC/index.js" "$dst/index.js"
   cp -f "$SRC/manifest.json" "$dst/manifest.json"
   cp -f "$SRC/style.css" "$dst/style.css"
+  [ -f "$SRC/README.md" ] && cp -f "$SRC/README.md" "$dst/README.md"
   cp -r "$SRC/src" "$dst/src"
   cp -r "$SRC/vendor" "$dst/vendor"
 }
+
+# 识别「同一份言渊台前端扩展，但装在别的目录名下」的残留副本，先备份再清理
+BACKUP_ROOT="$ST/data/yyhub-dup-ext-backup-$(date +%Y%m%d_%H%M%S)"
+clean_dup_dirs() {
+  local parent="$1"
+  [ -d "$parent" ] || return 0
+  for d in "$parent"/*; do
+    [ -d "$d" ] || continue
+    local name
+    name="$(basename "$d")"
+    [ "$name" = "juesebanye_youxi" ] && continue
+    [ "$d" -ef "$SRC" ] && continue
+    local manifest="$d/manifest.json"
+    [ -f "$manifest" ] || continue
+    # 精确匹配言渊台前端 manifest 的 display_name 前缀
+    if grep -q '"display_name"[[:space:]]*:[[:space:]]*"言渊台 · Marinara 重构版"' "$manifest" 2>/dev/null; then
+      mkdir -p "$BACKUP_ROOT"
+      cp -r "$d" "$BACKUP_ROOT/$name"
+      rm -rf "$d"
+      echo "已清理重复扩展副本（已备份到 $BACKUP_ROOT/$name）：$d"
+    fi
+  done
+}
+
+clean_dup_dirs "$ST/public/scripts/extensions/third-party"
+for base in "$ST"/data/*/extensions; do
+  clean_dup_dirs "$base"
+done
 
 # 1) 全局第三方扩展目录
 EXT="$ST/public/scripts/extensions/third-party/juesebanye_youxi"
 copy_ext "$EXT"
 echo "前端扩展 -> $EXT"
 
-# 2) 每个账号的扩展目录（data/<账号>/extensions）：有些酒馆版本/手机客户端只从这里加载
+# 2) 每个账号的扩展目录（data/<账号>/extensions）：账号目录优先于全局目录，同名只加载一份
 for base in "$ST"/data/*/extensions; do
   [ -d "$base" ] || continue
   copy_ext "$base/juesebanye_youxi"
-  echo "账号扩展 -> $base"
+  echo "账号扩展 -> $base/juesebanye_youxi"
 done
 
 echo ""
-echo "安装完成！刷新酒馆页面，进入任意一个聊天，左下角会出现「Marinara: 关」。"
-echo "（纯前端版，不需要改 config.yaml，也不需要重启酒馆）"
+echo "安装完成！请手动刷新一次酒馆页面（若手机上有残留缓存或多账号，重启一次 SillyTavern 更稳妥）。"
+echo "秘语 Hub 档案仍在浏览器 localStorage（yyhub_v1）里，不会因更新扩展而丢失。"
