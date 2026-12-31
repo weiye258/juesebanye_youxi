@@ -107,6 +107,24 @@ function registerSessionRoutes(router) {
         if (!state) return;
         const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
         if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
+        // 户型配置必须是完整合法 JSON：旧版服务端曾把它截断到 30000 字导致保存后 JSON 损坏、地图消失。
+        // 这里宁可拒绝保存并保留当前可用配置，也绝不把非法/超长截断的 JSON 写进存档。
+        for (const w of incoming) {
+            if (!w || String(w.type || '') !== 'homemap') continue;
+            const rawHm = w.homeMapConfig != null ? w.homeMapConfig : (w.config && w.config.homeMapConfig);
+            if (rawHm == null || rawHm === '') continue;
+            if (typeof rawHm === 'string' || typeof rawHm === 'number') {
+                const text = String(rawHm);
+                if (text.length > 1500000) { res.status(413).json({ ok: false, error: `户型配置太大（${text.length} 字，上限 1500000 字），未保存，当前配置保持不变` }); return; }
+                try {
+                    const obj = JSON.parse(text);
+                    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('必须是 JSON 对象');
+                } catch (err) {
+                    res.status(400).json({ ok: false, error: `户型配置 JSON 格式不对：${err.message}（未保存，当前配置保持不变）` });
+                    return;
+                }
+            }
+        }
         const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
         let next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
         // 父子归属校验：清掉指向不存在 / 自指 / 成环的 parentId；旧事件规则只有 mapWidgetId 时自动补归属

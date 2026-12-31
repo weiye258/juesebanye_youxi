@@ -736,8 +736,20 @@ function inventoryFields(w) {
 function homemapFields(w, ctx) {
     const settings = (ctx && ctx.settings) || {};
     const cfgRaw = w.homeMapConfig != null ? w.homeMapConfig : (settings.hudHomeMapConfig || '');
-    const cfgShown = hmModularConfigTextFromRaw(String(cfgRaw || '').trim() ? cfgRaw : defaultHudHomeMapJson());
+    const rawText = String(cfgRaw || '').trim();
+    let brokenRaw = false;
+    if (rawText) {
+        try {
+            const o = JSON.parse(rawText);
+            if (!o || typeof o !== 'object' || Array.isArray(o)) brokenRaw = true;
+        } catch (_) { brokenRaw = true; }
+    }
+    const cfgShown = hmModularConfigTextFromRaw(rawText ? cfgRaw : defaultHudHomeMapJson());
+    const brokenHint = brokenRaw
+        ? `<div class="mari-hint" style="color:#ffb86b;font-weight:600">⚠ 当前存档里的户型配置不是完整 JSON（旧版保存时可能被截断），下面已回退显示默认户型；重新选择地图/模型后点保存即可修复覆盖。</div>`
+        : '';
     return `<div class="mari-hint">户型图改成了<b>「房间配件 + 房子」拼装</b>：先建房间配件（名字 / 场景 / 隐私 / 关键词 / 漏音），再把配件摆进不同房子；每套房子可以写名字和别名，最近剧情提到哪套就自动拼装哪套，没提到时用默认房子。主界面不再显示大段 JSON（完整配置收在最下面的「高级」里，需要时再展开）。</div>
+                ${brokenHint}
                 ${hmModularEditorHtml(cfgShown)}
                 <div class="mari-hm-peep-editor" data-hm-peep-editor="1">
                     <div class="mari-hm-peep-title"><b>👁 窥视点 / 门缝悬停提示（直接编辑）</b><span>当前编辑的房子的窥视点；悬停地图上的 ◉ 时显示的文案，保存后立即生效</span></div>

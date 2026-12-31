@@ -8557,6 +8557,54 @@ function stateExists(chatId) {
     return !!file && fs.existsSync(file);
 }
 
+function homeMapConfigValid(v) {
+    if (v == null || v === '') return true;
+    if (typeof v === 'object') return !Array.isArray(v);
+    try {
+        const o = JSON.parse(String(v));
+        return !!(o && typeof o === 'object' && !Array.isArray(o));
+    } catch (_) { return false; }
+}
+
+// 旧版服务端把 homeMapConfig 截断到 30000 字，存档里的户型字符串会变成半截 JSON；
+// 读取时发现损坏就尝试从同目录 .bak（上一次保存前的完整存档）里找回上一份可用户型配置。
+// 找回后用不覆盖 .bak 的方式写回主存档，避免把仅剩的可用备份冲掉。
+function repairBrokenHomeMapFromBackup(state, file) {
+    const widgets = state && state.hud && Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
+    const broken = widgets.filter(w => w && w.type === 'homemap'
+        && !homeMapConfigValid(w.homeMapConfig != null ? w.homeMapConfig : (w.config && w.config.homeMapConfig)));
+    if (!broken.length) return false;
+    const bak = storage.backupPath(file);
+    if (!fs.existsSync(bak)) return false;
+    let bakState = null;
+    try { bakState = JSON.parse(fs.readFileSync(bak, 'utf8')); } catch (_) { return false; }
+    const bakWidgets = bakState && bakState.hud && Array.isArray(bakState.hud.widgets) ? bakState.hud.widgets : [];
+    let changed = false;
+    for (const w of broken) {
+        const byId = bakWidgets.find(x => x && x.type === 'homemap' && String(x.id) === String(w.id));
+        const candidates = [byId, ...bakWidgets.filter(x => x && x.type === 'homemap' && x !== byId)].filter(Boolean);
+        const good = candidates.find(x => homeMapConfigValid(x.homeMapConfig != null ? x.homeMapConfig : (x.config && x.config.homeMapConfig)));
+        if (!good) continue;
+        const raw = good.homeMapConfig != null ? good.homeMapConfig : (good.config && good.config.homeMapConfig);
+        w.homeMapConfig = raw;
+        if (!w.config || typeof w.config !== 'object' || Array.isArray(w.config)) w.config = {};
+        w.config.homeMapConfig = raw;
+        changed = true;
+    }
+    if (!changed) return false;
+    addLog(state, 'widget', '检测到户型配置 JSON 损坏（旧版保存截断），已从 .bak 备份恢复上一份可用户型配置');
+    try {
+        state.updatedAt = new Date().toISOString();
+        if (!state.v || state.v < migrations.CURRENT_VERSION) state.v = migrations.CURRENT_VERSION;
+        state.log = (state.log || []).slice(-MAX_LOG);
+        state.checkpoints = (state.checkpoints || []).slice(-MAX_CHECKPOINTS);
+        storage.writeFileAtomic(file, JSON.stringify(state, null, 2), { backup: false });
+    } catch (err) {
+        console.warn('[marinara-engine] 恢复户型配置后写回失败：', err.message);
+    }
+    return true;
+}
+
 function loadState(chatId) {
     const file = statePath(chatId);
     if (!file) return null;
@@ -8616,8 +8664,10 @@ function loadState(chatId) {
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
         merged.checkpoints = Array.isArray(raw.checkpoints) ? raw.checkpoints.slice(-MAX_CHECKPOINTS) : [];
         merged.log = Array.isArray(raw.log) ? raw.log.slice(-MAX_LOG) : [];
+        const repairedHomeMap = repairBrokenHomeMapFromBackup(merged, file);
         // 升级后的存档立刻写回（写入前自动把旧版本文件备份为 .bak），下次读取就是最新版本
-        if (mig.changed) saveState(merged);
+        // 户型配置刚从 .bak 恢复时 helper 已写过主存档，这里不能再 saveState 把 .bak 覆盖成损坏版本
+        if (mig.changed && !repairedHomeMap) saveState(merged);
         return merged;
     } catch (err) {
         console.error('[marinara-engine] Failed to load state for', chatId, err.message);
@@ -12100,6 +12150,24 @@ function registerSessionRoutes(router) {
         if (!state) return;
         const incoming = Array.isArray(req.body && req.body.widgets) ? req.body.widgets : null;
         if (!incoming) { res.status(400).json({ ok: false, error: '缺少 widgets 列表' }); return; }
+        // 户型配置必须是完整合法 JSON：旧版服务端曾把它截断到 30000 字导致保存后 JSON 损坏、地图消失。
+        // 这里宁可拒绝保存并保留当前可用配置，也绝不把非法/超长截断的 JSON 写进存档。
+        for (const w of incoming) {
+            if (!w || String(w.type || '') !== 'homemap') continue;
+            const rawHm = w.homeMapConfig != null ? w.homeMapConfig : (w.config && w.config.homeMapConfig);
+            if (rawHm == null || rawHm === '') continue;
+            if (typeof rawHm === 'string' || typeof rawHm === 'number') {
+                const text = String(rawHm);
+                if (text.length > 1500000) { res.status(413).json({ ok: false, error: `户型配置太大（${text.length} 字，上限 1500000 字），未保存，当前配置保持不变` }); return; }
+                try {
+                    const obj = JSON.parse(text);
+                    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('必须是 JSON 对象');
+                } catch (err) {
+                    res.status(400).json({ ok: false, error: `户型配置 JSON 格式不对：${err.message}（未保存，当前配置保持不变）` });
+                    return;
+                }
+            }
+        }
         const before = Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
         let next = incoming.slice(0, 12).map((w, i) => hud.normalizeWidget(w, i)).filter(Boolean);
         // 父子归属校验：清掉指向不存在 / 自指 / 成环的 parentId；旧事件规则只有 mapWidgetId 时自动补归属

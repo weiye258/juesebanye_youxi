@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import * as feTree from '../src/domains/widget-tree.js';
@@ -11,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const hud = require(path.resolve(__dirname, '../server-plugin/engine/hud.js'));
 const srvTree = require(path.resolve(__dirname, '../server-plugin/engine/widget-tree.js'));
 const ruleEngine = require(path.resolve(__dirname, '../server-plugin/engine/ruleEngine.js'));
+const stateEngine = require(path.resolve(__dirname, '../server-plugin/engine/state.js'));
 
 test('normalizeWidgetParents：清掉缺失/自指/成环 parentId，旧事件规则 mapWidgetId 自动补归属', () => {
     const map = { id: 'map1', type: 'homemap', label: '地图' };
@@ -120,4 +123,26 @@ test('normalizeWidget 保留 parentId / aggregateChildren（默认 true）', () 
     const w3 = hud.normalizeWidget({ id: 'm2', type: 'homemap', label: '地图2', homeMapConfig: bigJson });
     assert.equal(w3.homeMapConfig, bigJson);
     assert.doesNotThrow(() => JSON.parse(w3.homeMapConfig));
+});
+
+test('存档里户型 JSON 被旧版截断损坏时，从 .bak 恢复上一份可用户型配置并保留备份', () => {
+    const chatId = '__tmp_hm_recover_' + Date.now();
+    const good = JSON.stringify({ title: '好户型', rooms: [{ id: 'a', name: '客厅' }] });
+    const file = path.join(__dirname, '../server-plugin/data', crypto.createHash('sha256').update(chatId, 'utf8').digest('hex').slice(0, 32) + '.json');
+    const bak = file + '.bak';
+    try {
+        const s = stateEngine.defaultState(chatId);
+        s.hud.widgets = [{ id: 'homemap_t', type: 'homemap', label: '地图', homeMapConfig: good, config: { homeMapConfig: good } }];
+        stateEngine.saveState(s);
+        stateEngine.saveState(s); // 第二次保存生成 .bak（仍是好配置）
+        const main = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const full = main.hud.widgets[0].homeMapConfig;
+        main.hud.widgets[0].homeMapConfig = full.slice(0, Math.floor(full.length / 2));
+        fs.writeFileSync(file, JSON.stringify(main), 'utf8');
+        const loaded = stateEngine.loadState(chatId);
+        assert.equal(loaded.hud.widgets[0].homeMapConfig, good);
+        assert.equal(JSON.parse(fs.readFileSync(bak, 'utf8')).hud.widgets[0].homeMapConfig, good);
+    } finally {
+        for (const f of [file, bak]) { try { fs.unlinkSync(f); } catch (_) { /* ignore */ } }
+    }
 });
