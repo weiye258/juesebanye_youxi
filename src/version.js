@@ -1,6 +1,6 @@
 // 前端版本标识：与服务端 server-plugin/engine/buildInfo.js 保持一致（单测会比对两者）。
 // 只用于“前后端运行版本是否一致”的自检提示，不参与存档数据格式。
-export const APP_BUILD = '2026-12-31.5';
+export const APP_BUILD = '2026-12-31.6';
 export const STATE_SCHEMA_VERSION = 3;
 
 export function showVersionMismatchBanner(info = {}) {

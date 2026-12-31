@@ -282,8 +282,13 @@ export function createPlayback(gs, deps = {}) {
     function onMessageProcessed(chatId) {
         const st = getState();
         if (!st || (st.mode !== 'game' && st.mode !== 'roleplay') || !st.chatId || st.chatId !== chatId) return;
-        const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
-        if (wantOpen && !gs.opened) setOpen(true);
+        // 自动打开全屏统一交给 index.syncGameScreen 判定：遵守 roleplayGameScreen（扮演模式默认走普通页面）、
+        // gameScreen 开关、开始游戏画面以及玩家「退出全屏」后的 dismissed 状态，避免新回复把刚退出的全屏又强行弹回来。
+        if (typeof handlers.syncGameScreen === 'function') handlers.syncGameScreen();
+        else {
+            const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
+            if (wantOpen && !gs.opened) setOpen(true);
+        }
         if (gs.opened) syncFromChat({ playLatest: true });
     }
 

@@ -12,3 +12,10 @@ export function usesFullScreenGameUI(settings, st) {
     if (st.mode === 'game') return true;
     return settings.roleplayGameScreen === true;
 }
+
+// 普通酒馆页面的 HUD 是否应隐藏：除「该模式默认由全屏承载」外，只要玩家手动退出过全屏游戏界面
+// （哪怕扮演模式没勾 roleplayGameScreen、是点右下角按钮临时进的全屏），在重新打开全屏或切换会话/模式前也不再显示控件。
+export function shouldHidePageHud(settings, st, dismissed) {
+    if (dismissed) return true;
+    return usesFullScreenGameUI(settings, st);
+}

@@ -93,7 +93,7 @@ import { createTurns } from './src/domains/turns.js';
 import { createPostprocess } from './src/domains/postprocess.js';
 import { createSessionOps } from './src/domains/session-ops.js';
 import { createPresetLib } from './src/domains/preset-lib.js';
-import { hasGameScreenMode, usesFullScreenGameUI } from './src/core/mode.js';
+import { hasGameScreenMode } from './src/core/mode.js';
 import { initFeatures, getFeatureController } from './src/core/features.js';
 import './src/hub/feature.js'; // 注册内置功能插件：秘语 Hub（独立界面 + 设置页分组都走功能注册表）
 import './src/ntr/feature.js'; // 注册内置功能插件：NTR 模拟（声音传播 / 遮挡地图 / 视角记录 / 上下文检查器）
@@ -422,6 +422,7 @@ const { savePluginPresetWidgets, openPresetWidgetsModal, openPromptPresetsModal,
 const handlers = {
     rt,
     settings,
+    getGameScreenDismissed: () => !!rt.gameScreenDismissed,
     rulesets: rt.availableRulesets,
     saveSettings,
     onEnabledChange: () => { try { applyEnabledState(); } catch (err) { console.warn('[yanyuantai] applyEnabledState', err); } },
@@ -513,6 +514,7 @@ rt.gameUI = createGameUI({
     renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks,
     saveWidgets: handlers.saveWidgets,
     showToast: (m) => showToast(m),
+    syncGameScreen: () => { try { syncGameScreen(); } catch (_) { /* ignore */ } },
     isBusy: () => ((rt.turnRunning || 0) > 0) || !!rt.nextBusy,
     isStartScreenOpen: () => { try { return isStartScreenOpen() || startScreenEligible(); } catch (_) { return false; } },
     onChoose: (text) => chooseNextTurn(text),
@@ -534,13 +536,12 @@ rt.gameUI = createGameUI({
     onExit: () => {
         rt.gameScreenDismissed = true;
         rt.gameUI.setOpen(false);
-        // 退出全屏后普通酒馆页面不残留 HUD 控件（全屏游戏界面承载时这些控件只在全屏里出现）
-        try {
-            if (usesFullScreenGameUI(settings, rt.state)) {
-                const hud = document.getElementById('mari-hud');
-                if (hud) hud.style.display = 'none';
-            }
-        } catch (_) { /* ignore */ }
+        // 退出全屏后普通酒馆页面不残留 HUD 控件：无论主持还是扮演、无论是否勾选 roleplayGameScreen，
+        // 只要玩家从全屏退出来，就由 gameScreenDismissed 统一隐藏 #mari-hud，直到重新打开或切换会话/模式
+        try { rt.ui.refreshHud(); } catch (_) {
+            const hud = document.getElementById('mari-hud');
+            if (hud) hud.style.display = 'none';
+        }
         showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「游戏界面」可重新打开');
     },
 });

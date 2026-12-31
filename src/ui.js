@@ -537,7 +537,5 @@ export function createUI(handlers) {
         return item;
     }
 
-    return { render, setEnabled, setRulesets, togglePanel, showToast, openWidgetEditor, openNewWidgetEditor, openWidgetList, openTab, refreshLlmLog: () => { try { if (uiState.activeTab === 'log' && !uiState.collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return uiState.activeTab; } };
+    return { render, refreshHud: () => { if (lastState) applyHud(lastState); }, setEnabled, setRulesets, togglePanel, showToast, openWidgetEditor, openNewWidgetEditor, openWidgetList, openTab, refreshLlmLog: () => { try { if (uiState.activeTab === 'log' && !uiState.collapsed) loadLlmLogs(); } catch (_) { /* ignore */ } }, get activeTab() { return uiState.activeTab; } };
 }
-
-

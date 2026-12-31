@@ -16,7 +16,7 @@ import { pairPoseOptionsHtml } from '../widgets/editor-fields.js';
 import { renderWidget, renderMap, renderCharCards, renderQuestCard, renderClocks } from './widgets-view.js';
 import { syncFeatureWidgets } from '../widgets/feature-widgets.js';
 import { isWidgetHidden } from '../domains/widget-tree.js';
-import { usesFullScreenGameUI } from '../core/mode.js';
+import { shouldHidePageHud } from '../core/mode.js';
 
 export function createHudLayer(deps) {
     const { settings, handlers, hudRoot, hudEls, hiddenWidgets, blankWidget, newWidgetId, loadCollapsed, loadHiddenWidgets, showToast, getLastState } = deps;
@@ -257,7 +257,8 @@ export function createHudLayer(deps) {
     }
 
     function applyHud(state) {
-        const fullscreen = usesFullScreenGameUI(settings, state);
+        const dismissed = typeof handlers.getGameScreenDismissed === 'function' && !!handlers.getGameScreenDismissed();
+        const fullscreen = shouldHidePageHud(settings, state, dismissed);
         // 主持模式 / 开启全屏的扮演模式：HUD 控件只属于全屏游戏界面。
         // 全屏打开时由 body.mari-game-open 隐藏，退出全屏后普通酒馆页面同样不显示（只留右下角「游戏界面」入口可重开）。
         // 未启用全屏（关闭 gameScreen 或扮演模式未开 roleplayGameScreen）时才在普通页面显示 HUD。
