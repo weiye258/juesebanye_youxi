@@ -2,7 +2,7 @@
 import { isThresholdWidgetType } from '../rules.js';
 import { pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
-import { hmApplyPeepRows, hmApplyMap3dFields } from '../widgets/editor-fields.js';
+import { hmApplyPeepRows, hmApplyMap3dFields, hmSyncModularTextarea } from '../widgets/editor-fields.js';
 import { widgetKindOf } from '../widgets/definitions.js';
 import { getWidgetType } from '../widgets/registry.js';
 import { normalizeWidgetParents, resolveHostWidget } from '../domains/widget-tree.js';
@@ -202,6 +202,7 @@ export function createWidgetSave(deps) {
             next.config.ruleConfig = next.ruleConfig;
             next.position = 'hud_right';
         } else if (next.type === 'homemap') {
+            if (body.querySelector('[data-hm-modular]')) hmSyncModularTextarea(body);
             let hmText = val('homeMapConfig');
             if (body.querySelector('[data-hm-peep-list]')) hmText = hmApplyPeepRows(hmText, body);
             if (body.querySelector('[data-hm3d-editor]')) hmText = hmApplyMap3dFields(hmText, body);
@@ -209,9 +210,17 @@ export function createWidgetSave(deps) {
             if (next.homeMapConfig) {
                 try {
                     const obj = JSON.parse(next.homeMapConfig);
-                    if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) throw new Error('缺少 rooms 数组');
+                    if (obj && Array.isArray(obj.houses)) {
+                        if (!obj.houses.length) throw new Error('至少需要一套房子');
+                        const hasRoom = obj.houses.some(h => h && Array.isArray(h.rooms) && h.rooms.length);
+                        if (!hasRoom) throw new Error('至少需要一套房子里摆上一间房');
+                    } else if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) {
+                        throw new Error('需要包含 rooms 数组（或 houses 房子列表）');
+                    }
+                    // 落盘用紧凑 JSON（编辑框下次打开仍会格式化显示），避免多套房子后状态文件过大
+                    next.homeMapConfig = JSON.stringify(obj);
                 } catch (err) {
-                    showToast('户型配置 JSON 格式不对（需要包含 rooms 数组）：' + err.message);
+                    showToast('户型配置格式不对：' + err.message);
                     return;
                 }
             }

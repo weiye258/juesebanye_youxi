@@ -1,5 +1,6 @@
 // 多角色作息 · 地图与房间来源解析（家庭户型图 / 节点地图 / 自定义）（P3 从 schedule.js 拆出）
 import { esc } from '../core/dom.js';
+import { parseHudHomeMapConfig } from '../hudmap/config.js';
 import { SCHEDULE_DEFAULT_HOME_ROOMS, scheduleTimeToMinutes } from './model.js';
 
 export function findWidgetInState(state, id) {
@@ -15,7 +16,7 @@ export function scheduleMapInfo(state, cfg) {
     let homeRooms = [];
     if (hm) {
         try {
-            const hc = typeof hm.homeMapConfig === 'string' ? JSON.parse(hm.homeMapConfig || '{}') : (hm.homeMapConfig || {});
+            const hc = parseHudHomeMapConfig(hm.homeMapConfig != null ? hm.homeMapConfig : (hm.config && hm.config.homeMapConfig));
             (Array.isArray(hc.rooms) ? hc.rooms : []).forEach(r => {
                 const name = String(r && (r.name || r.id) || '').trim().slice(0, 40);
                 if (name && !homeRooms.includes(name)) homeRooms.push(name);

@@ -521,10 +521,16 @@ export function homemapWidget(state) {
 }
 
 // 户型图配置优先级：控件自己的 homeMapConfig > 设置页旧 hudHomeMapConfig > 内置默认
-export function resolveHudHomeMapConfig(state, settings, widget) {
+// opts.contextText 可显式传最近剧情文本；不传时自动读取最近聊天消息（按房子名字/别名匹配）
+export function resolveHudHomeMapConfig(state, settings, widget, opts) {
     const w = widget || homemapWidget(state);
     const raw = w && (w.homeMapConfig || (w.config && w.config.homeMapConfig));
-    return parseHudHomeMapConfig(raw || (settings && settings.hudHomeMapConfig));
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const contextText = o.contextText != null ? String(o.contextText) : collectHudHomeMapContextText(state);
+    return parseHudHomeMapConfig(raw || (settings && settings.hudHomeMapConfig), {
+        contextText,
+        fallbackHouseId: o.fallbackHouseId,
+    });
 }
 
 export function defaultHudHomeMapJson() {
@@ -613,10 +619,351 @@ function parseRoomPoints(raw, room, def, kind) {
     return makeRoomPointList({ id: room.id, scene: room.scene }, kind);
 }
 
-export function parseHudHomeMapConfig(raw) {
+// ── 模块化地图：房间配件池（roomParts） + 可拼装房子（houses） ──
+// 一套地图 = 全局规则（map3d/effects/visibility/pairPoses/sceneStages/storyInject）
+//            + 全局房间配件池（可被多套房子复用）
+//            + 多套房子（每套 = 房间摆放 rooms + 门 doors + 窥视点 peepPoints + 遮挡 occluders + 声源 emitters）
+// 运行时解析：上下文提到哪套房子的名字/别名，就拼装哪套；没提到时用默认房子（再退第一套）。
+const MOD_HOUSE_ID_RE = /[^\w\u4e00-\u9fa5-]+/g;
+function modSafeId(s, prefix, used) {
+    let base = String(s == null ? '' : s).trim().replace(MOD_HOUSE_ID_RE, '_').replace(/^_+|_+$/g, '').slice(0, 40) || prefix;
+    let id = base, n = 2;
+    while (used && used.has(id)) id = `${base}_${n++}`;
+    if (used) used.add(id);
+    return id;
+}
+function modToTextList(v) {
+    if (Array.isArray(v)) return v.map(x => String(x == null ? '' : x).trim()).filter(Boolean).slice(0, 24);
+    return String(v == null ? '' : v).split(/[,，、;；\r\n]+/).map(x => x.trim()).filter(Boolean).slice(0, 24);
+}
+function modNum(v) {
+    if (v === '' || v == null) return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+}
+function modRoomPartFromRoom(r, id) {
+    const o = r || {};
+    return {
+        id,
+        name: String(o.name || id || '房间').slice(0, 16),
+        scene: String(o.scene || o.id || 'living').slice(0, 20),
+        privacy: String(o.privacy || 'open').slice(0, 16),
+        privacyLabel: String(o.privacyLabel || '').slice(0, 12),
+        keywords: modToTextList(o.keywords),
+        peek: String(o.peek || '').slice(0, 120),
+        sound: String(o.sound || '').slice(0, 30),
+    };
+}
+export function normalizeRoomPart(p, i, used) {
+    const o = p && typeof p === 'object' ? p : {};
+    const id = modSafeId(o.id || `part_${i + 1}`, `part_${i + 1}`, used);
+    return modRoomPartFromRoom(o, id);
+}
+function normalizePlacement(pl, i, partIds, usedRoomIds) {
+    const o = pl && typeof pl === 'object' ? pl : {};
+    const part = String(o.part || o.partId || '').trim();
+    const id = modSafeId(o.id || part || `room_${i + 1}`, `room_${i + 1}`, usedRoomIds);
+    const out = { part: part || id, id };
+    if (o.name != null && String(o.name).trim()) out.name = String(o.name).trim().slice(0, 16);
+    for (const k of ['x', 'y', 'w', 'h', 'x3d', 'y3d']) {
+        const n = modNum(o[k]);
+        if (n !== undefined) out[k] = n;
+    }
+    const fl = modNum(o.floor);
+    if (fl !== undefined) out.floor = Math.min(3, Math.max(1, Math.round(fl)));
+    if (o.light && ['on', 'dim', 'off'].includes(String(o.light))) out.light = String(o.light);
+    // 兼容旧写法：直接写房间字段、没写 part 的摆放
+    if (!part) {
+        if (!out.name && o.name) out.name = String(o.name).slice(0, 16);
+    }
+    return out;
+}
+function normalizeHouse(h, i, partIds, usedHouseIds) {
+    const o = h && typeof h === 'object' ? h : {};
+    const id = modSafeId(o.id || `house_${i + 1}`, `house_${i + 1}`, usedHouseIds);
+    const usedRoomIds = new Set();
+    const rawRooms = Array.isArray(o.rooms) ? o.rooms : (Array.isArray(o.placements) ? o.placements : []);
+    const rooms = rawRooms.filter(r => r && typeof r === 'object').map((r, j) => normalizePlacement(r, j, partIds, usedRoomIds));
+    const out = {
+        id,
+        name: String(o.name || o.title || (i === 0 ? '默认房子' : `房子${i + 1}`)).trim().slice(0, 24) || `房子${i + 1}`,
+        keywords: modToTextList(o.keywords),
+        default: !!o.default,
+        autoDoors: o.autoDoors !== false && (!Array.isArray(o.doors) || !o.doors.length),
+        rooms,
+        doors: Array.isArray(o.doors) ? o.doors.filter(d => d && d.a && d.b).map((d, j) => ({ ...d, id: String(d.id || `door_${j + 1}`).slice(0, 40) })).slice(0, 80) : [],
+        peepPoints: Array.isArray(o.peepPoints) ? o.peepPoints.filter(p => p && (p.from || p.to)) : [],
+        occluders: Array.isArray(o.occluders) ? o.occluders.filter(x => x && (x.room || x.id)) : [],
+        emitters: Array.isArray(o.emitters) ? o.emitters.filter(x => x && (x.room || x.id)) : [],
+    };
+    if (o.subtitle != null) out.subtitle = String(o.subtitle).slice(0, 80);
+    return out;
+}
+export function normalizeRoomParts(list) {
+    const used = new Set();
+    return (Array.isArray(list) ? list : []).filter(p => p && typeof p === 'object').slice(0, 96)
+        .map((p, i) => normalizeRoomPart(p, i, used));
+}
+export function normalizeHouses(list, partIds) {
+    const used = new Set();
+    const houses = (Array.isArray(list) ? list : []).filter(h => h && typeof h === 'object').slice(0, 24)
+        .map((h, i) => normalizeHouse(h, i, partIds, used));
+    // 只允许一套默认房子
+    let seenDefault = false;
+    for (const h of houses) {
+        if (h.default && !seenDefault) seenDefault = true;
+        else if (h.default) h.default = false;
+    }
+    if (houses.length && !seenDefault) houses[0].default = true;
+    return houses;
+}
+function deriveAutoDoors(rooms) {
+    const valid = (rooms || []).filter(r => r && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(Number(r[k]))));
+    const pairs = [];
+    const GAP = 10;
+    for (let i = 0; i < valid.length; i++) {
+        for (let j = i + 1; j < valid.length; j++) {
+            const a = valid[i], b = valid[j];
+            const ax1 = Number(a.x), ay1 = Number(a.y), ax2 = ax1 + Number(a.w), ay2 = ay1 + Number(a.h);
+            const bx1 = Number(b.x), by1 = Number(b.y), bx2 = bx1 + Number(b.w), by2 = by1 + Number(b.h);
+            const oy1 = Math.max(ay1, by1), oy2 = Math.min(ay2, by2);
+            const ox1 = Math.max(ax1, bx1), ox2 = Math.min(ax2, bx2);
+            // 左右相邻：竖墙重叠
+            const gapV = Math.max(bx1 - ax2, ax1 - bx2);
+            if (gapV >= -GAP && gapV <= GAP && oy2 - oy1 >= 20) {
+                pairs.push({ i, j, d: Math.max(0, gapV), ax: Math.round((ax2 + bx1) / 2), y: Math.round((oy1 + oy2) / 2) });
+                continue;
+            }
+            // 上下相邻：横墙重叠
+            const gapH = Math.max(by1 - ay2, ay1 - by2);
+            if (gapH >= -GAP && gapH <= GAP && ox2 - ox1 >= 20) {
+                pairs.push({ i, j, d: Math.max(0, gapH), x: Math.round((ox1 + ox2) / 2), ay: Math.round((ay2 + by1) / 2) });
+            }
+        }
+    }
+    pairs.sort((p, q) => p.d - q.d);
+    return pairs.slice(0, 60).map((p, k) => ({
+        id: `auto_door_${k + 1}`,
+        a: String(valid[p.i].id), b: String(valid[p.j].id),
+        state: 'closed', label: '',
+        ...(p.x != null ? { x: p.x, y: p.ay } : { x: p.ax, y: p.y }),
+    }));
+}
+export function pickHouseByText(houses, contextText) {
+    const text = String(contextText || '');
+    if (!text.trim()) return '';
+    const lower = text.toLowerCase();
+    let bestId = '', bestPos = -1, bestLen = 0;
+    for (const h of (Array.isArray(houses) ? houses : [])) {
+        if (!h || !h.id) continue;
+        const terms = new Set([h.name, ...(Array.isArray(h.keywords) ? h.keywords : []), h.id]
+            .map(x => String(x == null ? '' : x).trim()).filter(Boolean));
+        for (const term of terms) {
+            const t = term.toLowerCase();
+            if (!t) continue;
+            // 太短的通用词（如「家」「房」）避免误判：至少 2 个字或带区分度的 ASCII/数字
+            if (t.length < 2 && !h.keywords.includes(term)) continue;
+            const idx = lower.lastIndexOf(t);
+            if (idx > bestPos || (idx === bestPos && idx >= 0 && term.length > bestLen)) {
+                bestId = h.id; bestPos = idx; bestLen = term.length;
+            }
+        }
+    }
+    return bestPos >= 0 ? bestId : '';
+}
+export function collectHudHomeMapContextText(state) {
+    const parts = [];
+    try {
+        const st = typeof window !== 'undefined' && window.SillyTavern && typeof window.SillyTavern.getContext === 'function'
+            ? window.SillyTavern.getContext() : null;
+        const chat = st && Array.isArray(st.chat) ? st.chat : null;
+        if (chat && chat.length) {
+            const recent = chat.slice(-14);
+            let text = recent.map(m => {
+                const who = m && m.name ? `${m.name}：` : '';
+                const body = m && (m.mes != null ? m.mes : (m.message != null ? m.message : m.content));
+                return who + String(body == null ? '' : body).slice(0, 1200);
+            }).join('\n');
+            if (text.length > 10000) text = text.slice(-10000);
+            parts.push(text);
+        }
+    } catch (_) { /* ignore */ }
+    const s = state || {};
+    const act = s.active || {};
+    if (act.location || act.whereYouAre) parts.push(String(act.location || '') + ' ' + String(act.whereYouAre || ''));
+    if (Array.isArray(s.recentEvents)) {
+        parts.push(s.recentEvents.slice(-20).map(e => (e && typeof e === 'object') ? String(e.text || e.summary || e.content || '') : String(e || '')).join('\n'));
+    }
+    return parts.join('\n');
+}
+/**
+ * 把模块化配置解析成一套当前生效的扁平配置对象 + 模块原始数据。
+ * contextText：最近剧情文本（用于匹配房子名字/别名）；没给就按默认房子。
+ */
+export function resolveModularConfigObject(rawObj, opts) {
+    const o = rawObj && typeof rawObj === 'object' ? rawObj : {};
+    const roomParts = normalizeRoomParts(o.roomParts);
+    const houses = normalizeHouses(o.houses, new Set(roomParts.map(p => p.id)));
+    if (!houses.length) return null;
+    const contextText = opts && opts.contextText != null ? String(opts.contextText) : '';
+    const fallbackId = opts && opts.fallbackHouseId && houses.some(h => h.id === String(opts.fallbackHouseId)) ? String(opts.fallbackHouseId) : '';
+    const pickedByText = pickHouseByText(houses, contextText);
+    const defaultHouse = houses.find(h => h.default) || houses[0];
+    const house = houses.find(h => h.id === pickedByText)
+        || (fallbackId ? houses.find(h => h.id === fallbackId) : null)
+        || defaultHouse;
+    const partMap = new Map(roomParts.map(p => [p.id, p]));
+    const usedIds = new Set();
+    const rooms = house.rooms.map((pl, idx) => {
+        const part = partMap.get(pl.part) || {};
+        let id = modSafeId(pl.id || pl.part || part.id || `room_${idx + 1}`, `room_${idx + 1}`, usedIds);
+        const r = {
+            id,
+            name: String(pl.name || part.name || id).slice(0, 16),
+            scene: String(part.scene || pl.scene || '').slice(0, 20),
+            privacy: String(part.privacy || pl.privacy || 'open').slice(0, 16),
+            privacyLabel: String(part.privacyLabel != null ? part.privacyLabel : (pl.privacyLabel || '')).slice(0, 12),
+            keywords: Array.isArray(part.keywords) && part.keywords.length ? part.keywords.slice() : (Array.isArray(pl.keywords) ? pl.keywords.slice() : []),
+            peek: String(part.peek != null && part.peek !== '' ? part.peek : (pl.peek || '')).slice(0, 120),
+            sound: String(part.sound != null && part.sound !== '' ? part.sound : (pl.sound || '')).slice(0, 30),
+            light: ['on', 'dim', 'off'].includes(String(pl.light || '')) ? String(pl.light) : 'on',
+        };
+        for (const k of ['x', 'y', 'w', 'h', 'floor', 'x3d', 'y3d']) {
+            if (pl[k] != null && Number.isFinite(Number(pl[k]))) r[k] = Number(pl[k]);
+        }
+        return r;
+    });
+    // 房间缺坐标的自动排版，保证自动门也能按相邻关系生成
+    if (rooms.length) {
+        const missing = rooms.some(r => !['x', 'y', 'w', 'h'].every(k => Number.isFinite(Number(r[k]))));
+        if (missing) {
+            const autoLayout = layoutCustomRooms(rooms, []);
+            for (const r of rooms) {
+                const pos = autoLayout.get(r);
+                if (pos) { r.x = pos.x; r.y = pos.y; r.w = pos.w; r.h = pos.h; }
+            }
+        }
+    }
+    let doors = Array.isArray(house.doors) ? house.doors.slice() : [];
+    if (!doors.length && house.autoDoors) doors = deriveAutoDoors(rooms);
+    const roomIdSet = new Set(rooms.map(r => r.id));
+    const emitters = (Array.isArray(house.emitters) && house.emitters.length
+        ? house.emitters
+        : (Array.isArray(o.emitters) ? o.emitters : [])).filter(e => e && e.room && roomIdSet.has(String(e.room)));
+    const flat = {
+        ...o,
+        title: String(house.name || o.title || '').slice(0, 80) || o.title,
+        subtitle: String(house.subtitle != null ? house.subtitle : (o.subtitle || '')).slice(0, 120),
+        rooms,
+        doors,
+        peepPoints: Array.isArray(house.peepPoints) ? house.peepPoints.slice() : [],
+        occluders: Array.isArray(house.occluders) ? house.occluders.slice() : [],
+        emitters,
+    };
+    return { flat, roomParts, houses, activeHouseId: house.id, activeHouseName: house.name, pickedByText };
+}
+/** 给编辑器和保存用：把任意（旧扁平 / 新模块化）配置整理成一份模块化配置对象 */
+export function modularizeHudHomeMap(cfg) {
+    const c = cfg && typeof cfg === 'object' ? cfg : parseHudHomeMapConfig(cfg);
+    // 已有模块化数据：保留，但把当前生效房子的摆放坐标回填（缺坐标的自动排版结果给 UI 显示）
+    if (Array.isArray(c.roomParts) && Array.isArray(c.houses) && c.houses.length) {
+        const roomParts = normalizeRoomParts(c.roomParts);
+        const houses = normalizeHouses(c.houses, new Set(roomParts.map(p => p.id)));
+        const editorId = String(c.editorHouseId || c.activeHouseId || '').trim();
+        const active = houses.find(h => h.id === editorId) || houses.find(h => h.default) || houses[0];
+        if (active && active.id === c.activeHouseId && Array.isArray(c.rooms) && c.rooms.length) {
+            const byId = new Map(c.rooms.map(r => [String(r.id), r]));
+            active.rooms = active.rooms.map(pl => {
+                const r = byId.get(String(pl.id));
+                if (!r) return pl;
+                const next = { ...pl };
+                for (const k of ['x', 'y', 'w', 'h', 'floor', 'x3d', 'y3d']) {
+                    if (next[k] == null && r[k] != null && Number.isFinite(Number(r[k]))) next[k] = Number(r[k]);
+                }
+                return next;
+            });
+        }
+        return buildModularOutput(c, roomParts, houses, active ? active.id : (houses[0] && houses[0].id));
+    }
+    // 旧扁平配置 → 自动迁移成「一套默认房子 + 对应房间配件」
+    const parts = [];
+    const usedPartIds = new Set();
+    for (const r of (Array.isArray(c.rooms) ? c.rooms : [])) {
+        if (!r || !r.name) continue;
+        const id = modSafeId(r.id || r.name, `part_${parts.length + 1}`, usedPartIds);
+        parts.push(modRoomPartFromRoom(r, id));
+    }
+    const roomParts = normalizeRoomParts(parts);
+    const usedRoomIds = new Set();
+    const rooms = (Array.isArray(c.rooms) ? c.rooms : []).filter(r => r && r.name).map((r, i) => {
+        const part = roomParts[i] || roomParts[0];
+        const pl = normalizePlacement({
+            id: r.id, part: part ? part.id : '', name: r.name,
+            x: r.x, y: r.y, w: r.w, h: r.h, floor: r.floor, x3d: r.x3d, y3d: r.y3d, light: r.light,
+        }, i, new Set(roomParts.map(p => p.id)), usedRoomIds);
+        return pl;
+    });
+    const house = normalizeHouse({
+        id: 'house_main',
+        name: String(c.title || '默认房子').slice(0, 24) || '默认房子',
+        subtitle: c.subtitle || '',
+        keywords: [],
+        default: true,
+        autoDoors: !(Array.isArray(c.doors) && c.doors.length),
+        rooms,
+        doors: c.doors, peepPoints: c.peepPoints, occluders: c.occluders, emitters: c.emitters,
+    }, 0, new Set(roomParts.map(p => p.id)), new Set());
+    return buildModularOutput(c, roomParts, [house], house.id);
+}
+function buildModularOutput(c, roomParts, houses, editorHouseId) {
+    const active = houses.find(h => h.id === editorHouseId) || houses.find(h => h.default) || houses[0];
+    const activeRooms = new Set((active && Array.isArray(active.rooms) ? active.rooms : []).map(p => String(p.id || p.part)));
+    return {
+        version: 2,
+        title: active ? active.name : (c.title || ''),
+        subtitle: active && active.subtitle != null ? active.subtitle : (c.subtitle || ''),
+        editorHouseId: active ? active.id : '',
+        roomParts,
+        houses,
+        visibility: c.visibility,
+        map3d: c.map3d,
+        effects: c.effects,
+        storyInject: c.storyInject,
+        pairPoses: c.pairPoses,
+        sceneStages: c.sceneStages,
+        // 兼容旧读取点（比如还没升级的代码只读顶层 rooms）：顶层放当前生效房子的平铺信息
+        rooms: active && active.id === c.activeHouseId && Array.isArray(c.rooms) ? c.rooms.filter(r => r && activeRooms.has(String(r.id))) : [],
+        peepPoints: active ? active.peepPoints : (c.peepPoints || []),
+        occluders: active ? active.occluders : (c.occluders || []),
+        emitters: active ? active.emitters : (c.emitters || []),
+    };
+}
+
+export function parseHudHomeMapConfig(raw, opts) {
     if (!raw) return cloneDefault();
     try {
-        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        let obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        let modularMeta = null;
+        if (obj && typeof obj === 'object' && Array.isArray(obj.houses) && obj.houses.length) {
+            const alreadyResolved = Array.isArray(obj.rooms) && obj.rooms.length && obj.activeHouseId
+                && obj.houses.some(h => h && String(h.id) === String(obj.activeHouseId));
+            const resolved = alreadyResolved ? {
+                flat: obj,
+                roomParts: normalizeRoomParts(obj.roomParts),
+                houses: normalizeHouses(obj.houses, new Set(normalizeRoomParts(obj.roomParts).map(p => p.id))),
+                activeHouseId: String(obj.activeHouseId),
+                activeHouseName: String(obj.activeHouseName || ''),
+            } : resolveModularConfigObject(obj, opts);
+            if (resolved) {
+                obj = resolved.flat;
+                modularMeta = {
+                    roomParts: resolved.roomParts,
+                    houses: resolved.houses,
+                    activeHouseId: resolved.activeHouseId,
+                    activeHouseName: resolved.activeHouseName,
+                };
+            }
+        }
         if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) return cloneDefault();
         const base = cloneDefault();
         base.title = String(obj.title || base.title);
@@ -1014,6 +1361,14 @@ export function parseHudHomeMapConfig(raw) {
                 rh: o.rh != null && Number.isFinite(Number(o.rh)) ? clampNum(o.rh, 0, 0.05, 1) : null,
             };
         }).slice(0, 40);
+        if (modularMeta) {
+            base.roomParts = modularMeta.roomParts;
+            base.houses = modularMeta.houses;
+            base.activeHouseId = modularMeta.activeHouseId;
+            base.activeHouseName = modularMeta.activeHouseName;
+            const editId = obj.editorHouseId ? String(obj.editorHouseId) : '';
+            base.editorHouseId = modularMeta.houses.some(h => h.id === editId) ? editId : modularMeta.activeHouseId;
+        }
         return base;
     } catch (_) {
         return cloneDefault();

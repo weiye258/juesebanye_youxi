@@ -10,7 +10,7 @@
  * ui.js 通过导入使用它们（编辑器事件处理仍留在 ui.js）。
  */
 import { esc } from '../core/dom.js';
-import { defaultHudHomeMapJson } from '../hudmap.js';
+import { defaultHudHomeMapJson, parseHudHomeMapConfig, modularizeHudHomeMap } from '../hudmap.js';
 import { VRM_MODEL_OPTIONS } from '../hudmap/map3d-data.js';
 import { defaultRuleConfigJson, hostRuleExampleJson } from '../rules.js';
 import { scheduleDefaultConfigJson, SCHEDULE_GEN_DEFAULT_PROMPT } from '../schedule.js';
@@ -42,9 +42,50 @@ const HM_PEEP_LEVELS = [['full', '清楚可见'], ['partial', '只看得到局�
 export function hmParseConfigText(text) {
     try {
         const obj = JSON.parse(String(text || ''));
-        if (obj && typeof obj === 'object' && Array.isArray(obj.rooms)) return obj;
+        if (obj && typeof obj === 'object') {
+            if (Array.isArray(obj.houses) && obj.houses.length) {
+                return parseHudHomeMapConfig(obj, { contextText: '', fallbackHouseId: obj.editorHouseId || obj.activeHouseId });
+            }
+            if (Array.isArray(obj.rooms)) {
+                if (!obj.rooms.length) return obj;
+                return parseHudHomeMapConfig(obj, { contextText: '', fallbackHouseId: obj.editorHouseId || obj.activeHouseId });
+            }
+        }
     } catch (_) { /* ignore */ }
-    try { return JSON.parse(defaultHudHomeMapJson()); } catch (_) { return { rooms: [], peepPoints: [] }; }
+    try { return parseHudHomeMapConfig(null); } catch (_) { return { rooms: [], peepPoints: [] }; }
+}
+function hmRawConfigObj(text) {
+    let obj = null;
+    try { obj = JSON.parse(String(text || '')); } catch (_) { obj = null; }
+    if (obj && typeof obj === 'object' && Array.isArray(obj.houses) && obj.houses.length) return obj;
+    return modularizeHudHomeMap(hmParseConfigText(text));
+}
+function hmActiveHouseOfObj(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    if (Array.isArray(obj.houses) && obj.houses.length) {
+        const id = String(obj.editorHouseId || obj.activeHouseId || '').trim();
+        return obj.houses.find(h => h && String(h.id) === id)
+            || obj.houses.find(h => h && h.default)
+            || obj.houses[0];
+    }
+    return obj;
+}
+export function hmModularConfigTextFromRaw(rawText) {
+    return JSON.stringify(modularizeHudHomeMap(hmParseConfigText(rawText)), null, 2);
+}
+export function hmAddPeepPointText(cfgText) {
+    const obj = hmRawConfigObj(cfgText);
+    const flat = hmParseConfigText(cfgText);
+    const house = hmActiveHouseOfObj(obj);
+    if (!house) return cfgText;
+    if (!Array.isArray(house.peepPoints)) house.peepPoints = [];
+    const rooms = Array.isArray(flat.rooms) ? flat.rooms : [];
+    const from = (rooms[0] && rooms[0].id) || '';
+    const to = (rooms[1] && rooms[1].id) || from;
+    let id = `peep_${Date.now().toString(36)}`, n = 2;
+    while (house.peepPoints.some(p => p && String(p.id || '') === id)) id = `peep_${Date.now().toString(36)}_${n++}`;
+    house.peepPoints.push({ id, name: '新窥视点', from, to, via: '门缝', level: 'partial', parts: [], visible: '', clarity: 0.5, sound: '', x: 0, y: 0 });
+    return JSON.stringify(obj, null, 2);
 }
 function hmPeepRoomOptions(rooms, selected) {
     const list = Array.isArray(rooms) ? rooms : [];
@@ -116,7 +157,9 @@ export function hmApplyPeepRows(cfgText, body) {
     let obj = null;
     try { obj = JSON.parse(String(cfgText || '')); } catch (_) { return cfgText; }
     if (!obj || typeof obj !== 'object') return cfgText;
-    obj.peepPoints = hmReadPeepRows(body);
+    const house = hmActiveHouseOfObj(obj);
+    if (house) house.peepPoints = hmReadPeepRows(body);
+    else obj.peepPoints = hmReadPeepRows(body);
     return JSON.stringify(obj, null, 2);
 }
 export function hmSyncPeepTextarea(body) {
@@ -126,7 +169,9 @@ export function hmSyncPeepTextarea(body) {
     try { obj = JSON.parse(String(ta.value || '')); } catch (_) { obj = null; }
     if (!obj || typeof obj !== 'object') return;
     try {
-        obj.peepPoints = hmReadPeepRows(body);
+        const house = hmActiveHouseOfObj(obj);
+        if (house) house.peepPoints = hmReadPeepRows(body);
+        else obj.peepPoints = hmReadPeepRows(body);
         ta.value = JSON.stringify(obj, null, 2);
     } catch (_) { /* ignore */ }
 }
@@ -222,10 +267,12 @@ export function hmMap3dEditorHtml(cfgText, state) {
             ${rows}
         </div>
         <div><button type="button" data-hm3d-model-add="1">+ 给角色指定 VRM 模型</button></div>
-        <label>VRM 双人动作自动触发（pairAuto JSON：enabled、poseActions 场景姿势→动作 key、rules 关键词规则 [{action,keywords,room,pose}]、roles 角色→f/m、maleModels、allowExplicitKey、allowCatalogMatch）
+        <details class="mari-hm3d-adv">
+        <summary>高级：双人动作自动触发 / 舞台调度 / 场景播放链规则（默认收起，点开可改）</summary>
+        <label>VRM 双人动作自动触发（pairAuto：enabled、poseActions 场景姿势→动作 key、rules 关键词规则 [{action,keywords,room,pose}]、roles 角色→f/m、maleModels、allowExplicitKey、allowCatalogMatch）
             <textarea rows="10" data-hm3d="pairAuto" spellcheck="false">${esc(pairAutoJson)}</textarea>
         </label>
-        <div class="mari-hint">舞台调度（stage JSON：enabled、autoInfer、prompt 舞台标签提示词、anchors 按房间 scene/房间 id 配置交互锚点 [{id,label,type,rx,ry,face,capacity,poses,keywords}]）。模型用 <code>[stage: who="角色名", room="房间名", at="沙发", pose="sit_close", with="搭档", cover="毛毯", act="动作"]</code> 输出意图；程序按锚点映射成真实站位、移动过渡和双人动作。</div>
+        <div class="mari-hint">舞台调度（stage：enabled、autoInfer、prompt 舞台标签提示词、anchors 按房间 scene/房间 id 配置交互锚点 [{id,label,type,rx,ry,face,capacity,poses,keywords}]）。模型用 <code>[stage: who="角色名", room="房间名", at="沙发", pose="sit_close", with="搭档", cover="毛毯", act="动作"]</code> 输出意图；程序按锚点映射成真实站位、移动过渡和双人动作。</div>
         <label>舞台调度（stage JSON：enabled、autoInfer、prompt → 模型 [stage: …] 提示词、anchors 房间交互锚点）
             <textarea rows="12" data-hm3d="stage" spellcheck="false">${esc(stageJson)}</textarea>
         </label>
@@ -233,6 +280,7 @@ export function hmMap3dEditorHtml(cfgText, state) {
         <label>场景播放链（playback JSON：播放分镜拆句、动作规则、走位规则与节奏）
             <textarea rows="16" data-hm3d="playback" spellcheck="false">${esc(playbackJson)}</textarea>
         </label>
+        </details>
         <div class="mari-hint">双人动作资源：把成对 VRMA 放到资源服务 <code>models/vrm/actions/pair/</code> 和 <code>models/vrm/actions/pair_ostim/</code>。动作 key 可直接写场景文字里（如 <code>pair_khs_f_n27</code>），也可以填在 poseActions / rules 里；同房两人命中双人位后自动换成成对动作并共享同一站位，其余角色保持待机。</div>`;
 }
 export function hmReadMap3dFields(body) {
@@ -328,6 +376,326 @@ export function hmSyncMap3dFromTextarea(body, state) {
     box.innerHTML = hmMap3dEditorHtml(ta.value, state || null);
 }
 
+// ── 模块化地图编辑器：房间配件池 + 多套房子拼装（替代大 JSON 主编辑） ──
+const HM_SCENE_OPTIONS = [
+    ['living', '客厅'], ['parents', '主卧'], ['mine', '次卧 / 我的房间'], ['bedroom', '卧室'],
+    ['kitchen', '厨房'], ['dining', '餐厅'], ['bath', '浴室'], ['toilet', '厕所'],
+    ['study', '书房'], ['balcony', '阳台'], ['hall', '走廊'], ['stairs', '楼梯间'],
+    ['storage', '杂物间'], ['entry', '玄关'], ['outside', '室外 / 楼下'], ['other', '其他'],
+];
+const HM_PRIVACY_OPTIONS = [
+    ['open', '开放（一眼看全）'], ['half', '半开 / 半帘'], ['ajar', '门虚掩'],
+    ['frosted', '磨砂遮挡'], ['closed', '关门'],
+];
+function hmNumVal(v) { return (v == null || v === '' || !Number.isFinite(Number(v))) ? '' : String(Number(v)); }
+function hmHouseRowHtml(h, activeId, isDefault) {
+    const id = esc(h.id || '');
+    const active = String(h.id) === String(activeId);
+    return `<div class="mari-hm-house-row${active ? ' is-active' : ''}" data-hm-house-row="1" data-house-id="${id}">
+        <button type="button" class="mari-hm-house-edit${active ? ' primary' : ''}" data-hm-house-edit="${id}" title="切换到这套房子编辑">${active ? '✎ 正在编辑' : '编辑'}</button>
+        <input type="text" data-hm-house="name" value="${esc(h.name || '')}" placeholder="房子名（上下文提到它会切到这套）">
+        <input type="text" data-hm-house="keywords" value="${esc((h.keywords || []).join('、'))}" placeholder="别名 / 触发词（逗号分隔，如：老宅、乡下家）">
+        <label class="mari-wg-ed-check" title="上下文没提到任何房子时，默认拼装这套"><input type="checkbox" data-hm-house="default"${isDefault ? ' checked' : ''}> 默认</label>
+        <button type="button" data-hm-house-del="${id}" title="删掉这套房子">✕</button>
+    </div>`;
+}
+function hmPlaceRowHtml(pl, i, parts) {
+    const pid = esc(pl.id || '');
+    const partId = String(pl.part || '');
+    const opts = parts.map(p => `<option value="${esc(p.id)}"${String(p.id) === partId ? ' selected' : ''}>${esc(p.name || p.id)}（${esc(p.id)}）</option>`).join('');
+    const extraOpt = partId && !parts.some(p => String(p.id) === partId) ? `<option value="${esc(partId)}" selected>${esc(partId)}（配件不存在）</option>` : '';
+    const floors = [1, 2, 3].map(f => `<option value="${f}"${Number(pl.floor || 1) === f ? ' selected' : ''}>${f}楼</option>`).join('');
+    return `<div class="mari-hm-place-row" data-hm-place-row="1" data-place-id="${pid}">
+        <b class="mari-hm-place-no">${i + 1}</b>
+        <select data-hm-place="part" title="选房间配件（配件含名称/场景/隐私/关键词/漏音，可复用）">${opts}${extraOpt}</select>
+        <input type="text" data-hm-place="name" value="${esc(pl.name || '')}" placeholder="房间名（留空用配件名）">
+        <input type="number" step="1" data-hm-place="x" value="${esc(hmNumVal(pl.x))}" placeholder="X" title="2D 户型 X 坐标（画布 800 宽；留空自动排版）">
+        <input type="number" step="1" data-hm-place="y" value="${esc(hmNumVal(pl.y))}" placeholder="Y" title="2D 户型 Y 坐标（留空自动排版）">
+        <input type="number" step="1" data-hm-place="w" value="${esc(hmNumVal(pl.w))}" placeholder="宽" title="房间宽（留空自动）">
+        <input type="number" step="1" data-hm-place="h" value="${esc(hmNumVal(pl.h))}" placeholder="高" title="房间高（留空自动）">
+        <select data-hm-place="floor" title="楼层">${floors}</select>
+        <button type="button" data-hm-place-del="1" title="从这套房子里移除这间房（不删配件）">移除</button>
+    </div>`;
+}
+function hmPartRowHtml(p) {
+    const sceneOpts = HM_SCENE_OPTIONS.map(([v, l]) => `<option value="${esc(v)}"${v === String(p.scene || '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    const privOpts = HM_PRIVACY_OPTIONS.map(([v, l]) => `<option value="${esc(v)}"${v === String(p.privacy || 'open') ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    return `<div class="mari-hm-part-row" data-hm-part-row="1" data-part-id="${esc(p.id || '')}">
+        <div class="mari-hm-part-head"><b>🧩 ${esc(p.name || p.id)}</b><span class="mari-hint">配件 ID：${esc(p.id)}</span>
+            <button type="button" data-hm-part-del="1" title="删掉这个配件（没房子用才能删）">✕ 删除配件</button></div>
+        <div class="mari-hm-part-grid">
+            <label>配件名<input type="text" data-hm-part="name" value="${esc(p.name || '')}" placeholder="例如：厨房"></label>
+            <label>场景类型<select data-hm-part="scene">${sceneOpts}</select></label>
+            <label>隐私 / 门状态<select data-hm-part="privacy">${privOpts}</select></label>
+            <label>关键词（识别上下文 / 角色移动）<input type="text" data-hm-part="keywords" value="${esc((p.keywords || []).join('、'))}" placeholder="厨房、灶台、冰箱"></label>
+            <label>窥视/半景描述<input type="text" data-hm-part="peek" value="${esc(p.peek || '')}" placeholder="推拉门半开，只看得见灶台"></label>
+            <label>漏音 / 环境声<input type="text" data-hm-part="sound" value="${esc(p.sound || '')}" placeholder="滋啦…炒菜"></label>
+        </div>
+    </div>`;
+}
+export function hmModularEditorHtml(cfgText) {
+    const obj = hmRawConfigObj(cfgText);
+    const parts = Array.isArray(obj.roomParts) ? obj.roomParts : [];
+    const houses = Array.isArray(obj.houses) ? obj.houses : [];
+    const editorId = String(obj.editorHouseId || '').trim();
+    const active = houses.find(h => h && String(h.id) === editorId) || houses.find(h => h && h.default) || houses[0] || { id: '', name: '', rooms: [] };
+    const activeId = active.id || '';
+    const rooms = Array.isArray(active.rooms) ? active.rooms : [];
+    return `<div class="mari-hm-modular" data-hm-modular="1" data-hm-active-house="${esc(activeId)}">
+        <div class="mari-hm-sec-head"><b>🏠 房子拼装（上下文提到哪套就拼哪套）</b>
+            <span>给每套房子写名字和别名；最近剧情里出现名字/别名就自动用那套。没提到时用勾了「默认」的那套。</span></div>
+        <div class="mari-hm-house-list" data-hm-house-list="1">${houses.map(h => hmHouseRowHtml(h, activeId, !!(h.default || (!houses.some(x => x.default) && h === houses[0])))).join('')}</div>
+        <div class="mari-hm-house-actions">
+            <button type="button" data-hm-house-add="1">+ 新建房子（带一间新房间）</button>
+            <button type="button" data-hm-house-copy="1">+ 复制当前房子</button>
+            <span class="mari-hint">当前正在编辑：<b>${esc(active.name || active.id || '（还没有房子）')}</b></span>
+        </div>
+        <div class="mari-hm-sec-head" style="margin-top:10px"><b>🚪 「${esc(active.name || '当前房子')}」的房间摆放</b>
+            <span>同一间房可在多套房里复用；点房间的「移除」只是不在这套房摆它。</span></div>
+        <div class="mari-hm-place-list" data-hm-place-list="1">${rooms.length
+            ? rooms.map((pl, i) => hmPlaceRowHtml(pl, i, parts)).join('')
+            : '<div class="mari-hint">这套房子还没有房间，点下面「放一间新房」。</div>'}</div>
+        <div><button type="button" data-hm-place-add="1">+ 放一间新房（自动建新配件并摆进来）</button></div>
+        <details class="mari-hm-part-pool"${parts.length <= 8 ? ' open' : ''}>
+            <summary>🧩 房间配件池（${parts.length} 个；改配件会同步到所有用到它的房子）</summary>
+            <div data-hm-part-list="1">${parts.map(hmPartRowHtml).join('') || '<div class="mari-hint">还没有配件。</div>'}</div>
+            <div><button type="button" data-hm-part-add="1">+ 新建房间配件（不摆进房子）</button></div>
+        </details>
+        <div class="mari-hm-reset-row"><button type="button" data-wg-ed-fillmap="1">恢复内置默认地图</button></div>
+        <details class="mari-hm-raw-adv">
+            <summary>高级：完整配置（默认收起，一般不用看；漏音/遮挡/场景舞台等仍保留在这里可改）</summary>
+            <label>完整配置
+                <textarea data-wg-field="homeMapConfig" rows="8" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre">${esc(cfgText)}</textarea></label>
+        </details>
+    </div>`;
+}
+function hmReadPartRows(body) {
+    return Array.from(body.querySelectorAll('[data-hm-part-row]')).map((row, i) => {
+        const get = k => { const el = row.querySelector(`[data-hm-part="${k}"]`); return el ? String(el.value || '').trim() : ''; };
+        const id = String(row.dataset.partId || '').trim() || `part_${Date.now().toString(36)}_${i + 1}`;
+        return {
+            id,
+            name: get('name') || `房间${i + 1}`,
+            scene: get('scene') || 'living',
+            privacy: get('privacy') || 'open',
+            keywords: get('keywords').split(/[,，、;；\r\n]+/).map(s => s.trim()).filter(Boolean),
+            peek: get('peek'),
+            sound: get('sound'),
+        };
+    });
+}
+function hmReadPlacements(body, oldRooms) {
+    const oldList = Array.isArray(oldRooms) ? oldRooms : [];
+    return Array.from(body.querySelectorAll('[data-hm-place-row]')).map((row, i) => {
+        const get = k => { const el = row.querySelector(`[data-hm-place="${k}"]`); return el ? String(el.value || '').trim() : ''; };
+        const id = String(row.dataset.placeId || '').trim() || `room_${Date.now().toString(36)}_${i + 1}`;
+        const old = oldList.find(r => r && String(r.id) === id) || {};
+        const out = {};
+        for (const k of Object.keys(old)) {
+            if (!['id', 'part', 'name', 'x', 'y', 'w', 'h', 'floor'].includes(k)) out[k] = old[k];
+        }
+        out.id = id;
+        out.part = get('part') || old.part || id;
+        const name = get('name');
+        if (name) out.name = name.slice(0, 16);
+        for (const k of ['x', 'y', 'w', 'h']) {
+            const raw = get(k);
+            if (raw !== '' && Number.isFinite(Number(raw))) out[k] = Number(raw);
+        }
+        const fl = Number(get('floor'));
+        out.floor = Number.isFinite(fl) ? Math.min(3, Math.max(1, Math.round(fl))) : 1;
+        return out;
+    });
+}
+function hmReadHouseRows(body, oldHouses, activeId) {
+    const oldList = Array.isArray(oldHouses) ? oldHouses : [];
+    return Array.from(body.querySelectorAll('[data-hm-house-row]')).map((row, i) => {
+        const id = String(row.dataset.houseId || '').trim() || `house_${i + 1}`;
+        const old = oldList.find(h => h && String(h.id) === id) || {};
+        const nameEl = row.querySelector('[data-hm-house="name"]');
+        const kwEl = row.querySelector('[data-hm-house="keywords"]');
+        const defEl = row.querySelector('[data-hm-house="default"]');
+        const h = { ...old, id };
+        h.name = String((nameEl && nameEl.value) || old.name || `房子${i + 1}`).trim().slice(0, 24) || `房子${i + 1}`;
+        h.keywords = String((kwEl && kwEl.value) || '').split(/[,，、;；\r\n]+/).map(s => s.trim()).filter(Boolean).slice(0, 24);
+        h.default = !!(defEl && defEl.checked);
+        if (String(id) === String(activeId)) h.rooms = hmReadPlacements(body, old.rooms);
+        else if (!Array.isArray(h.rooms)) h.rooms = [];
+        return h;
+    });
+}
+export function hmSyncModularTextarea(body) {
+    const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
+    const mod = body && body.querySelector('[data-hm-modular]');
+    if (!ta || !mod) return;
+    const obj = hmRawConfigObj(ta.value);
+    const activeId = String(mod.dataset.hmActiveHouse || obj.editorHouseId || '').trim();
+    const oldParts = Array.isArray(obj.roomParts) ? obj.roomParts : [];
+    const newParts = hmReadPartRows(body).map(p => {
+        const old = oldParts.find(x => x && String(x.id) === p.id) || {};
+        return { ...old, ...p };
+    });
+    const houses = hmReadHouseRows(body, obj.houses, activeId);
+    if (newParts.length) obj.roomParts = newParts;
+    if (houses.length) {
+        let defSeen = false;
+        for (const h of houses) {
+            if (h.default && !defSeen) defSeen = true;
+            else if (h.default) h.default = false;
+        }
+        if (!defSeen) houses[0].default = true;
+        obj.houses = houses;
+    }
+    obj.editorHouseId = activeId || (obj.houses && obj.houses[0] && obj.houses[0].id) || '';
+    ta.value = JSON.stringify(obj, null, 2);
+}
+export function hmRerenderModular(body) {
+    const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
+    const mod = body && body.querySelector('[data-hm-modular]');
+    if (!ta || !mod) return;
+    const oldPool = mod.querySelector('.mari-hm-part-pool');
+    const wasPoolOpen = !!(oldPool && oldPool.open);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = hmModularEditorHtml(ta.value);
+    const next = tmp.firstElementChild;
+    if (next) {
+        mod.replaceWith(next);
+        if (wasPoolOpen) {
+            const newPool = next.querySelector('.mari-hm-part-pool');
+            if (newPool) newPool.open = true;
+        }
+    }
+    hmSyncPeepEditorFromTextarea(body);
+}
+export function hmRerenderMapEditor(body, state) {
+    hmRerenderModular(body);
+    hmSyncMap3dFromTextarea(body, state || null);
+}
+function hmUid(prefix, used) {
+    const id = `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 900 + 100)}`;
+    if (used && used.has(id)) return hmUid(prefix, used);
+    return id;
+}
+function hmNewPart(used, patch) {
+    const id = hmUid('part', used);
+    return { id, name: '新房间', scene: 'living', privacy: 'open', keywords: [], peek: '', sound: '', ...(patch || {}) };
+}
+/**
+ * 执行模块化地图的一个操作：先同步所有局部编辑器回 JSON，再改数据并重绘。
+ * 返回 { ok, message? }，失败时给提示。
+ */
+export function hmApplyModularAction(body, action, payload, state) {
+    const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
+    if (!ta) return { ok: false, message: '没有找到地图配置' };
+    hmSyncMap3dTextarea(body);
+    hmSyncPeepTextarea(body);
+    hmSyncModularTextarea(body);
+    if (action === 'fill-default') {
+        ta.value = hmModularConfigTextFromRaw(defaultHudHomeMapJson());
+        hmRenderAllMapEditorSections(body, state);
+        return { ok: true };
+    }
+    const obj = hmRawConfigObj(ta.value);
+    if (!Array.isArray(obj.roomParts)) obj.roomParts = [];
+    if (!Array.isArray(obj.houses)) obj.houses = [];
+    const houses = obj.houses;
+    let editorId = String(obj.editorHouseId || '').trim();
+    if (!houses.some(h => String(h.id) === editorId)) {
+        const def = houses.find(h => h && h.default) || houses[0];
+        editorId = def ? String(def.id) : '';
+    }
+    const activeIndex = () => Math.max(0, houses.findIndex(h => String(h.id) === editorId));
+    const activeHouse = () => houses[activeIndex()] || null;
+    const p = payload || {};
+    if (action === 'house-add') {
+        const usedParts = new Set(obj.roomParts.map(x => x && x.id));
+        const usedHouses = new Set(houses.map(x => x && x.id));
+        const part = hmNewPart(usedParts, { name: '新房间', scene: 'living' });
+        const houseId = hmUid('house', usedHouses);
+        const usedRooms = new Set();
+        const roomId = hmUid('room', usedRooms);
+        obj.roomParts.push(part);
+        houses.push({
+            id: houseId, name: '新房子', keywords: [], default: houses.length === 0,
+            autoDoors: true, rooms: [{ id: roomId, part: part.id, name: '新房间' }],
+            doors: [], peepPoints: [], occluders: [], emitters: [],
+        });
+        editorId = houseId;
+    } else if (action === 'house-copy') {
+        const src = activeHouse();
+        if (!src) return { ok: false, message: '还没有可复制的房子' };
+        const usedHouses = new Set(houses.map(x => x && x.id));
+        const idMap = new Map();
+        const usedRooms = new Set();
+        const copy = JSON.parse(JSON.stringify(src));
+        copy.id = hmUid('house', usedHouses);
+        copy.name = `${src.name || '房子'} 副本`.slice(0, 24);
+        copy.default = false;
+        copy.rooms = (Array.isArray(copy.rooms) ? copy.rooms : []).map(pl => {
+            const nid = hmUid('room', usedRooms);
+            if (pl.id) idMap.set(String(pl.id), nid);
+            return { ...pl, id: nid };
+        });
+        copy.doors = (Array.isArray(copy.doors) ? copy.doors : []).map(d => ({
+            ...d, a: idMap.get(String(d.a)) || d.a, b: idMap.get(String(d.b)) || d.b,
+        }));
+        copy.peepPoints = (Array.isArray(copy.peepPoints) ? copy.peepPoints : []).map(x => ({
+            ...x, from: idMap.get(String(x.from)) || x.from, to: idMap.get(String(x.to)) || x.to,
+        }));
+        for (const key of ['occluders', 'emitters']) {
+            copy[key] = (Array.isArray(copy[key]) ? copy[key] : []).map(x => ({
+                ...x, room: idMap.get(String(x.room)) || x.room,
+            }));
+        }
+        houses.push(copy);
+        editorId = copy.id;
+    } else if (action === 'house-edit') {
+        const id = String(p.id || '').trim();
+        if (!houses.some(h => String(h.id) === id)) return { ok: false, message: '房子不存在' };
+        editorId = id;
+    } else if (action === 'house-del') {
+        const id = String(p.id || '').trim();
+        if (houses.length <= 1) return { ok: false, message: '至少要留一套房子' };
+        const idx = houses.findIndex(h => String(h.id) === id);
+        if (idx < 0) return { ok: false, message: '房子不存在' };
+        houses.splice(idx, 1);
+        if (!houses.some(h => h.default)) houses[0].default = true;
+        if (String(editorId) === id) editorId = (houses.find(h => h.default) || houses[0]).id;
+    } else if (action === 'place-add') {
+        const house = activeHouse();
+        if (!house) return { ok: false, message: '请先新建一套房子' };
+        const usedParts = new Set(obj.roomParts.map(x => x && x.id));
+        const part = hmNewPart(usedParts);
+        obj.roomParts.push(part);
+        if (!Array.isArray(house.rooms)) house.rooms = [];
+        const usedRooms = new Set(house.rooms.map(x => x && x.id));
+        house.rooms.push({ id: hmUid('room', usedRooms), part: part.id, name: part.name });
+    } else if (action === 'place-del') {
+        const house = activeHouse();
+        if (!house) return { ok: false, message: '没有正在编辑的房子' };
+        const pid = String(p.placeId || '').trim();
+        house.rooms = (Array.isArray(house.rooms) ? house.rooms : []).filter(pl => String(pl.id) !== pid);
+    } else if (action === 'part-add') {
+        const usedParts = new Set(obj.roomParts.map(x => x && x.id));
+        obj.roomParts.push(hmNewPart(usedParts));
+    } else if (action === 'part-del') {
+        const pid = String(p.partId || '').trim();
+        const usedBy = houses.find(h => (h.rooms || []).some(pl => String(pl.part) === pid));
+        if (usedBy) return { ok: false, message: `这个配件正被「${usedBy.name || usedBy.id}」使用，先在那套房里移除对应房间` };
+        obj.roomParts = obj.roomParts.filter(x => String(x.id) !== pid);
+    } else {
+        return { ok: false, message: '未知操作' };
+    }
+    obj.editorHouseId = editorId;
+    ta.value = JSON.stringify(obj, null, 2);
+    hmRerenderMapEditor(body, state);
+    return { ok: true };
+}
+export function hmRenderAllMapEditorSections(body, state) {
+    hmRerenderModular(body);
+    hmSyncMap3dFromTextarea(body, state || null);
+}
+
 // ── 各类型专属字段 ──
 
 function meterFields(w) {
@@ -368,13 +736,11 @@ function inventoryFields(w) {
 function homemapFields(w, ctx) {
     const settings = (ctx && ctx.settings) || {};
     const cfgRaw = w.homeMapConfig != null ? w.homeMapConfig : (settings.hudHomeMapConfig || '');
-    const cfgShown = String(cfgRaw || '').trim() ? cfgRaw : defaultHudHomeMapJson();
-    return `<div class="mari-hint">HUD 家庭户型图会显示在左上角地图区：墙上半景房间（门缝 / 磨砂 / 半开 / 半帘）、漏字听感、沙发/床/台面遮挡、同屋多人动作抖动，并支持随时点房间「插入剧情」。下面框里显示的就是当前生效的户型 JSON：没改过时直接显示内置默认配置，可以在它上面改房间名 / 坐标 / 关键词 / 漏音 sound / effects / storyInject，改完点保存即可；想恢复默认点「填入默认户型 JSON」。同房声学与遮挡也在同一份 JSON 里配置：<code>emitters</code>（电视等声源：房间 / 开关 / 音量 / 掩蔽系数）、<code>effects.speech</code>（普通 / 轻声 / 耳语 / 贴耳 / 大声的基础清晰度）、<code>effects.speechKeywords</code>（识别小声 / 耳语 / 喊的触发词）、<code>occluders</code>（沙发 / 毛毯 / 磨砂玻璃等的遮挡部位、等级 visClarity 与文案，可用 rx/ry/rw/rh 调遮挡物在房间内的位置大小）。新增：<code>visibility</code>（只显示上下文出现过的房间：mode=context/all、recentMessages、是否含在场/移动/窥视房间）、每个房间的 <code>ntrPoints</code> 与 <code>bystanderPoints</code>（NTR 点 / 第三者站位点，rx/ry 0~1）、<code>pairPoses</code>（双人姿势表：id / label / mode=stand|sit|lie|kneel|wall / ax,ay,bx,by 站位，可自行加条目）。新增地图台 3D：<code>map3d</code>（enabled、avatarMode=simple|vrm、resourceBase、models 角色→VRM 模型、defaultModel、idleAction、mainAvatars 主主持人角色配小人、supportAvatars 副主持人角色也配小人、wallHeight、<code>pairAuto</code> 同房双人 VRM 动作自动触发配置：poseActions 姿势→动作 / rules 关键词规则 / roles f·m 身份 / maleModels、<code>stage</code> 舞台调度：prompt 模型 [stage: …] 提示词 / anchors 房间交互锚点）。</div>
-                <label>户型 JSON 配置（当前生效内容；可直接改）
-                    <textarea data-wg-field="homeMapConfig" rows="14" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre">${esc(cfgShown)}</textarea></label>
-                <div><button type="button" data-wg-ed-fillmap="1">填入默认户型 JSON</button></div>
+    const cfgShown = hmModularConfigTextFromRaw(String(cfgRaw || '').trim() ? cfgRaw : defaultHudHomeMapJson());
+    return `<div class="mari-hint">户型图改成了<b>「房间配件 + 房子」拼装</b>：先建房间配件（名字 / 场景 / 隐私 / 关键词 / 漏音），再把配件摆进不同房子；每套房子可以写名字和别名，最近剧情提到哪套就自动拼装哪套，没提到时用默认房子。主界面不再显示大段 JSON（完整配置收在最下面的「高级」里，需要时再展开）。</div>
+                ${hmModularEditorHtml(cfgShown)}
                 <div class="mari-hm-peep-editor" data-hm-peep-editor="1">
-                    <div class="mari-hm-peep-title"><b>👁 窥视点 / 门缝悬停提示（直接编辑）</b><span>悬停地图上的 ◉ 时显示的文案；保存后立即生效</span></div>
+                    <div class="mari-hm-peep-title"><b>👁 窥视点 / 门缝悬停提示（直接编辑）</b><span>当前编辑的房子的窥视点；悬停地图上的 ◉ 时显示的文案，保存后立即生效</span></div>
                     ${hmPeepEditorHtml(cfgShown)}
                 </div>
                 <div class="mari-hm3d-editor" data-hm3d-editor="1">${hmMap3dEditorHtml(cfgShown, ctx && ctx.state)}</div>`;

@@ -488,7 +488,14 @@ function buildTurnPrompt(state, mode, opts = {}) {
     const viewer = opts && opts.viewer ? String(opts.viewer) : '';
     const chars = charsBlock(state, opts);
     const hostWidgets = mode === 'game' ? hudWidgetsForHost(state) : ((state.hud && state.hud.widgets) || []);
-    const widgets = hud.widgetPromptLines(Object.assign({}, state, { hud: Object.assign({}, state.hud, { widgets: hostWidgets }) })).join('\n');
+    // 前端已按上下文拼好的当前房子配置优先用于提示词的房间列表（否则会一直报默认房子的房间名）
+    const promptMapRaw = opts && opts.homeMapConfig
+        ? (typeof opts.homeMapConfig === 'string' ? opts.homeMapConfig : JSON.stringify(opts.homeMapConfig))
+        : '';
+    const promptWidgets = promptMapRaw
+        ? hostWidgets.map(x => (x && String(x.type || '').toLowerCase() === 'homemap' ? Object.assign({}, x, { homeMapConfig: promptMapRaw }) : x))
+        : hostWidgets;
+    const widgets = hud.widgetPromptLines(Object.assign({}, state, { hud: Object.assign({}, state.hud, { widgets: promptWidgets }) })).join('\n');
     const quests = questBlock(state);
     const map = mapBlock(state, { markCurrent: !viewer });
 

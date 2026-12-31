@@ -1,11 +1,10 @@
 // 控件编辑弹窗 · 骨架与开关（ensureEditor 建 DOM + 事件委托、打开编辑/新建、关闭、删除）
 import { makeDraggable } from '../draggable.js';
 import { icon } from './icons.js';
-import { defaultHudHomeMapJson } from '../hudmap.js';
 import { defaultRuleConfigJson, hostRuleExampleJson, replyRuleExampleJson, isThresholdWidgetType } from '../rules.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
 import { getWidgetType, widgetTypeDefaults } from '../widgets/registry.js';
-import { statRowHtml, hmParseConfigText, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea, hmSyncMap3dTextarea, hmSyncMap3dFromTextarea, hmMap3dModelRowHtml } from '../widgets/editor-fields.js';
+import { statRowHtml, hmAddPeepPointText, hmSyncModularTextarea, hmApplyModularAction, hmRerenderModular, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea, hmSyncMap3dTextarea, hmSyncMap3dFromTextarea, hmMap3dModelRowHtml } from '../widgets/editor-fields.js';
 import { wes } from './widget-editor-state.js';
 import { trapDialog } from './a11y.js';
 
@@ -65,19 +64,34 @@ export function createWidgetEditorCore(deps) {
                 const body = wes.editorEl.querySelector('#mari-wg-editor-body');
                 const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
                 if (!body || !ta) return;
+                hmSyncModularTextarea(body);
                 hmSyncPeepTextarea(body);
-                let obj = null;
-                try { obj = JSON.parse(String(ta.value || '')); } catch (_) { obj = null; }
-                if (!obj || typeof obj !== 'object') obj = hmParseConfigText(defaultHudHomeMapJson());
-                if (!Array.isArray(obj.peepPoints)) obj.peepPoints = [];
-                const rooms = Array.isArray(obj.rooms) ? obj.rooms : [];
-                const from = (rooms[0] && rooms[0].id) || '';
-                const to = (rooms[1] && rooms[1].id) || from;
-                let id = `peep_${Date.now().toString(36)}`, n = 2;
-                while (obj.peepPoints.some(p => p && String(p.id || '') === id)) id = `peep_${Date.now().toString(36)}_${n++}`;
-                obj.peepPoints.push({ id, name: '新窥视点', from, to, via: '门缝', level: 'partial', parts: [], visible: '', clarity: 0.5, sound: '', x: 0, y: 0 });
-                ta.value = JSON.stringify(obj, null, 2);
-                hmSyncPeepEditorFromTextarea(body);
+                ta.value = hmAddPeepPointText(ta.value);
+                hmRerenderModular(body);
+                return;
+            }
+            const modActionEl = e.target.closest('[data-hm-house-add],[data-hm-house-copy],[data-hm-house-edit],[data-hm-house-del],[data-hm-place-add],[data-hm-place-del],[data-hm-part-add],[data-hm-part-del]');
+            if (modActionEl) {
+                const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+                if (!body) return;
+                let action = '', payload = {};
+                if (modActionEl.hasAttribute('data-hm-house-add')) action = 'house-add';
+                else if (modActionEl.hasAttribute('data-hm-house-copy')) action = 'house-copy';
+                else if (modActionEl.hasAttribute('data-hm-house-edit')) { action = 'house-edit'; payload.id = modActionEl.getAttribute('data-hm-house-edit'); }
+                else if (modActionEl.hasAttribute('data-hm-house-del')) { action = 'house-del'; payload.id = modActionEl.getAttribute('data-hm-house-del'); }
+                else if (modActionEl.hasAttribute('data-hm-place-add')) action = 'place-add';
+                else if (modActionEl.hasAttribute('data-hm-place-del')) {
+                    const row = modActionEl.closest('[data-hm-place-row]');
+                    action = 'place-del'; payload.placeId = row ? row.dataset.placeId : '';
+                } else if (modActionEl.hasAttribute('data-hm-part-add')) action = 'part-add';
+                else if (modActionEl.hasAttribute('data-hm-part-del')) {
+                    const row = modActionEl.closest('[data-hm-part-row]');
+                    action = 'part-del'; payload.partId = row ? row.dataset.partId : '';
+                }
+                if (action) {
+                    const res = hmApplyModularAction(body, action, payload, getLastState());
+                    if (res && res.message) showToast(res.message);
+                }
                 return;
             }
             const delPeep = e.target.closest('[data-hm-peep-del]');
@@ -117,11 +131,8 @@ export function createWidgetEditorCore(deps) {
                 return;
             }
             if (e.target.closest('[data-wg-ed-fillmap]')) {
-                const ta = wes.editorEl.querySelector('[data-wg-field="homeMapConfig"]');
-                if (ta) ta.value = defaultHudHomeMapJson();
                 const body = wes.editorEl.querySelector('#mari-wg-editor-body');
-                hmSyncPeepEditorFromTextarea(body);
-                hmSyncMap3dFromTextarea(body, getLastState());
+                if (body) hmApplyModularAction(body, 'fill-default', {}, getLastState());
                 return;
             }
             if (e.target.closest('[data-wg-ed-fillrules]')) {
@@ -186,6 +197,10 @@ export function createWidgetEditorCore(deps) {
                 hmSyncMap3dFromTextarea(body, getLastState());
                 return;
             }
+            if (e.target && e.target.closest && e.target.closest('[data-hm-modular]')) {
+                hmSyncModularTextarea(body);
+                return;
+            }
             const pf = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
             if (pf) {
                 hmSyncPeepTextarea(body);
@@ -199,6 +214,22 @@ export function createWidgetEditorCore(deps) {
             if (hm3dField) hmSyncMap3dTextarea(body);
         });
         wes.editorEl.addEventListener('change', e => {
+            const topBody = wes.editorEl.querySelector('#mari-wg-editor-body');
+            if (e.target && e.target.matches && e.target.matches('[data-wg-field="homeMapConfig"]')) {
+                if (topBody) { hmRerenderModular(topBody); hmSyncPeepEditorFromTextarea(topBody); hmSyncMap3dFromTextarea(topBody, getLastState()); }
+                return;
+            }
+            if (e.target && e.target.closest && e.target.closest('[data-hm-modular]')) {
+                if (!topBody) return;
+                if (e.target.matches && e.target.matches('[data-hm-place="part"]')) {
+                    const row = e.target.closest('[data-hm-place-row]');
+                    const nameEl = row && row.querySelector('[data-hm-place="name"]');
+                    if (nameEl) nameEl.value = '';
+                }
+                hmSyncModularTextarea(topBody);
+                if (e.target.matches('[data-hm-house="default"]')) hmRerenderModular(topBody);
+                return;
+            }
             const hmPeepField = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
             if (hmPeepField) {
                 hmSyncPeepTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));

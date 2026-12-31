@@ -7,6 +7,7 @@
 const scheduleEngine = require('./schedule');
 const ntr = require('./ntr');
 const widgetTree = require('./widget-tree');
+const hudmapConfig = require('./hudmap-config.js');
 
 const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
@@ -162,7 +163,8 @@ function normalizeWidget(raw, idx = 0) {
         if (hm && typeof hm === 'object') {
             try { hm = JSON.stringify(hm); } catch (_) { hm = ''; }
         }
-        w.homeMapConfig = String(hm || '').slice(0, 500000);
+        // 模块化后每套房子都带房间配件/门/窥视点/遮挡/声源，多套房子可能上百 KB；上限放宽到 1.5MB 避免截断成非法 JSON
+        w.homeMapConfig = String(hm || '').slice(0, 1500000);
     }
     if (type === 'rules') {
         let rc = pick('ruleConfig');
@@ -302,11 +304,7 @@ function widgetPromptLines(state) {
             return desc;
         }
         if (kind === 'homemap') {
-            let rooms = [];
-            try {
-                const cfg = JSON.parse(w.homeMapConfig || '{}');
-                rooms = (Array.isArray(cfg.rooms) ? cfg.rooms : []).map(r => r && r.name).filter(Boolean);
-            } catch (_) { /* 配置为空或格式不对时用通用说明 */ }
+            const rooms = hudmapConfig.mapRoomNames(w.homeMapConfig || '');
             let desc = `- [${w.id}] ${w.icon || '🏠'}${w.label} (homemap) = 半景家庭户型图${rooms.length ? `（房间：${rooms.join('、')}）` : ''}`;
             desc += ` | 用 [char: who="角色名", location="房间名"] 更新其他角色所在房间；用 [time: location="房间名"] 切换玩家当前所在地点`;
             if (customPrompt) desc += ` | 提示词：${customPrompt}`;
