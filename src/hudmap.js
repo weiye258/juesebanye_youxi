@@ -6,7 +6,7 @@
 //   size.js       尺寸记忆、拖拽缩放、全屏切换
 //   stagefx.js    舞台窥视特效
 //   render.js     主渲染 renderHudHomeMap
-export { DEFAULT_HUD_HOME_MAP, DEFAULT_NODEMAP_PROMPT, DEFAULT_HUD_HOME_MAP_PROMPT, nodemapWidget, homemapWidget, resolveHudHomeMapConfig, defaultHudHomeMapJson, parseHudHomeMapConfig } from './hudmap/config.js';
+export { DEFAULT_HUD_HOME_MAP, DEFAULT_NODEMAP_PROMPT, DEFAULT_HUD_HOME_MAP_PROMPT, nodemapWidget, homemapWidget, resolveHudHomeMapConfig, defaultHudHomeMapJson, parseHudHomeMapConfig, modularizeHudHomeMap, normalizeRoomParts, normalizeHouses, pickHouseByText, collectHudHomeMapContextText } from './hudmap/config.js';
 export { findHudHomeRoom } from './hudmap/occupants.js';
 export { saveHudHomeMapSize, applyHudHomeMapSize, toggleHudHomeMapFullscreen } from './hudmap/size.js';
 export { renderHudHomeMap } from './hudmap/render.js';

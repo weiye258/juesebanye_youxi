@@ -1,5 +1,7 @@
 // 全屏游戏界面（gameui）共享运行态对象（P3 拆分：把 createGameUI 闭包里的可变状态集中到 gs）
 // 主闭包与子模块（hud-view / playback / modals）共用同一个 gs 对象读写。
+import { isWidgetHidden, normalizeLegacyWidgetTypes } from '../domains/widget-tree.js';
+
 export function createGameState(handlers) {
     const getSettings = () => (handlers.getSettings ? handlers.getSettings() : {}) || {};
     const getState = () => (handlers.getState ? handlers.getState() : null);
@@ -12,9 +14,17 @@ export function createGameState(handlers) {
         try { JSON.parse(localStorage.getItem(`mari.hiddenWidgets.${chatId}`) || '[]').forEach(id => set.add(String(id))); } catch (_) { /* ignore */ }
         return set;
     }
+    function ensureWidgetTypes(state) {
+        if (!state || !state.hud || !Array.isArray(state.hud.widgets)) return state;
+        const fixed = normalizeLegacyWidgetTypes(state.hud.widgets);
+        if (fixed.changed) state.hud.widgets = fixed.widgets;
+        return state;
+    }
     function visibleWidgets(state) {
+        ensureWidgetTypes(state);
         const hidden = hiddenSet(state);
-        return (((state && state.hud && state.hud.widgets) || [])).filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hidden.has(String(w.id)));
+        const all = ((state && state.hud && state.hud.widgets) || []);
+        return all.filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !isWidgetHidden(all, w, hidden));
     }
     const R = {
         renderWidget: handlers.renderWidget,
@@ -26,7 +36,7 @@ export function createGameState(handlers) {
     };
 
     return {
-        handlers, getSettings, getState, getChat, hiddenSet, visibleWidgets, R,
+        handlers, getSettings, getState, getChat, hiddenSet, ensureWidgetTypes, visibleWidgets, R,
         // DOM 与界面开关
         root: null,
         els: {},

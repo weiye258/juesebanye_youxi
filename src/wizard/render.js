@@ -11,11 +11,19 @@ export function createWizardRender(deps) {
     const { wz, getRulesets, selectedPresets } = deps;
 
     function steps() {
-        const list = [{ key: 'mode', label: '模式' }, { key: 'basics', label: '角色' }];
-        if (wz.state.mode !== 'conversation') list.push({ key: 'world', label: '世界' });
-        if (wz.state.mode === 'game') list.push({ key: 'gm', label: '规则 & 目标' });
-        list.push({ key: 'confirm', label: '确认' });
-        return list;
+        const m = wz.state ? wz.state.mode : 'roleplay';
+        if (m === 'game') return [
+            { key: 'mode', label: '模式' }, { key: 'basics', label: '角色与主持' },
+            { key: 'world', label: '世界草稿' }, { key: 'gm', label: '规则 & 目标' }, { key: 'confirm', label: '确认' },
+        ];
+        if (m === 'roleplay') return [
+            { key: 'mode', label: '模式' }, { key: 'basics', label: '角色' },
+            { key: 'opening', label: '开场与发言' }, { key: 'widgets', label: '预置控件' }, { key: 'confirm', label: '确认' },
+        ];
+        return [
+            { key: 'mode', label: '模式' }, { key: 'basics', label: '角色' },
+            { key: 'conv', label: '对话设定' }, { key: 'confirm', label: '确认' },
+        ];
     }
 
     // 合并预置控件和 AI 生成的其他控件：预置控件排在前面、保持同一对象引用（改提示词能同步回预置库），AI 只补充 id 不冲突的控件。
@@ -157,7 +165,7 @@ export function createWizardRender(deps) {
         wz.el.sub.textContent = `第 ${wz.state.step + 1} / ${st.length} 步 · ${st[wz.state.step].label}`;
         wz.el.body.innerHTML = renderStep(st[wz.state.step].key);
         wz.el.prev.disabled = wz.state.step === 0 || wz.busy || wz.generating;
-        wz.el.next.textContent = wz.state.step === st.length - 1 ? '创建并开局' : '下一步';
+        wz.el.next.textContent = wz.state.step === st.length - 1 ? (wz.state.mode === 'game' ? '创建并进入准备' : '创建并开局') : '下一步';
         wz.el.next.disabled = wz.busy || wz.generating;
         setErr('');
     }
@@ -207,7 +215,7 @@ export function createWizardRender(deps) {
                         <b>${esc(m.label)}</b><i>${esc(m.sub)}</i><p>${esc(m.desc)}</p>
                     </button>`).join('')}
                 </div>
-                <div class="mari-wiz-hint">选一种模式，点「下一步」继续。</div>`;
+                <div class="mari-wiz-hint">选一种模式，点「下一步」继续。三种模式各自保存未提交的草稿，互不影响。<div style="margin-top:6px"><button type="button" class="mari-wiz-polish-btn ghost" data-wiz="reset-draft">重置当前模式草稿</button></div></div>`;
         }
         if (key === 'basics') {
             const list = wz.chars.map(c => `<button type="button" class="mari-wiz-char ${wz.state.avatars.includes(c.avatar) ? 'on' : ''}" data-wiz-char="${esc(c.avatar)}">
@@ -228,18 +236,69 @@ export function createWizardRender(deps) {
                 <div class="mari-wiz-chars">${list || `<div class="mari-wiz-hint">${wz.charsReady ? '酒馆里还没有角色卡。先去「角色管理」创建或导入一个角色，再回来新建。' : '正在读取角色卡列表…'}</div>`}</div>
                 ${wz.state.mode === 'game' ? hostConfigSectionHtml() : ''}`;
         }
+        if (key === 'widgets') {
+            return `
+                <div class="mari-wiz-polish mari-wiz-hud-review">
+                    ${presetWidgetsSectionHtml()}
+                </div>
+                <div class="mari-wiz-polish">
+                    <label class="mari-wiz-field"><input type="checkbox" data-wiz-check="customHud" ${wz.state.customHud ? 'checked' : ''}> 我自己定 HUD 控件（勾上后用下面 JSON 当开局控件，替代上面的预置勾选）</label>
+                    ${wz.state.customHud ? `
+                        <div class="mari-wiz-polish-row">
+                            <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="hud-template">按已选角色生成一份模板</button>
+                        </div>
+                        <textarea rows="10" class="mari-wiz-hud-json" data-wiz-field="customHudText" spellcheck="false">${esc(wz.state.customHudText)}</textarea>
+                    ` : ''}
+                </div>
+                ${widgetReviewHtml({ presetManaged: true })}`;
+        }
+        if (key === 'opening') {
+            const om = wz.state.openingMode || 'greeting';
+            const picked = wz.chars.filter(c => wz.state.avatars.includes(c.avatar));
+            return `
+                <div class="mari-wiz-field">
+                    <div class="mari-wiz-label">开场方式（角色卡开场白 / AI 开场 / 空白自己开口）</div>
+                    <label style="display:block;margin:6px 0"><input type="radio" name="mariRpOpenMode" data-wiz-field="openingMode" value="greeting" ${om === 'greeting' ? 'checked' : ''}> <b>角色卡开场白</b>（写入角色卡 first_mes 与备选开场 swipes）</label>
+                    <label style="display:block;margin:6px 0"><input type="radio" name="mariRpOpenMode" data-wiz-field="openingMode" value="ai" ${om === 'ai' ? 'checked' : ''}> <b>AI 生成开场</b>（不写 first_mes，由程序锁定角色按场景直接开写）</label>
+                    <label style="display:block;margin:6px 0"><input type="radio" name="mariRpOpenMode" data-wiz-field="openingMode" value="none" ${om === 'none' ? 'checked' : ''}> <b>空白开场，我自己先开口</b></label>
+                </div>
+                ${om === 'greeting' ? `
+                <label class="mari-wiz-field"><input type="checkbox" data-wiz-check="openingAllGreetings" ${wz.state.openingAllGreetings ? 'checked' : ''}> 群聊时把每个成员的开场白都依次写入（不勾 = 只写首选角色）</label>
+                <label class="mari-wiz-field">首选开场角色名（可选，群聊只写一人时生效）
+                    <input type="text" data-wiz-field="preferredFirst" value="${esc(wz.state.preferredFirst || '')}" placeholder="${esc(picked[0] ? picked[0].name : '默认第一位角色')}">
+                </label>` : ''}
+                ${om === 'ai' ? `
+                <label class="mari-wiz-field">AI 开场指定先由谁回应（可选）
+                    <input type="text" data-wiz-field="preferredFirst" value="${esc(wz.state.preferredFirst || '')}" placeholder="${esc(picked[0] ? picked[0].name : '默认第一位在场角色')}">
+                </label>` : ''}
+                <label class="mari-wiz-field"><input type="checkbox" data-wiz-check="roleplaySpeakerLock" ${wz.state.roleplaySpeakerLock !== false ? 'checked' : ''}> 开启「扮演发言锁定」（程序每拍指定唯一回应角色；玩家说「某某睡着了」后不再乱入。关闭则交还酒馆原生群聊回复）</label>
+                <label class="mari-wiz-field">当前场景背景（可选：在哪、什么时间、什么气氛）
+                    <textarea rows="3" data-wiz-field="overview" placeholder="例如：周五深夜，家里客厅。">${esc(wz.state.overview || '')}</textarea>
+                </label>
+                <label class="mari-wiz-field">色色尺度
+                    <select data-wiz-field="heat">${heatOpts(wz.state.heat)}</select>
+                </label>`;
+        }
+        if (key === 'conv') {
+            return `
+                <label class="mari-wiz-field"><input type="checkbox" data-wiz-check="conversationPromptEnabled" ${wz.state.conversationPromptEnabled !== false ? 'checked' : ''}> 注入「对话模式专用提示词」（像 Discord / 私聊那样自然聊天，不写大段旁白、不跑游戏标签）</label>
+                <label class="mari-wiz-field">本聊天的对话提示词（留空使用内置默认规则；默认模板可在右上角「提示词预设 → 开局与扮演 → 对话规则」里改并落盘）
+                    <textarea rows="6" data-wiz-field="conversationPrompt" placeholder="留空 = 用内置默认对话规则：只以角色本人身份说话，口语化有活人感，不替玩家说话，不替群里其他角色接话。">${esc(wz.state.conversationPrompt || '')}</textarea>
+                </label>
+                <div class="mari-wiz-hint">对话模式不建世界蓝图、不装 HUD 游戏控件、不改写历史视角；仍保留秘语 Hub / NTR 等独立功能插件的开关逻辑。</div>`;
+        }
         if (key === 'world') {
             return `
                 <div class="mari-wiz-grid2">
                     <label class="mari-wiz-field">世界名字
                         <input type="text" data-wiz-field="worldName" value="${esc(wz.state.worldName)}" placeholder="可留空，默认与会话同名">
                     </label>
-                    <label class="mari-wiz-field">题材
-                        <input type="text" list="mari-wiz-genres" data-wiz-field="genre" value="${esc(wz.state.genre)}">
+                    <label class="mari-wiz-field">题材（可留空）
+                        <input type="text" list="mari-wiz-genres" data-wiz-field="genre" value="${esc(wz.state.genre)}" placeholder="可留空，按角色卡或概述决定">
                         <datalist id="mari-wiz-genres">${GENRES.map(g => `<option value="${esc(g)}"></option>`).join('')}</datalist>
                     </label>
-                    <label class="mari-wiz-field">基调
-                        <select data-wiz-field="tone">${opts(TONES, wz.state.tone)}</select>
+                    <label class="mari-wiz-field">基调（可留空）
+                        <select data-wiz-field="tone"><option value="" ${!wz.state.tone ? 'selected' : ''}>（可留空，由 AI 按设定定）</option>${opts(TONES, wz.state.tone)}</select>
                     </label>
                     <label class="mari-wiz-field">难度
                         <select data-wiz-field="difficulty">${opts(DIFFICULTIES, wz.state.difficulty)}</select>
@@ -260,7 +319,7 @@ export function createWizardRender(deps) {
                         <button type="button" class="mari-wiz-polish-btn" data-wiz="genworld" ${wz.generating ? 'disabled' : ''}>${wz.generating ? icon('sparkles') + ' 生成中…' : icon('sparkles') + ' 一键生成完整世界'}</button>
                         <button type="button" class="mari-wiz-polish-btn ghost" data-wiz="polish" ${wz.polishing ? 'disabled' : ''}>${wz.polishing ? icon('sparkles') + ' 润色中…' : '润色概述'}</button>
                     </div>
-                    <div class="mari-wiz-hint">「一键生成完整世界」用的是 Marinara 原版世界生成提示词 + 原版 JSON 结构：世界概述、主线暗线、反转、地图（3~6 个地点）、开局 NPC、角色卡、队伍个人弧线、势力 / 压力时钟 / 任务种子、HUD 控件（左下 / 右侧数值）一次生成好。主持模式下，点「创建并开局」时如果还没生成，会自动先跑这一步（可在确认页关掉）。</div>
+                    <div class="mari-wiz-hint">「一键生成完整世界」用的是 Marinara 原版世界生成提示词（蓝图 JSON 可在此预演，也可留到下一步）：推荐创建后进入「世界准备（Setup）」画面生成蓝图 JSON，可查看、可编辑、确认落盘后再点「开始游戏」，创建前不再强制阻塞生成。</div>
                     <div class="mari-wiz-hint">${icon('sliders-horizontal')} 生成之前想改世界生成 / 主持规则 / 尺度准则 / 台词格式这些发给模型的大段提示词：点右上角「提示词预设」，随时可改、可恢复默认，改完立刻生效。</div>
                     ${wz.state.genErr ? `<div class="mari-wiz-polish-err">${esc(wz.state.genErr)}</div>` : ''}
                     ${wz.state.genMsg ? `<div class="mari-wiz-polish-msg">${esc(wz.state.genMsg)}</div>` : ''}
@@ -302,8 +361,17 @@ export function createWizardRender(deps) {
             ['角色卡', sel.length ? `${sel.join('、')}（${sel.length > 1 ? '将创建群聊' : '单角色聊天'}）` : '（未选）'],
             ['你的名字', wz.state.playerName.trim() || '（未填）'],
         ];
-        if (wz.state.mode !== 'conversation') {
-            rows.push(['世界', `${wz.state.worldName.trim() || '（同名）'} · ${wz.state.genre} · ${wz.state.tone} · ${wz.state.difficulty} · ${wz.state.language}`]);
+        if (wz.state.mode === 'conversation') {
+            rows.push(['对话提示词', wz.state.conversationPromptEnabled !== false ? (wz.state.conversationPrompt.trim() ? '自定义对话提示词（已填写）' : '内置默认对话规则') : '关闭（纯原生聊天）']);
+        } else if (wz.state.mode === 'roleplay') {
+            const omLabel = wz.state.openingMode === 'ai' ? 'AI 生成开场' : wz.state.openingMode === 'none' ? '空白开场，玩家先开口' : (wz.state.openingAllGreetings ? '角色卡开场白（全体成员）' : '角色卡开场白（首选角色）');
+            rows.push(['开场方式', omLabel]);
+            rows.push(['发言锁定', wz.state.roleplaySpeakerLock !== false ? '开启（单角色轮换回应，睡着/离场不乱入）' : '关闭（酒馆原生群聊回复）']);
+            if (wz.state.overview.trim()) rows.push(['场景背景', wz.state.overview.trim()]);
+            const gwRp = wizardWidgets();
+            rows.push(['HUD 控件', wz.state.customHud ? `自定义 ${gwRp.list.length} 个` : (gwRp.list.length ? gwRp.list.map(w => `${w.icon || ''}${w.label || w.id}`).join('、') : '无')]);
+        } else {
+            rows.push(['世界草稿', `${wz.state.worldName.trim() || '（同名）'} · ${wz.state.genre || '题材自定'} · ${wz.state.tone || '基调自定'} · ${wz.state.difficulty} · ${wz.state.language}`]);
             rows.push(['色色尺度', HEAT_LABEL[wz.state.heat] || wz.state.heat]);
             if (wz.state.overview.trim()) rows.push(['世界概述', wz.state.overview.trim()]);
             const gw = wizardWidgets();
@@ -341,8 +409,10 @@ export function createWizardRender(deps) {
             <div class="mari-wiz-summary">
                 ${rows.map(([k, v]) => `<div class="mari-wiz-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
             </div>
-            ${wz.state.mode === 'game' && !wz.state.worldgen ? `<label class="mari-wiz-field"><input type="checkbox" data-wiz-check="autoGenWorld" ${wz.state.autoGenWorld ? 'checked' : ''}> 创建时自动生成世界蓝图（Marinara 原版流程：地图 / HUD 控件 / 任务 / 时钟 / NPC）</label>` : ''}
-            <div class="mari-wiz-hint">点右下角「创建并开局」，会在酒馆里${sel.length > 1 ? '新建一个群聊并打开' : '为这个角色新建聊天并打开'}，同时把 Marinara 的 ${esc(modeInfo.label)}状态挂上去。${wz.state.mode === 'game' && !wz.state.worldgen && wz.state.autoGenWorld ? '创建前会先调用酒馆当前模型生成世界蓝图，需要等几十秒；生成完会停在这里让你看控件和提示词，确认后再点一次「创建并开局」。' : ''}</div>`;
+            ${wz.state.mode !== 'conversation' ? `<label class="mari-wiz-field"><input type="checkbox" data-wiz-check="inheritTemplate" ${wz.state.inheritTemplate ? 'checked' : ''}> 继承同名群最近一份世界与设置模板（默认不勾 = 干净新档，不串旧剧情）</label>` : ''}
+                ${wz.state.mode === 'game'
+                ? '点「创建并进入准备」会在酒馆新建聊天/群聊（不继承同名旧群世界），停在「世界准备（Setup）」画面：生成或粘贴蓝图 JSON、预览确认后才会出现「开始游戏」按钮。'
+                : `点「创建并开局」，会在酒馆里${sel.length > 1 ? '新建一个群聊并打开' : '为这个角色新建聊天并打开'}，按「${esc(modeInfo.label)}」独立规则装配提示词与控件。`}</div>`;
     }
 
     return {

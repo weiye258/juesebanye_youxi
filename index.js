@@ -82,6 +82,7 @@ import { resolveHudHomeMapConfig } from './src/hudmap.js';
 import { resolveHudRuleConfig } from './src/rules.js';
 import { applyTheme } from './src/ui/theme.js';
 import { hasDuplicateInstances } from './src/core/conflict.js';
+import { checkRuntimeVersion } from './src/core/version-check.js';
 import { rt } from './src/state/store.js';
 import { showDuoConflictModal } from './src/core/conflict-modal.js';
 import { applySettingsMigrations } from './src/core/settings-migrate.js';
@@ -170,7 +171,8 @@ async function refreshPresetCache() {
 function syncGameScreen(opts = {}) {
     if (!rt.gameUI) return;
     const chatId = currentChatId();
-    const ok = settings.enabled && rt.state && hasGameScreenMode(rt.state) && settings.gameScreen !== false && chatId && rt.state.chatId === chatId && !rt.gameScreenDismissed;
+    const rpScreenOk = rt.state && rt.state.mode === 'game' ? true : (settings.roleplayGameScreen === true || opts.force === true);
+    const ok = settings.enabled && rt.state && hasGameScreenMode(rt.state) && rpScreenOk && settings.gameScreen !== false && chatId && rt.state.chatId === chatId && !rt.gameScreenDismissed;
     if (!ok) { try { rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } return; }
     if (rt.openingBusy || isStartScreenOpen() || startScreenEligible()) { try { rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } return; }
     rt.gameUI.setOpen(true);
@@ -187,7 +189,7 @@ function setupGameToggle() {
     b.addEventListener('click', () => {
         if (!hasGameScreenMode(rt.state)) { showToast('只有主持模式 / 扮演模式才有全屏游戏界面'); return; }
         rt.gameScreenDismissed = false;
-        syncGameScreen({ static: true });
+        syncGameScreen({ static: true, force: true });
     });
     document.body.appendChild(b);
 }
@@ -320,12 +322,19 @@ async function sanitizeChatSpeakerTags() {
     }
 }
 
+let refreshSeq = 0;
 async function refresh() {
+    const seq = ++refreshSeq;
     const chatId = currentChatId();
     if (!chatId) { rt.state = null; rt.ui.render(null, []); hideStartScreen(); return; }
+    // 请求发出后如果用户又切了聊天 / 触发了新的 refresh，旧响应直接丢弃，
+    // 不能把旧聊天的状态（如旧的 ready 档）盖到当前群聊上，否则会误弹「未命名世界」开局画面。
+    const stale = () => seq !== refreshSeq || currentChatId() !== chatId;
     try {
         try { await sanitizeChatSpeakerTags(); } catch (err) { console.warn('[yanyuantai] sanitizeChatSpeakerTags', err); }
+        if (stale()) return;
         const res = await api.syncRoster(chatId, collectRoster());
+        if (stale()) return;
         rt.state = res.state;
         rt.ui.render(rt.state, rt.recentEvents);
         // 注意：预置 HUD 控件库是独立的手动维护库，进入/刷新会话时不要自动把当前会话控件同步进去，
@@ -343,6 +352,7 @@ async function refresh() {
         // 如果上次有回合因为解析失败卡在「原始标签 + 旧选项」，加载/刷新后自动重试修复
         if (hasGameScreenMode(rt.state)) scheduleRepairUnprocessed();
     } catch (err) {
+        if (stale()) return;
         rt.state = null;
         rt.ui.render(null, []);
         showToast(err.message);
@@ -355,6 +365,7 @@ const turns = createTurns({
     // post / presetLib 在本行之后才创建：箭头延迟转发，避免 TDZ
     applyProcessedResult: (...args) => post.applyProcessedResult(...args),
     preProcessGeneratedText: (...args) => post.preProcessGeneratedText(...args),
+    generateWorldData: (...args) => generateWorldData(...args),
     openPromptPresetsModal: (...args) => presetLib.openPromptPresetsModal(...args),
 });
 const { startScreenEligible, maybeShowStartScreen, interruptGeneration, runDirective, continueNextTurn, playerTurn, chooseNextTurn, runStoryInject, openHudMapInjectDialog, handleHistoryAction, rollbackLastTurn, refreshNextBar, maybeAutoAssets } = turns;
@@ -365,7 +376,8 @@ const { setMode, checkpoint, restore, endSession, startSession, pushStory, setPl
 
 // 世界域（润色 / 生成 / 预置控件库导入 / 创建会话）已搬到 src/domains/world.js
 const world = createWorld({
-    getContext, doNewChat, llm,
+    getContext, doNewChat, llm, addOneMessage, deleteLastMessage,
+    generateContinueMessage: (...args) => turns.generateContinueMessage(...args),
     currentChatId, presetTpl, refresh, refreshPresetCache, saveSettings, settings, showToast,
     // presetLib 在本行之后才创建：用箭头延迟转发，避免 TDZ
     notifyPresetWidgetsChanged: (...args) => presetLib.notifyPresetWidgetsChanged(...args),
@@ -396,6 +408,10 @@ const wizard = createWizard({
     getPresetWidgets: () => (Array.isArray(settings.presetWidgets) ? JSON.parse(JSON.stringify(settings.presetWidgets)) : []),
     savePresetWidgets: list => savePluginPresetWidgets(list),
     onOpenPresetWidgets: () => openPresetWidgetsModal(),
+    getPresetDefaults: () => ({
+        gameDefaultPresetIds: settings.gameDefaultPresetIds || ['preset_bond', 'preset_homemap'],
+        roleplayDefaultPresetIds: settings.roleplayDefaultPresetIds || ['preset_bond', 'preset_homemap'],
+    }),
     toast: msg => showToast(msg),
 });
 
@@ -406,6 +422,7 @@ const { savePluginPresetWidgets, openPresetWidgetsModal, openPromptPresetsModal,
 const handlers = {
     rt,
     settings,
+    getGameScreenDismissed: () => !!rt.gameScreenDismissed,
     rulesets: rt.availableRulesets,
     saveSettings,
     onEnabledChange: () => { try { applyEnabledState(); } catch (err) { console.warn('[yanyuantai] applyEnabledState', err); } },
@@ -413,7 +430,7 @@ const handlers = {
     openHudMapInject: (roomId) => openHudMapInjectDialog(roomId || ''),
     runStoryInject,
     setMode,
-    openWizard: () => { try { if (rt.gameUI) rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } wizard.open(); },
+    openWizard: (mode) => { try { if (rt.gameUI) rt.gameUI.setOpen(false); } catch (_) { /* ignore */ } wizard.open(mode); },
     openPresetWidgets: () => openPresetWidgetsModal(),
     openPromptPresets: (focusHudGroup) => openPromptPresetsModal(!!focusHudGroup),
     savePresetWidgets: list => savePluginPresetWidgets(list),
@@ -436,7 +453,7 @@ const handlers = {
             out = await llm.quietGenerate({
                 quietPrompt: text,
                 quietName: 'Marinara 作息生成',
-                responseLength: 8192,
+                responseLength: null,
                 skipWIAN: true,
                 removeReasoning: true,
             });
@@ -497,7 +514,8 @@ rt.gameUI = createGameUI({
     renderWidget, renderWidgetBody, renderMap, renderCharCards, renderQuestCard, renderClocks,
     saveWidgets: handlers.saveWidgets,
     showToast: (m) => showToast(m),
-    isBusy: () => rt.nextBusy,
+    syncGameScreen: () => { try { syncGameScreen(); } catch (_) { /* ignore */ } },
+    isBusy: () => ((rt.turnRunning || 0) > 0) || !!rt.nextBusy,
     isStartScreenOpen: () => { try { return isStartScreenOpen() || startScreenEligible(); } catch (_) { return false; } },
     onChoose: (text) => chooseNextTurn(text),
     onPlayerText: (text) => { playerTurn(text); },
@@ -518,6 +536,12 @@ rt.gameUI = createGameUI({
     onExit: () => {
         rt.gameScreenDismissed = true;
         rt.gameUI.setOpen(false);
+        // 退出全屏后普通酒馆页面不残留 HUD 控件：无论主持还是扮演、无论是否勾选 roleplayGameScreen，
+        // 只要玩家从全屏退出来，就由 gameScreenDismissed 统一隐藏 #mari-hud，直到重新打开或切换会话/模式
+        try { rt.ui.refreshHud(); } catch (_) {
+            const hud = document.getElementById('mari-hud');
+            if (hud) hud.style.display = 'none';
+        }
         showToast('已退出全屏游戏界面（历史都在酒馆群聊里）；点右下角「游戏界面」可重新打开');
     },
 });
@@ -591,6 +615,8 @@ async function bootOnce() {
     try {
         setupSettingsBlock();
         setupGameToggle();
+        // 启动即自检：磁盘已更新但酒馆进程没重启导致前后端版本不一致时，页面直接提示重启
+        try { checkRuntimeVersion(); } catch (_) { /* ignore */ }
         // 功能插件注册表：初始化所有已注册功能（内置秘语 Hub + 第三方 window.YanyuantaiFeatures.register 的功能）
         await initFeatures({ rt, settings, handlers, showToast });
         await refreshPresetCache();
@@ -644,18 +670,24 @@ ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_COMBINE_PROMPTS, async data => 
         const extra = {};
         if (mapCfg) extra.homeMapConfig = mapCfg;
         try { extra.ruleConfig = resolveHudRuleConfig(rt.state); } catch (_) { /* ignore */ }
+        if (rt.state.mode === 'roleplay' && settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false) {
+            extra.speakerLock = true;
+            if (rt.activeRpSpeaker) extra.targetSpeaker = rt.activeRpSpeaker;
+            else if (rt.rpSpeakerManualOnce) extra.targetSpeaker = rt.rpSpeakerManualOnce;
+        }
         const prep = await api.prepare(currentChatId(), extra);
         data.prompt = `${prep.stable}\n\n${prep.turn}\n\n${data.prompt}`;
     } catch (_) { /* ignore */ }
     try { llm.captureFinalRequest('prompt', data.prompt); } catch (_) { /* ignore */ }
 });
 // 酒馆全局「回复长度（tokens）」默认只有 300——推理型模型会把额度全花在思考里，正文变空（空回复）。
-// 主持模式下把请求的 max_tokens 兜底提升到「主持回合回复长度」（设置项 gameReplyTokens，默认 4096）。
+// 主持模式下仅在用户显式把 gameReplyTokens 填成正数时才抬升 max_tokens；默认 0 = 完全跟随酒馆回复长度设置。
 ctx.eventSource.on(ctx.eventTypes.CHAT_COMPLETION_SETTINGS_READY, data => {
     try {
         if (!data || !settings.enabled || !rt.state) return;
-        if (rt.state.mode === 'game') {
-            const want = Math.max(256, Number(settings.gameReplyTokens) || 4096);
+        if (rt.state.mode === 'game' && Number(settings.gameReplyTokens) > 0) {
+            // 默认 gameReplyTokens = 0：完全跟随酒馆全局「回复长度」，不擅自修改 max_tokens；用户显式填正数才按填的值抬升
+            const want = Math.max(256, Number(settings.gameReplyTokens) || 0);
             if (typeof data.max_tokens === 'number' && data.max_tokens > 0 && data.max_tokens < want) data.max_tokens = want;
             if (typeof data.max_completion_tokens === 'number' && data.max_completion_tokens > 0 && data.max_completion_tokens < want) data.max_completion_tokens = want;
         } else if (rt.state.mode === 'roleplay') {

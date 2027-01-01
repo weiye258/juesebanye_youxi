@@ -26,7 +26,7 @@ export function createGameUI(handlers) {
 
     // 分段播放与弹窗已拆到 src/gameui/{playback,modals}.js（P3）
     const playback = createPlayback(gs, { closePop, setOpen: (...a) => setOpen(...a), refreshMap: () => { if (gs.opened && gs.lastState) renderMapBox(gs.lastState); } });
-    const { renderNarr, renderProgress, renderChoices, stopTyping, finishTyping, setAutoPlay, nextSegment, toggleAutoPlay, syncFromChat, onMessageProcessed, isRoleplayMode, setGenerating, submitInput, showStreamPreview, clearStreamPreview } = playback;
+    const { renderNarr, renderProgress, renderChoices, stopTyping, finishTyping, setAutoPlay, nextSegment, toggleAutoPlay, syncFromChat, onMessageProcessed, isRoleplayMode, setGenerating, submitInput, submitMyReply, showStreamPreview, clearStreamPreview } = playback;
     const modals = createModals(gs, { segHtml: playback.segHtml });
     const { openModal, closeModal } = modals;
 
@@ -91,6 +91,7 @@ export function createGameUI(handlers) {
                 <div class="mari-game-stream" data-el="stream" hidden></div>
                 <div class="mari-game-choices" data-el="choices"></div>
             </div>
+            <div class="mari-game-choices-float" data-el="choicesFloat" hidden></div>
             <div class="mari-game-actions">
                 <div class="mari-game-act-left">
                     <button data-g="log" title="查看本局全部历史（存在酒馆群聊记录里）">记录</button>
@@ -118,7 +119,7 @@ export function createGameUI(handlers) {
             </div>
         `;
         document.body.appendChild(gs.root);
-        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'nodemap', 'map', 'homemap', 'pairstage', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'stream', 'choices', 'input', 'modal', 'mtitle', 'mbody']) {
+        for (const k of ['bg', 'sprites', 'mapbox', 'pills', 'nodemap', 'map', 'homemap', 'pairstage', 'corners', 'pop', 'narr', 'progress', 'gen', 'body', 'stream', 'choices', 'choicesFloat', 'input', 'modal', 'mtitle', 'mbody']) {
             gs.els[k] = gs.root.querySelector(`[data-el="${k}"]`) || null;
         }
         gs.modalDrag = makeDraggable(
@@ -127,6 +128,23 @@ export function createGameUI(handlers) {
             'mari.winpos.gamemodal'
         );
         gs.root.addEventListener('click', onClick);
+        // 输入框回车（含手机输入法「发送 / 前往」键）直接发送，和点「发送」按钮等价；输入法组字中不触发
+        gs.root.addEventListener('keydown', e => {
+            if (e.key !== 'Enter' && e.keyCode !== 13) return;
+            if (e.isComposing || e.keyCode === 229) return;
+            const t = e.target;
+            if (!t || !t.closest) return;
+            if (t.closest('[data-myreply-input]')) {
+                e.preventDefault();
+                e.stopPropagation();
+                submitMyReply();
+                return;
+            }
+            if (!t.closest('input[data-el="input"], [data-el="input"]')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            submitInput();
+        }, true);
         document.addEventListener('mousedown', e => {
             if (!gs.popKind || !gs.root) return;
             if (e.target.closest && (e.target.closest('.mari-game-pop') || e.target.closest('.mari-gcorner'))) return;
@@ -190,10 +208,10 @@ export function createGameUI(handlers) {
         }
         return;
     }
-    const choiceBtn = t.closest('[data-choice]');
+        const choiceBtn = t.closest('[data-choice]');
         if (choiceBtn) {
             const text = choiceBtn.getAttribute('data-choice') || '';
-            if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+            if (gs.generating || (handlers.isBusy && handlers.isBusy())) { if (handlers.showToast) handlers.showToast('正在生成中…可点「打断」中止后再选'); return; }
             closePop();
             if (handlers.onChoose) handlers.onChoose(text);
             return;
@@ -223,7 +241,7 @@ export function createGameUI(handlers) {
         if (g === 'autoplay') return toggleAutoPlay();
         if (g === 'interrupt') { if (handlers.onInterrupt) handlers.onInterrupt(); return; }
         if (g === 'continue') {
-            if (gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+            if (gs.generating || (handlers.isBusy && handlers.isBusy())) { if (handlers.showToast) handlers.showToast('正在生成中…可点「打断」中止后再继续'); return; }
             if (handlers.onContinue) handlers.onContinue();
             return;
         }
@@ -277,6 +295,7 @@ export function createGameUI(handlers) {
         if (g === 'zoomout') { gs.mapZoom = Math.max(0.6, Math.round((gs.mapZoom - 0.15) * 100) / 100); applyMapZoom(); return; }
         if (g === 'closemodal') { closeModal(); return; }
         if (g === 'send') return submitInput();
+        if (g === 'send-myreply') return submitMyReply();
     }
 
 

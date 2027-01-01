@@ -7,6 +7,7 @@ export function createWizardBuild(deps) {
         wz, bindWizardDrag, close, render, toggleChar, polishWorld, generateWorld,
         onOpenPresets, persistPresetWidgetsNow, onOpenPresetWidgets, readPresetWidgets,
         schedulePresetWidgetsSave, wizardWidgets, next, toast,
+        switchMode, resetDraft, persistDraft,
     } = deps;
 
     function build() {
@@ -53,13 +54,14 @@ export function createWizardBuild(deps) {
         wz.overlay.addEventListener('click', async e => {
             if (e.target === wz.overlay) { close(); return; }
             const modeBtn = e.target.closest('[data-wiz-mode]');
-            if (modeBtn) { wz.state.mode = modeBtn.dataset.wizMode; render(); return; }
+            if (modeBtn) { if (typeof switchMode === 'function') switchMode(modeBtn.dataset.wizMode); else { wz.state.mode = modeBtn.dataset.wizMode; render(); } return; }
             const charBtn = e.target.closest('[data-wiz-char]');
             if (charBtn) { toggleChar(charBtn.dataset.wizChar); render(); return; }
             const t = e.target.closest('[data-wiz]');
             if (!t) return;
             const act = t.dataset.wiz;
             if (act === 'close' || act === 'cancel') close();
+            else if (act === 'reset-draft') { if (typeof resetDraft === 'function') resetDraft(); }
             else if (act === 'polish') await polishWorld();
             else if (act === 'genworld') await generateWorld();
             else if (act === 'hud-template') {
@@ -116,7 +118,7 @@ export function createWizardBuild(deps) {
                 return;
             }
             const k = e.target && e.target.dataset && e.target.dataset.wizField;
-            if (k && wz.state) wz.state[k] = e.target.value;
+            if (k && wz.state) { wz.state[k] = e.target.value; if (typeof persistDraft === 'function') persistDraft(); }
         };
         wz.overlay.addEventListener('input', onInput);
         wz.overlay.addEventListener('change', async e => {
@@ -164,11 +166,12 @@ export function createWizardBuild(deps) {
             const k = e.target && e.target.dataset && e.target.dataset.wizCheck;
             if (k && wz.state) {
                 wz.state[k] = !!e.target.checked;
-                // 勾选「自定义 HUD」要立刻露出模板按钮和 JSON 输入框；其它开关也要刷新提示文案
-                if (k === 'customHud' || k === 'autoGenWorld') render();
+                if (typeof persistDraft === 'function') persistDraft();
+                if (k === 'customHud' || k === 'autoGenWorld' || k === 'openingAllGreetings' || k === 'roleplaySpeakerLock') render();
                 return;
             }
             onInput(e);
+            if (e.target && e.target.dataset && e.target.dataset.wizField === 'openingMode') render();
         });
     }
 

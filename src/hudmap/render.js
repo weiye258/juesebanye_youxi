@@ -1,14 +1,14 @@
 // HUD 户型图 · 主渲染 renderHudHomeMap（P3 从 hudmap.js 拆出）
 import { esc } from '../core/dom.js';
 import { resolveHudHomeMapConfig } from './config.js';
-import { matchRoom, roomOccupants, roomView, resolveHudPair } from './occupants.js';
+import { matchRoom, resolveSelfRoom, roomOccupants, roomView, resolveHudPair } from './occupants.js';
 import { sceneLayers, occupantsSvg, privacyOverlay, soundLeakSvg, prefersReducedMotion } from './scene.js';
 import { findStageRiskWidget, clampStageText, stagePeepFxSvg } from './stagefx.js';
 import { getMapLive } from './live.js';
 import { roomPointsSvg, roomHasBlurOccluder, doorsSvg } from './roomfx.js';
 import { inferPairPoseId } from './pose.js';
 
-function readChatMessages() {
+export function readChatMessages() {
     let out = [];
     try {
         const sc = typeof window !== 'undefined' && window.SillyTavern;
@@ -32,14 +32,14 @@ function readChatMessages() {
     return out;
 }
 
-function cleanNarration(text) {
+export function cleanNarration(text) {
     return String(text || '')
         .replace(/^\s*旁白\s*[:：]\s*/g, '')
         .replace(/\s+/g, ' ')
         .trim();
 }
 
-function stripMapTags(text) {
+export function stripMapTags(text) {
     return String(text || '')
         .replace(/\[[^\]\n]{0,220}\]/g, ' ')
         .replace(/<[^>]+>/g, ' ')
@@ -79,13 +79,93 @@ function mentionedInText(room, text, charNames) {
     return false;
 }
 
+// 计算当前应显示的房间 id（2D 户型图和 3D 地图台共用同一套上下文筛选规则）：
+// 当前房 + 主要角色所在房 → 本回合移动 / 窥视 → 可选正文提及；默认最多 maxRooms=2 间。
+export function resolveVisibleRoomIds(state, cfg, opts = {}) {
+    const rooms = (cfg && Array.isArray(cfg.rooms)) ? cfg.rooms : [];
+    const vis = (cfg && cfg.visibility) || {};
+    const maxRooms = Math.max(1, Math.min(6, Math.floor(Number(vis.maxRooms) || 2)));
+    const visibleIds = new Set();
+    if (vis.mode === 'all') {
+        for (const r of rooms) visibleIds.add(r.id);
+        return visibleIds;
+    }
+    const live = Object.prototype.hasOwnProperty.call(opts, 'live') ? opts.live : getMapLive((state && state.chatId) || 'global');
+    const currentRoom = Object.prototype.hasOwnProperty.call(opts, 'currentRoom')
+        ? opts.currentRoom
+        : resolveSelfRoom(state, rooms, matchRoom(String((state && state.active && (state.active.location || state.active.whereYouAre)) || '').trim(), rooms));
+    const occMap = Object.prototype.hasOwnProperty.call(opts, 'occMap')
+        ? opts.occMap
+        : roomOccupants(state, rooms, currentRoom);
+    const chatMessages = opts.chatMessages || readChatMessages();
+    const recentCount = Math.max(1, Number(cfg.visibility && cfg.visibility.recentMessages) || 8);
+    const recentChat = chatMessages.slice(-recentCount).join('\n');
+    const peekList = (state && state.ruleEffects && Array.isArray(state.ruleEffects.peeks)) ? state.ruleEffects.peeks : [];
+    const activePeekIds = new Set(peekList.map(a => a && a.peepId).filter(Boolean));
+    const addVisible = id => {
+        if (!id || visibleIds.has(id) || visibleIds.size >= maxRooms) return;
+        if (rooms.some(r => r.id === id)) visibleIds.add(id);
+    };
+    // 1) 当前所在房间最优先
+    if (vis.includeCurrent !== false && currentRoom) addVisible(currentRoom.id);
+    // 2) 本回合移动的起止房间优先于普通在场角色（保证场景播放能演到起点房）
+    if (visibleIds.size < maxRooms && vis.includeMoves !== false) {
+        for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
+            if (!m) continue;
+            for (const key of ['fromRoom', 'toRoom']) if (m[key]) addVisible(m[key]);
+        }
+    }
+    // 3) 主要角色所在的房间（按户型顺序补入；远处背景 NPC 不把地图拉远）
+    if (visibleIds.size < maxRooms && vis.includeOccupants !== false) {
+        for (const r of rooms) {
+            const list = occMap.get(r.id);
+            if (Array.isArray(list) && list.some(o => o && o.main)) addVisible(r.id);
+        }
+    }
+    if (visibleIds.size < maxRooms && vis.includePeeps !== false) {
+        const orderedPeeps = [...((cfg && cfg.peepPoints) || [])].sort((a, b) => Number(activePeekIds.has(b.id)) - Number(activePeekIds.has(a.id)));
+        for (const p of orderedPeeps) {
+            if (activePeekIds.has(p.id)) {
+                addVisible(p.from);
+                addVisible(p.to);
+            }
+        }
+    }
+    // 4) 正文仅提到房间名不再默认把房间拉出来（避免旁白提到「楼下夜市」就多一间）
+    if (visibleIds.size < maxRooms && vis.includeMentions === true) {
+        const contextText = [
+            state && state.mapCaption, state && state.stageBeat,
+            live && live.contextText, live && live.narration,
+            recentChat,
+        ].filter(Boolean).join('\n');
+        const charNames = new Set();
+        for (const c of ((state && state.hud && state.hud.chars) || [])) if (c && c.name) charNames.add(String(c.name).trim().toLowerCase());
+        for (const n of ((state && state.world && state.world.npcs) || [])) if (n && n.name) charNames.add(String(n.name).trim().toLowerCase());
+        if (state && state.playerName) charNames.add(String(state.playerName).trim().toLowerCase());
+        charNames.add('你');
+        if (contextText) {
+            for (const r of rooms) if (!visibleIds.has(r.id) && visibleIds.size < maxRooms && mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
+        }
+    }
+    // 没开局 / 空上下文（未知地点、暂无登场角色）时也只给一间默认房预览，不再把整套房子全部摊开
+    const fallbackRoom = ['entry', 'living', 'hall'].map(sc => rooms.find(r => String(r.scene || '') === sc)).find(Boolean) || rooms[0];
+    if (!visibleIds.size) {
+        if (fallbackRoom) visibleIds.add(fallbackRoom.id);
+    }
+    for (const id of Array.from(visibleIds)) if (!rooms.some(r => r.id === id)) visibleIds.delete(id);
+    if (!visibleIds.size) {
+        if (fallbackRoom) visibleIds.add(fallbackRoom.id);
+    }
+    return visibleIds;
+}
+
 export function renderHudHomeMap(state, settings, widget) {
     const cfg = resolveHudHomeMapConfig(state, settings, widget);
     const eff = cfg.effects;
     const chatId = (state && state.chatId) || 'global';
     const live = getMapLive(chatId);
     const location = String((state && state.active && (state.active.location || state.active.whereYouAre)) || '').trim();
-    const currentRoom = matchRoom(location, cfg.rooms);
+    const currentRoom = resolveSelfRoom(state, cfg.rooms, matchRoom(location, cfg.rooms));
     const occMap = roomOccupants(state, cfg.rooms, currentRoom);
     // 把当前播放到的角色台词塞进角色头顶气泡（播放器实时写入 live；没有时回退 state 里的 speech）
     if (live && live.speeches && typeof live.speeches === 'object') {
@@ -123,65 +203,11 @@ export function renderHudHomeMap(state, settings, widget) {
     const recentChat = chatMessages.slice(-recentCount).join('\n');
 
     const vis = cfg.visibility || {};
-    const maxRooms = Math.max(1, Math.min(6, Math.floor(Number(vis.maxRooms) || 2)));
-    const visibleIds = new Set();
-    let compacted = false;
-    if (vis.mode === 'all') {
-        for (const r of cfg.rooms) visibleIds.add(r.id);
-    } else {
-        const addVisible = id => {
-            if (!id || visibleIds.has(id) || visibleIds.size >= maxRooms) return;
-            if (cfg.rooms.some(r => r.id === id)) visibleIds.add(id);
-        };
-        // 1) 当前所在房间最优先
-        if (vis.includeCurrent !== false && currentRoom) addVisible(currentRoom.id);
-        // 2) 主要角色所在的房间（按户型顺序补入；远处背景 NPC 不把地图拉远）
-        if (vis.includeOccupants !== false) {
-            for (const r of cfg.rooms) {
-                const list = occMap.get(r.id);
-                if (Array.isArray(list) && list.some(o => o && o.main)) addVisible(r.id);
-            }
-        }
-        // 3) 本回合有移动路径 / 正在发生的窥视，在名额内补入
-        if (visibleIds.size < maxRooms && vis.includeMoves !== false) {
-            for (const m of (Array.isArray(state && state.turnMoves) ? state.turnMoves : [])) {
-                if (!m) continue;
-                for (const key of ['fromRoom', 'toRoom']) if (m[key]) addVisible(m[key]);
-            }
-        }
-        if (visibleIds.size < maxRooms && vis.includePeeps !== false) {
-            const orderedPeeps = [...(cfg.peepPoints || [])].sort((a, b) => Number(activePeepIds.has(b.id)) - Number(activePeepIds.has(a.id)));
-            for (const p of orderedPeeps) {
-                if (peekList.some(a => a && a.peepId === p.id) || activePeepIds.has(p.id)) {
-                    addVisible(p.from);
-                    addVisible(p.to);
-                }
-            }
-        }
-        // 4) 正文仅提到房间名不再默认把房间拉出来（避免旁白提到「楼下夜市」就多一间）
-        if (visibleIds.size < maxRooms && vis.includeMentions === true) {
-            const contextText = [
-                state && state.mapCaption, state && state.stageBeat,
-                live && live.contextText, live && live.narration,
-                recentChat,
-            ].filter(Boolean).join('\n');
-            const charNames = new Set();
-            for (const c of ((state && state.hud && state.hud.chars) || [])) if (c && c.name) charNames.add(String(c.name).trim().toLowerCase());
-            for (const n of ((state && state.world && state.world.npcs) || [])) if (n && n.name) charNames.add(String(n.name).trim().toLowerCase());
-            if (state && state.playerName) charNames.add(String(state.playerName).trim().toLowerCase());
-            charNames.add('你');
-            if (contextText) {
-                for (const r of cfg.rooms) if (!visibleIds.has(r.id) && visibleIds.size < maxRooms && mentionedInText(r, contextText, charNames)) visibleIds.add(r.id);
-            }
-        }
-        // 没开局 / 空上下文时仍给出整张预览，避免地图空白
-        if (!visibleIds.size) for (const r of cfg.rooms) visibleIds.add(r.id);
-    }
-    for (const id of Array.from(visibleIds)) if (!cfg.rooms.some(r => r.id === id)) visibleIds.delete(id);
-    if (!visibleIds.size) for (const r of cfg.rooms) visibleIds.add(r.id);
+    const visibleIds = resolveVisibleRoomIds(state, cfg, { currentRoom, occMap, live, chatMessages });
     const visibleRooms = cfg.rooms.filter(r => visibleIds.has(r.id));
     // 两间房若原本相距很远或上下相隔，横向紧凑贴合，避免中间出现大片空白
     let displayRooms = visibleRooms;
+    let compacted = false;
     if (vis.mode !== 'all' && vis.compact !== false && visibleRooms.length === 2) {
         const sorted = [...visibleRooms].sort((a, b) => (Number(a.x) - Number(b.x)) || (Number(a.y) - Number(b.y)));
         const [a, b] = sorted;
@@ -258,7 +284,8 @@ export function renderHudHomeMap(state, settings, widget) {
         const occ = occFor(room.id);
         const view = roomView(room, isCurrent, occ, hh);
         const { x, y, w, h } = room;
-        const labelW = Math.min(w - 8, Math.max(22, room.name.length * 7.8 + 10));
+        const labelName = (Number(room.floor) > 1 ? '二楼·' : '') + room.name;
+        const labelW = Math.min(w - 8, Math.max(22, labelName.length * 7.8 + 10));
         const showSound = eff.hear && view !== 'open' && room.sound;
         const occText = occ.length ? ` · 在：${occ.map(o => o.name).join('、')}` : '';
         const soundText = showSound ? ` · 漏音：${room.sound}` : '';
@@ -292,7 +319,7 @@ export function renderHudHomeMap(state, settings, widget) {
             ${privacyOverlay(room, view)}
             ${soundLeakSvg(room, view, cfg)}
             <rect x="${x + 4}" y="${y + 3}" width="${labelW}" height="10" rx="3" fill="rgba(8,9,14,.78)"/>
-            <text x="${x + 8}" y="${y + 11}" font-size="${room.scene === 'hall' ? 7 : 8}" font-weight="700" fill="${isCurrent ? '#ffd0e2' : 'rgba(255,255,255,.94)'}">${esc(room.name)}</text>
+            <text x="${x + 8}" y="${y + 11}" font-size="${room.scene === 'hall' ? 7 : 8}" font-weight="700" fill="${isCurrent ? '#ffd0e2' : 'rgba(255,255,255,.94)'}">${esc(labelName)}</text>
             ${peekParts ? `<g class="hm-stage-parts" filter="url(#hm-shadow)"><rect x="${(x + w - peekChipW - 4).toFixed(1)}" y="${y + 3}" width="${peekChipW.toFixed(1)}" height="10" rx="3" fill="rgba(40,7,18,.94)" stroke="rgba(255,100,150,.85)" stroke-width="0.8"/><text x="${(x + w - 7).toFixed(1)}" y="${y + 10.5}" text-anchor="end" font-size="5.4" font-weight="800" fill="#ffd6e3">${esc(clampStageText(peekChipText, 14))}</text></g>` : ''}
             ${showBadge ? `<rect x="${x + w - badgeW - 4}" y="${y + 3}" width="${badgeW}" height="10" rx="3" fill="rgba(8,9,14,.58)"/><text x="${x + w - 5}" y="${y + 10.7}" text-anchor="end" font-size="6.2" fill="rgba(255,235,245,.82)">${esc(badge)}</text>` : ''}
             ${isCurrent ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="none" stroke="#ff8ab5" stroke-width="1.6"/>` : ''}

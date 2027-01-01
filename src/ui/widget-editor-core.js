@@ -1,11 +1,10 @@
 // 控件编辑弹窗 · 骨架与开关（ensureEditor 建 DOM + 事件委托、打开编辑/新建、关闭、删除）
 import { makeDraggable } from '../draggable.js';
 import { icon } from './icons.js';
-import { defaultHudHomeMapJson } from '../hudmap.js';
 import { defaultRuleConfigJson, hostRuleExampleJson, replyRuleExampleJson, isThresholdWidgetType } from '../rules.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
 import { getWidgetType, widgetTypeDefaults } from '../widgets/registry.js';
-import { statRowHtml, hmParseConfigText, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea } from '../widgets/editor-fields.js';
+import { statRowHtml, hmAddPeepPointText, hmSyncModularTextarea, hmApplyModularAction, hmRerenderModular, hmSyncPeepTextarea, hmSyncPeepEditorFromTextarea, hmSyncMap3dTextarea, hmSyncMap3dFromTextarea, hmMap3dModelRowHtml } from '../widgets/editor-fields.js';
 import { wes } from './widget-editor-state.js';
 import { trapDialog } from './a11y.js';
 
@@ -17,7 +16,7 @@ export function createWidgetEditorCore(deps) {
     } = deps;
 
     function blankWidget(type = 'stat_block') {
-        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [] };
+        const w = { id: '', type, label: '', icon: '📊', position: 'hud_left', accent: '', config: {}, prompt: '', thresholds: [], mapTriggers: [], sendTriggers: [], parentId: '', aggregateChildren: true };
         Object.assign(w, widgetTypeDefaults(type, { state: getLastState(), settings }));
         const def = getWidgetType(type);
         if (def && def.custom) {
@@ -65,19 +64,34 @@ export function createWidgetEditorCore(deps) {
                 const body = wes.editorEl.querySelector('#mari-wg-editor-body');
                 const ta = body && body.querySelector('[data-wg-field="homeMapConfig"]');
                 if (!body || !ta) return;
+                hmSyncModularTextarea(body);
                 hmSyncPeepTextarea(body);
-                let obj = null;
-                try { obj = JSON.parse(String(ta.value || '')); } catch (_) { obj = null; }
-                if (!obj || typeof obj !== 'object') obj = hmParseConfigText(defaultHudHomeMapJson());
-                if (!Array.isArray(obj.peepPoints)) obj.peepPoints = [];
-                const rooms = Array.isArray(obj.rooms) ? obj.rooms : [];
-                const from = (rooms[0] && rooms[0].id) || '';
-                const to = (rooms[1] && rooms[1].id) || from;
-                let id = `peep_${Date.now().toString(36)}`, n = 2;
-                while (obj.peepPoints.some(p => p && String(p.id || '') === id)) id = `peep_${Date.now().toString(36)}_${n++}`;
-                obj.peepPoints.push({ id, name: '新窥视点', from, to, via: '门缝', level: 'partial', parts: [], visible: '', clarity: 0.5, sound: '', x: 0, y: 0 });
-                ta.value = JSON.stringify(obj, null, 2);
-                hmSyncPeepEditorFromTextarea(body);
+                ta.value = hmAddPeepPointText(ta.value);
+                hmRerenderModular(body);
+                return;
+            }
+            const modActionEl = e.target.closest('[data-hm-house-add],[data-hm-house-copy],[data-hm-house-edit],[data-hm-house-del],[data-hm-place-add],[data-hm-place-del],[data-hm-part-add],[data-hm-part-del]');
+            if (modActionEl) {
+                const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+                if (!body) return;
+                let action = '', payload = {};
+                if (modActionEl.hasAttribute('data-hm-house-add')) action = 'house-add';
+                else if (modActionEl.hasAttribute('data-hm-house-copy')) action = 'house-copy';
+                else if (modActionEl.hasAttribute('data-hm-house-edit')) { action = 'house-edit'; payload.id = modActionEl.getAttribute('data-hm-house-edit'); }
+                else if (modActionEl.hasAttribute('data-hm-house-del')) { action = 'house-del'; payload.id = modActionEl.getAttribute('data-hm-house-del'); }
+                else if (modActionEl.hasAttribute('data-hm-place-add')) action = 'place-add';
+                else if (modActionEl.hasAttribute('data-hm-place-del')) {
+                    const row = modActionEl.closest('[data-hm-place-row]');
+                    action = 'place-del'; payload.placeId = row ? row.dataset.placeId : '';
+                } else if (modActionEl.hasAttribute('data-hm-part-add')) action = 'part-add';
+                else if (modActionEl.hasAttribute('data-hm-part-del')) {
+                    const row = modActionEl.closest('[data-hm-part-row]');
+                    action = 'part-del'; payload.partId = row ? row.dataset.partId : '';
+                }
+                if (action) {
+                    const res = hmApplyModularAction(body, action, payload, getLastState());
+                    if (res && res.message) showToast(res.message);
+                }
                 return;
             }
             const delPeep = e.target.closest('[data-hm-peep-del]');
@@ -87,6 +101,22 @@ export function createWidgetEditorCore(deps) {
                 const body = wes.editorEl.querySelector('#mari-wg-editor-body');
                 hmSyncPeepTextarea(body);
                 hmSyncPeepEditorFromTextarea(body);
+                return;
+            }
+            if (e.target.closest('[data-hm3d-model-add]')) {
+                const list = wes.editorEl.querySelector('[data-hm3d-model-list]');
+                if (!list) return;
+                const tmp = document.createElement('div');
+                tmp.innerHTML = hmMap3dModelRowHtml('', '', true);
+                const row = tmp.firstElementChild;
+                if (row) list.appendChild(row);
+                return;
+            }
+            const delHm3dRow = e.target.closest('[data-hm3d-model-del]');
+            if (delHm3dRow) {
+                const row = delHm3dRow.closest('[data-hm3d-model-row]');
+                if (row) row.remove();
+                hmSyncMap3dTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
                 return;
             }
             if (e.target.closest('[data-wg-ed-fillschedule]')) {
@@ -101,9 +131,8 @@ export function createWidgetEditorCore(deps) {
                 return;
             }
             if (e.target.closest('[data-wg-ed-fillmap]')) {
-                const ta = wes.editorEl.querySelector('[data-wg-field="homeMapConfig"]');
-                if (ta) ta.value = defaultHudHomeMapJson();
-                hmSyncPeepEditorFromTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                const body = wes.editorEl.querySelector('#mari-wg-editor-body');
+                if (body) hmApplyModularAction(body, 'fill-default', {}, getLastState());
                 return;
             }
             if (e.target.closest('[data-wg-ed-fillrules]')) {
@@ -165,6 +194,11 @@ export function createWidgetEditorCore(deps) {
             if (!body) return;
             if (e.target && e.target.matches && e.target.matches('[data-wg-field="homeMapConfig"]')) {
                 hmSyncPeepEditorFromTextarea(body);
+                hmSyncMap3dFromTextarea(body, getLastState());
+                return;
+            }
+            if (e.target && e.target.closest && e.target.closest('[data-hm-modular]')) {
+                hmSyncModularTextarea(body);
                 return;
             }
             const pf = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
@@ -174,12 +208,36 @@ export function createWidgetEditorCore(deps) {
                 const nameEl = row && row.querySelector('[data-hm-peep="name"]');
                 const titleEl = row && row.querySelector('[data-hm-peep-title]');
                 if (nameEl && titleEl) titleEl.textContent = nameEl.value || '窥视点';
+                return;
             }
+            const hm3dField = e.target && e.target.closest ? e.target.closest('[data-hm3d-editor]') : null;
+            if (hm3dField) hmSyncMap3dTextarea(body);
         });
         wes.editorEl.addEventListener('change', e => {
+            const topBody = wes.editorEl.querySelector('#mari-wg-editor-body');
+            if (e.target && e.target.matches && e.target.matches('[data-wg-field="homeMapConfig"]')) {
+                if (topBody) { hmRerenderModular(topBody); hmSyncPeepEditorFromTextarea(topBody); hmSyncMap3dFromTextarea(topBody, getLastState()); }
+                return;
+            }
+            if (e.target && e.target.closest && e.target.closest('[data-hm-modular]')) {
+                if (!topBody) return;
+                if (e.target.matches && e.target.matches('[data-hm-place="part"]')) {
+                    const row = e.target.closest('[data-hm-place-row]');
+                    const nameEl = row && row.querySelector('[data-hm-place="name"]');
+                    if (nameEl) nameEl.value = '';
+                }
+                hmSyncModularTextarea(topBody);
+                if (e.target.matches('[data-hm-house="default"]')) hmRerenderModular(topBody);
+                return;
+            }
             const hmPeepField = e.target && e.target.closest ? e.target.closest('[data-hm-peep]') : null;
             if (hmPeepField) {
                 hmSyncPeepTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
+                return;
+            }
+            const hm3dField = e.target && e.target.closest ? e.target.closest('[data-hm3d-editor]') : null;
+            if (hm3dField) {
+                hmSyncMap3dTextarea(wes.editorEl.querySelector('#mari-wg-editor-body'));
                 return;
             }
             const mapField = e.target.closest('[data-map-field]');
@@ -199,6 +257,9 @@ export function createWidgetEditorCore(deps) {
             const prevPos = fieldVal('position');
             const prevAccent = fieldVal('accent');
             const prevPrompt = fieldVal('prompt');
+            const prevParent = fieldVal('parentId');
+            const prevAggEl = body.querySelector('[data-wg-field="aggregateChildren"]');
+            const prevAgg = prevAggEl ? !!prevAggEl.checked : true;
             const prevType = wes.editorEl.dataset.wtype || 'stat_block';
             const prevBlank = blankWidget(prevType);
             const nextType = sel.value;
@@ -209,6 +270,8 @@ export function createWidgetEditorCore(deps) {
             if (prevPos && prevPos !== prevBlank.position) draft.position = prevPos;
             if (prevAccent && prevAccent !== prevBlank.accent) draft.accent = prevAccent;
             if (prevPrompt && prevPrompt !== prevBlank.prompt) draft.prompt = prevPrompt;
+            draft.parentId = prevParent;
+            draft.aggregateChildren = prevAgg;
             // 只有旧类型本身支持阈值触发时才沿用旧表单里的触发行，否则保留新类型的默认示例触发
             if (isThresholdWidgetType(prevType)) {
                 draft.mapTriggers = readMapTriggerRows(body);
@@ -284,7 +347,7 @@ export function createWidgetEditorCore(deps) {
         const scope = wes.editorEl && wes.editorEl.dataset.scope === 'preset' ? 'preset' : 'chat';
         if (!id) return;
         if (scope === 'preset') {
-            const next = presetWidgetList().filter(w => w.id !== id);
+            const next = presetWidgetList().filter(w => w.id !== id).map(w => (String(w.parentId || '') === id ? Object.assign({}, w, { parentId: '' }) : w));
             closeWidgetEditor();
             try {
                 if (handlers.savePresetWidgets) await handlers.savePresetWidgets(next);
@@ -295,11 +358,13 @@ export function createWidgetEditorCore(deps) {
         if (!getLastState()) return;
         const all = (getLastState().hud && getLastState().hud.widgets) || [];
         const removed = all.find(w => w.id === id);
-        const next = all.filter(w => w.id !== id);
+        let next = all.filter(w => w.id !== id);
         if (removed && removed.type === 'homemap' && next.some(w => w && w.type === 'rules') && (!getLastState() || getLastState().mode !== 'game')) {
             showToast('扮演模式的事件规则依赖家庭户型图，请先删除事件规则控件再删户型图（或切到主持模式后删除）');
             return;
         }
+        // 删除父控件时保留子控件，只把它们的归属清空变回独立控件（不误删配置）
+        next = next.map(w => (w && String(w.parentId || '') === id ? Object.assign({}, w, { parentId: '' }) : w));
         closeWidgetEditor();
         try {
             if (handlers.saveWidgets) await handlers.saveWidgets(next);

@@ -3,11 +3,58 @@ import { parseScheduleConfig, resolveScheduleCharactersForState } from '../sched
 import { parseCustomHud } from './constants.js';
 import { trapDialog } from '../ui/a11y.js';
 
+const DRAFT_KEY_PREFIX = 'mari.wiz.draft.v3.';
+function loadModeDraft(mode) {
+    try { const raw = localStorage.getItem(DRAFT_KEY_PREFIX + mode); return raw ? JSON.parse(raw) : null; } catch (_) { return null; }
+}
+function saveModeDraft(state) {
+    if (!state || !state.mode) return;
+    try {
+        const pw = Array.isArray(state.presetWidgets) ? state.presetWidgets.map(w => ({ id: w.id, enabled: w.enabled !== false, prompt: w.prompt })) : [];
+        const clone = Object.assign({}, state, { presetWidgets: pw });
+        localStorage.setItem(DRAFT_KEY_PREFIX + state.mode, JSON.stringify(clone));
+    } catch (_) { /* ignore */ }
+}
+function clearModeDraft(mode) {
+    try { localStorage.removeItem(DRAFT_KEY_PREFIX + mode); } catch (_) { /* ignore */ }
+}
+
+function freshStateForMode(mode, readPresetWidgets, presetIdsDefault, rulesetId) {
+    const lib = readPresetWidgets();
+    const wanted = new Set((presetIdsDefault || []).map(String));
+    return {
+        step: 0, mode, name: '', avatars: [], playerName: '',
+        worldName: '', genre: '', tone: '', difficulty: '普通', language: '中文',
+        overview: '', goals: '', rulesetId: rulesetId || '',
+        heat: 'adult', extra: '', polishMsg: '', polishErr: '', genMsg: '', genErr: '',
+        worldgen: null, diceEnabled: false, autoGenWorld: false,
+        mainHostName: '主主持', mainHostPrompt: '', supportHostName: '配角主持', supportHostPrompt: '',
+        extraSupportChars: '', camps: {},
+        customHud: false, customHudText: '', inheritTemplate: false,
+        // 预置勾选状态按当前模式默认包初始化（用户后续可逐项改，独立保存到本模式草稿）
+        presetWidgets: lib.map(w => Object.assign({}, w, { enabled: mode === 'conversation' ? false : (wanted.size ? wanted.has(String(w.id)) : w.enabled !== false) })),
+        genPresetIds: [],
+        // 扮演模式专属
+        openingMode: 'greeting', openingAllGreetings: false, preferredFirst: '', roleplaySpeakerLock: true, setting: '',
+        // 对话模式专属
+        conversationPrompt: '', conversationPromptEnabled: true,
+    };
+}
+
 export function createWizardFlow(deps) {
     const {
         wz, render, setErr, steps, restoreWizOffset, getCharacters, getRulesets, readPresetWidgets,
         persistPresetWidgetsNow, wizardWidgets, generateWorld, build, onCreate, toast,
     } = deps;
+    const getPresetDefaults = typeof deps.getPresetDefaults === 'function' ? deps.getPresetDefaults : () => ({});
+
+    function persistDraft() { saveModeDraft(wz.state); }
+
+    function newDraftFor(mode) {
+        const defs = getPresetDefaults() || {};
+        const ids = mode === 'game' ? (defs.gameDefaultPresetIds || ['preset_bond', 'preset_homemap']) : (defs.roleplayDefaultPresetIds || ['preset_bond', 'preset_homemap']);
+        return freshStateForMode(mode, readPresetWidgets, ids, ((getRulesets() || [])[0] || {}).id || '');
+    }
 
     function toggleChar(avatar) {
         const i = wz.state.avatars.indexOf(avatar);
@@ -15,22 +62,43 @@ export function createWizardFlow(deps) {
         else wz.state.avatars.push(avatar);
     }
 
-    function open() {
+    function applyDraftListDefaults(st) {
+        // 草稿里已存 presetWidgets 的 enabled 保留；预置库里后来新增的控件补进去
+        const lib = readPresetWidgets();
+        const prev = Array.isArray(st.presetWidgets) ? st.presetWidgets : [];
+        const prevMap = new Map(prev.map(w => [String(w.id), w]));
+        st.presetWidgets = lib.map(w => {
+            const old = prevMap.get(String(w.id));
+            if (!old) return w;
+            return Object.assign({}, w, { enabled: old.enabled !== false, prompt: old.prompt != null ? old.prompt : w.prompt });
+        });
+        if (!Array.isArray(st.avatars)) st.avatars = [];
+        return st;
+    }
+
+    function switchMode(mode) {
+        const m = ['game', 'roleplay', 'conversation'].includes(mode) ? mode : 'roleplay';
+        if (wz.state) saveModeDraft(wz.state);
+        const saved = loadModeDraft(m);
+        wz.state = applyDraftListDefaults(saved && saved.mode === m ? Object.assign(newDraftFor(m), saved) : newDraftFor(m));
+        render();
+    }
+
+    function resetDraft() {
+        const m = wz.state.mode;
+        clearModeDraft(m);
+        wz.state = newDraftFor(m);
+        render();
+        toast && toast('已重置当前模式草稿');
+    }
+
+    function open(initialMode) {
         if (!wz.overlay) build();
         wz.chars = [];
         wz.charsReady = false;
-        wz.state = {
-            step: 0, mode: 'roleplay', name: '', avatars: [], playerName: '',
-            worldName: '', genre: '奇幻', tone: '英雄冒险', difficulty: '普通', language: '中文',
-            overview: '', goals: '', rulesetId: ((getRulesets() || [])[0] || {}).id || '',
-            heat: 'adult', extra: '', polishMsg: '', polishErr: '', genMsg: '', genErr: '',
-            worldgen: null, diceEnabled: false, autoGenWorld: true,
-            mainHostName: '主主持', mainHostPrompt: '', supportHostName: '配角主持', supportHostPrompt: '',
-            extraSupportChars: '', camps: {},
-            customHud: false, customHudText: '',
-            presetWidgets: readPresetWidgets(),
-            genPresetIds: [],
-        };
+        const m = ['game', 'roleplay', 'conversation'].includes(initialMode) ? initialMode : 'roleplay';
+        const saved = loadModeDraft(m);
+        wz.state = applyDraftListDefaults(saved && saved.mode === m ? Object.assign(newDraftFor(m), saved) : newDraftFor(m));
         wz.busy = false;
         wz.polishing = false;
         wz.generating = false;
@@ -70,23 +138,8 @@ export function createWizardFlow(deps) {
             if (!ph.ok) { setErr(ph.error); return; }
         }
         if (wz.state.step < st.length - 1) { wz.state.step++; render(); return; }
-        // 主持模式：还没生成世界蓝图时，先自动按 Marinara 原版流程生成一次（失败就停在这里，方便重试）。
-        if (wz.state.mode === 'game' && !wz.state.worldgen && wz.state.autoGenWorld) {
-            wz.el.next.disabled = true;
-            wz.el.next.textContent = '正在生成世界蓝图…';
-            setErr('');
-            await generateWorld();
-            if (!wz.state.worldgen) {
-                wz.el.next.disabled = false;
-                wz.el.next.textContent = '创建并开局';
-                setErr('自动生成世界蓝图失败（见「世界」步骤里的错误信息）。再点一次「创建并开局」可重试；也可以取消勾选上面的自动生成，直接创建后在「世界」面板里补生成。');
-                return;
-            }
-            // 生成完先停住：确认页核对世界与控件名单，再点一次「创建并开局」
-            wz.state.genMsg = (wz.state.genMsg || '') + ' 已停在确认页：确认无误后再点一次「创建并开局」。';
-            render();
-            return;
-        }
+        // 对齐 Marinara 原版三模式骨架：Game 蓝图不在创建前阻塞生成，而是在创建后的「世界准备（Setup）」页生成/编辑/确认后再开始游戏。
+        saveModeDraft(wz.state);
         // submit
         wz.busy = true;
         wz.el.next.disabled = true;
@@ -97,13 +150,14 @@ export function createWizardFlow(deps) {
             const payload = buildPayload();
             await onCreate(payload);
             wz.busy = false;
+            clearModeDraft(payload.mode);
             if (wz.untrap) { try { wz.untrap(); } catch (_) { /* ignore */ } wz.untrap = null; }
             if (wz.overlay) wz.overlay.hidden = true;
             toast && toast('Marinara 会话已创建');
         } catch (err) {
             wz.busy = false;
             wz.el.next.disabled = false;
-            wz.el.next.textContent = '创建并开局';
+            wz.el.next.textContent = wz.state.mode === 'game' ? '创建并进入准备' : '创建并开局';
             setErr(err && err.message ? err.message : String(err));
         }
     }
@@ -115,8 +169,8 @@ export function createWizardFlow(deps) {
         const name = wz.state.name.trim() || autoName;
         const world = {
             name: wz.state.worldName.trim() || name,
-            genre: (wz.state.genre || '').trim() || '奇幻',
-            tone: wz.state.tone,
+            genre: (wz.state.genre || '').trim(),
+            tone: wz.state.tone || '',
             difficulty: wz.state.difficulty,
             language: wz.state.language,
             heat: wz.state.heat,
@@ -166,6 +220,8 @@ export function createWizardFlow(deps) {
             support: { name: wz.state.supportHostName.trim() || '配角主持', prompt: wz.state.supportHostPrompt.trim(), chars: supportChars },
             camps: Object.fromEntries(sel.map(c => [c.name, camps[c.avatar] === 'support' ? 'support' : 'main'])),
         } : null;
+        // 本次勾选要加入的预置控件 ID（conversation 不带 HUD 预置）
+        const presetIds = mode === 'conversation' ? [] : (wz.state.presetWidgets || []).filter(w => w && w.enabled !== false).map(w => String(w.id));
         return {
             mode,
             name,
@@ -173,12 +229,24 @@ export function createWizardFlow(deps) {
             characters: sel.map(c => ({ avatar: c.avatar, name: c.name })),
             playerName: wz.state.playerName.trim(),
             world,
+            setting: wz.state.setting || '',
             goals: wz.state.goals.trim(),
             rulesetId: wz.state.rulesetId,
             diceEnabled: !!wz.state.diceEnabled,
             hosts,
+            presetIds,
+            presetWidgets: wz.state.presetWidgets || [],
+            customHud: !!wz.state.customHud,
+            openingMode: wz.state.openingMode || 'greeting',
+            openingAllGreetings: !!wz.state.openingAllGreetings,
+            preferredFirst: (wz.state.preferredFirst || '').trim(),
+            roleplaySpeakerLock: wz.state.roleplaySpeakerLock !== false,
+            conversationPrompt: wz.state.conversationPrompt || '',
+            conversationPromptEnabled: wz.state.conversationPromptEnabled !== false,
+            playerIsParty: !!wz.state.playerIsParty,
+            inheritTemplate: !!wz.state.inheritTemplate,
         };
     }
 
-    return { open, close, toggleChar, next, buildPayload };
+    return { open, close, toggleChar: (avatar) => { toggleChar(avatar); persistDraft(); }, next, buildPayload, switchMode, resetDraft, persistDraft };
 }

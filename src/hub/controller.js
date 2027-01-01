@@ -2,11 +2,13 @@
 // 负责：初始化秘语 Hub 的数据引擎、酒馆桥接与独立抽屉 UI，并把 AI 回复里的 [秘语｜…] 标签写回档案。
 // UI 仍按需求保持独立（浮动按钮 + 侧滑抽屉、跟随酒馆主题变量，不依赖言渊台皮肤/组件）；
 // 但它不再作为单独的酒馆扩展存在，数据仍在 localStorage 的 yyhub_v1 中，与旧版数据兼容。
-import { createStore } from './store.js';
+import { createStore, STORE_KEY } from './store.js';
 import { createEngine } from './engine.js';
 import { createBridge } from './bridge.js';
 import { createHubUI } from './ui.js';
+import { parseSecretTags } from './tag.js';
 import { registerFeatureHook } from '../core/features.js';
+import { hostDirectorIsSupport } from '../domains/host-director.js';
 
 function getLocalStorage() {
     try {
@@ -24,6 +26,8 @@ export function createHubController({
     win = typeof window !== 'undefined' ? window : null,
     withPluginPrefix = (text) => text,
     getState = null,
+    createUiFn = createHubUI,
+    createBridgeFn = createBridge,
 } = {}) {
     const store = createStore(storage);
     const engine = createEngine({ store });
@@ -31,12 +35,20 @@ export function createHubController({
     let ui = null;
     let unregisterPromptHook = null;
     let booted = false;
-    let hostEnabled = !!getHostEnabled();
+    let hostEnabled = getHostEnabled() !== false;
     let observerTimer = 0;
+    let syncTimer = 0;
+    let scanTimer = 0;
+    let scanFollowTimer = 0;
+    let storageBound = false;
     let settingsHook = null;
-    const handled = new Map(); // chatKey#mesid -> 文本指纹（MESSAGE_RECEIVED 与 CHARACTER_MESSAGE_RENDERED 都会触发，避免同一标签重复应用）
+    const baselinedChats = new Set(); // 本会话已建立历史基线的桶：防止一更新/刷新就把历史旧增量重算一遍
 
     function isProcessingEnabled() {
+        try {
+            const fresh = getHostEnabled();
+            if (fresh !== null && fresh !== undefined) hostEnabled = !!fresh;
+        } catch (_) { /* 查询失败时沿用上次已知状态 */ }
         return hostEnabled && engine.getSettings().enabled !== false;
     }
 
@@ -53,9 +65,8 @@ export function createHubController({
         const main = String(cfg.mainHostName || '主主持').trim() || '主主持';
         const support = String(cfg.supportHostName || '配角主持').trim() || '配角主持';
         const next = String((st.active && st.active.nextSpeaker) || '').trim();
-        const scope = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
         const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
-        const isSupport = !!next && (next === support || scope.includes(next) || camps[next] === 'support' || camps[next] === '配角阵营');
+        const isSupport = !!next && hostDirectorIsSupport(cfg, next, st);
         const hubW = widgets.find(w => w && w.type === 'hub');
         const owner = String((hubW && hubW.owner) || '').trim();
         const ownerIsSupport = owner === support || owner === '配角主持' || owner === '副主持' || owner.startsWith('配角')
@@ -77,40 +88,144 @@ export function createHubController({
         try { settingsHook(); } catch (_) { /* ignore */ }
     }
 
-    function onAiMessage(payload) {
-        if (!bridge || !ui) return;
-        if (!isProcessingEnabled()) return;
+    function tagFingerprint(raw) {
+        return String(raw || '').replace(/\s+/g, '');
+    }
+
+    function fallbackCharFor(m, ck) {
+        const name = String((m && m.name) || '').trim();
+        if (name && !isHostLabel(name)) {
+            const ctx = bridge && bridge.getContext ? bridge.getContext() : null;
+            const userName = ctx && ctx.name1 ? String(ctx.name1).trim() : '';
+            if (!userName || name !== userName) return name;
+        }
+        const info = getHostInfo();
+        if (info && info.next && !isHostLabel(info.next)) return info.next;
+        try { return engine.snapshot(ck).activeChar || ''; } catch (_) { return ''; }
+    }
+
+    /**
+     * 消费一条已落库消息里的秘语标签：收据写进 m.extra.yyhubSeen 并随酒馆存档持久化。
+     * 同一条消息无论被 MESSAGE_RECEIVED / RENDERED / 延迟复查触发多少次，都只会加一次；
+     * 言渊台拆成多条角色消息时，每个标签只落在最终所属的那条消息里，各记各的收据，也不会重复。
+     */
+    function consumeMessageTags(m, ck, { baselineOnly = false } = {}) {
+        const text = String((m && m.mes) || '');
+        if (!text || text.indexOf('秘语') < 0) return { touched: false, applied: [] };
+        const tags = parseSecretTags(text);
+        if (!tags.length) return { touched: false, applied: [] };
+        if (!m.extra || typeof m.extra !== 'object') m.extra = {};
+        const seen = Array.isArray(m.extra.yyhubSeen) ? m.extra.yyhubSeen.slice(-120) : [];
+        const seenSet = new Set(seen);
+        let touched = false;
+        const applied = [];
+        const counts = new Map();
+        for (const t of tags) {
+            const fp = tagFingerprint(t.raw);
+            if (!fp) continue;
+            const nth = counts.get(fp) || 0;
+            counts.set(fp, nth + 1);
+            const key = fp + '#' + nth;
+            if (seenSet.has(key)) continue;
+            seenSet.add(key);
+            seen.push(key);
+            touched = true;
+            if (baselineOnly) continue;
+            const fb = fallbackCharFor(m, ck);
+            try {
+                const r = engine.applyTagText(ck, t.raw, fb);
+                if (r.applied && r.applied.length) applied.push(...r.applied);
+            } catch (err) {
+                console.warn('[yanyuantai:hub] apply tag failed', err);
+            }
+        }
+        if (seen.length > 120) seen.splice(0, seen.length - 120);
+        if (touched) m.extra.yyhubSeen = seen;
+        return { touched, applied };
+    }
+
+    /** 迁移旧 key 桶到统一 chatKey 桶（只合并一次，旧桶随即删除，不会重复累加）。 */
+    function migrateLegacyChats(ck) {
+        if (!bridge || typeof bridge.legacyChatKeys !== 'function') return;
+        for (const oldKey of bridge.legacyChatKeys()) {
+            try { engine.mergeChatBucket(oldKey, ck); } catch (_) { /* ignore */ }
+        }
+    }
+
+    /** 扫描当前聊天的落库消息，把未消费标签写回档案（幂等）。 */
+    function reconcileChat() {
+        if (!bridge || !ui || !isProcessingEnabled()) return;
         try {
             const ck = bridge.chatKey();
-            const id = Number(payload);
-            let msg = Number.isFinite(id) ? bridge.getMessageById(id) : null;
-            if (!msg) msg = bridge.lastAiMessage();
-            if (!msg || msg.isUser) return;
-            const fp = msg.text.length + ':' + msg.text.slice(0, 80) + ':' + msg.text.slice(-80);
-            const key = ck + '#' + msg.mesid;
-            if (handled.get(key) === fp) return;
-            handled.set(key, fp);
-            const fallbackChar = isHostLabel(msg.char) ? '' : msg.char;
-            const res = engine.applyTagText(ck, msg.text, fallbackChar);
-            if (res.applied.length) ui.flashApplied(res.applied);
-            else { try { ui.refresh(); } catch (_) { /* ignore */ } }
-            if (engine.getSettings().hideTags !== false) setTimeout(() => { try { ui.hideTagsNow(); } catch (_) { /* ignore */ } }, 70);
+            migrateLegacyChats(ck);
+            const list = typeof bridge.rawChat === 'function' ? bridge.rawChat() : [];
+            const now = Date.now();
+            const firstTime = !baselinedChats.has(ck);
+            let lastAiIdx = -1;
+            for (let i = list.length - 1; i >= 0; i--) {
+                if (list[i] && !list[i].is_user && !list[i].is_system) { lastAiIdx = i; break; }
+            }
+            let dirty = false;
+            const allApplied = [];
+            for (let i = 0; i < list.length; i++) {
+                const m = list[i];
+                if (!m || m.is_user || m.is_system) continue;
+                // 首次基线：历史消息只登记收据不重算旧数值；只有「最后一条 AI 消息且较新（10 分钟内）」允许补消费，
+                // 避免手机端刷新页面时把几十轮前的 +5 重新加一遍。
+                let baselineOnly = false;
+                if (firstTime && i !== lastAiIdx) baselineOnly = true;
+                else if (firstTime && i === lastAiIdx) {
+                    const ts = Date.parse(String(m.send_date || ''));
+                    if (Number.isFinite(ts) && now - ts > 10 * 60 * 1000) baselineOnly = true;
+                }
+                const r = consumeMessageTags(m, ck, { baselineOnly });
+                if (r.touched) dirty = true;
+                if (r.applied.length) allApplied.push(...r.applied);
+            }
+            if (firstTime) baselinedChats.add(ck);
+            if (dirty && typeof bridge.saveChat === 'function') bridge.saveChat();
+            if (allApplied.length) ui.flashApplied(allApplied);
+            if (engine.getSettings().hideTags !== false) {
+                setTimeout(() => { try { ui.hideTagsNow(); } catch (_) { /* ignore */ } }, 80);
+            }
         } catch (err) {
-            console.warn('[yanyuantai:hub] onAiMessage', err);
+            console.warn('[yanyuantai:hub] reconcileChat', err);
         }
+    }
+
+    function scheduleReconcile(delay = 450) {
+        clearTimeout(scanTimer);
+        clearTimeout(scanFollowTimer);
+        scanTimer = setTimeout(() => {
+            reconcileChat();
+            // 言渊台拆条 / 引擎异步改写可能晚几百毫秒落盘，做一次兜底复查（收据保证幂等）
+            scanFollowTimer = setTimeout(() => reconcileChat(), 1200);
+        }, delay);
+    }
+
+    function onAiMessage() {
+        scheduleReconcile(350);
+    }
+
+    function onStorage(e) {
+        try {
+            if (e && e.key && e.key !== STORE_KEY) return;
+            engine.reload();
+            if (ui) ui.refresh();
+        } catch (_) { /* ignore */ }
     }
 
     function bindEvents() {
         bridge.on('MESSAGE_RECEIVED', onAiMessage);
         bridge.on('CHARACTER_MESSAGE_RENDERED', onAiMessage);
         bridge.on('MESSAGE_SENT', () => { try { ui.refresh(); } catch (_) { /* ignore */ } });
-        bridge.on('MESSAGE_EDITED', () => { try { ui.refresh(); } catch (_) { /* ignore */ } });
+        bridge.on('MESSAGE_EDITED', () => { scheduleReconcile(250); try { ui.refresh(); } catch (_) { /* ignore */ } });
         bridge.on('MESSAGE_DELETED', () => { try { ui.refresh(); } catch (_) { /* ignore */ } });
         bridge.on('CHAT_CHANGED', () => {
-            setTimeout(() => { try { ui.refresh(); ui.hideTagsNow(); } catch (_) { /* ignore */ } }, 120);
+            setTimeout(() => { try { ui.refresh(); ui.hideTagsNow(); } catch (_) { /* ignore */ } scheduleReconcile(300); }, 120);
         });
         bridge.on('CHAT_LOADED', () => {
-            setTimeout(() => { try { ui.refresh(); ui.hideTagsNow(); } catch (_) { /* ignore */ } }, 160);
+            setTimeout(() => { try { ui.refresh(); ui.hideTagsNow(); } catch (_) { /* ignore */ } scheduleReconcile(300); }, 160);
         });
         bridge.on('APP_READY', () => {
             try { ui.refresh(); } catch (_) { /* ignore */ }
@@ -123,10 +238,10 @@ export function createHubController({
     async function boot() {
         if (booted) return true;
         try {
-            bridge = createBridge();
+            bridge = createBridgeFn();
             const ok = await bridge.init();
             if (!ok) throw new Error('找不到酒馆上下文接口（st-context.js），酒馆版本可能太旧');
-            ui = createHubUI({ engine, bridge, doc, win, withPluginPrefix, getHostInfo });
+            ui = createUiFn({ engine, bridge, doc, win, withPluginPrefix, getHostInfo });
             ui.setHostEnabled(hostEnabled);
             if (!ui.mount()) throw new Error('界面挂载失败（document.body 还没准备好）');
             ui.setHostEnabled(hostEnabled);
@@ -142,17 +257,30 @@ export function createHubController({
                 if ((chatEl && tries > 2) || tries > 30) clearInterval(observerTimer);
             }, 500);
             bindEvents();
+            if (win && typeof win.addEventListener === 'function') {
+                win.addEventListener('storage', onStorage);
+                storageBound = true;
+            }
+            // 全屏游戏界面不一定走普通 HUD 的 applyHud：低频对齐一次 UI 悬浮球显隐，保证增删/隐藏控件后状态一致
+            syncTimer = setInterval(() => {
+                try { if (ui) ui.setHostEnabled(isProcessingEnabled()); } catch (_) { /* ignore */ }
+            }, 2000);
             // 档案协议改为在发送前钩子里按“当前主持阵营 + 控件归属”注入当前请求，
             // 不再常驻酒馆全局扩展提示（否则上一拍主主持的提示会泄露到配角主持回合）。
-            unregisterPromptHook = registerFeatureHook('beforePrompt', ({ chat, chatId }) => {
+            unregisterPromptHook = registerFeatureHook('beforePrompt', ({ chat }) => {
                 if (!Array.isArray(chat) || !isProcessingEnabled()) return;
-                if (engine.getSettings().syncToPrompt === false) return;
+                // 修正历史拼写错误：字段名是 syncToAI（不是 syncToPrompt）
+                if (engine.getSettings().syncToAI === false) return;
                 const info = getHostInfo();
                 if (info.active && info.canInject === false) return;
-                const ck = chatId || (bridge && typeof bridge.chatKey === 'function' ? bridge.chatKey() : '');
+                // 注入与写回统一用 bridge.chatKey()，不再混用 currentChatId()，杜绝 A 桶读、B 桶写
+                const ck = bridge.chatKey();
+                migrateLegacyChats(ck);
                 const raw = engine.rulesText(ck);
                 if (!raw) return;
-                const content = typeof withPluginPrefix === 'function' ? withPluginPrefix(raw) : raw;
+                const stateLine = engine.activeStateLine(ck) || '';
+                const merged = stateLine ? `${raw}\n\n${stateLine}` : raw;
+                const content = typeof withPluginPrefix === 'function' ? withPluginPrefix(merged) : merged;
                 if (!content) return;
                 if (chat.some(m => m && m._mari === 'hub')) return;
                 const msg = { role: 'system', content, _mari: 'hub' };
@@ -196,15 +324,27 @@ export function createHubController({
     }
 
     function setHostEnabled(v) {
-        hostEnabled = !!v;
+        // UI 显示由 isProcessingEnabled() 统一裁定（尊重 Hub 自身开关），外部同步信号只刷新缓存再算一次
+        hostEnabled = v !== false;
         if (ui) {
-            try { ui.setHostEnabled(hostEnabled); } catch (_) { /* ignore */ }
+            try { ui.setHostEnabled(isProcessingEnabled()); } catch (_) { /* ignore */ }
         }
     }
 
     function open() {
-        if (!isProcessingEnabled()) return;
+        if (!isProcessingEnabled()) {
+            const reason = engine.getSettings().enabled === false
+                ? '秘语 Hub 当前未启用：请在控件开关里勾选「启用秘语 Hub」'
+                : '当前会话没有放置（或隐藏了）「秘语 Hub」控件，请先在控件管理里添加';
+            try {
+                if (ui && ui.isOpen && ui.isOpen()) return true;
+                if (typeof showToast === 'function') showToast(reason);
+                else console.info('[yanyuantai:hub]', reason);
+            } catch (_) { /* ignore */ }
+            return false;
+        }
         try { if (ui) ui.open(); } catch (_) { /* ignore */ }
+        return true;
     }
 
     function refresh() {
@@ -223,6 +363,13 @@ export function createHubController({
 
     function destroy() {
         clearInterval(observerTimer);
+        clearInterval(syncTimer);
+        clearTimeout(scanTimer);
+        clearTimeout(scanFollowTimer);
+        if (win && storageBound && typeof win.removeEventListener === 'function') {
+            try { win.removeEventListener('storage', onStorage); } catch (_) { /* ignore */ }
+        }
+        storageBound = false;
         try { if (typeof unregisterPromptHook === 'function') unregisterPromptHook(); } catch (_) { /* ignore */ }
         unregisterPromptHook = null;
         try { if (ui) ui.destroy(); } catch (_) { /* ignore */ }
@@ -234,8 +381,8 @@ export function createHubController({
 
     return {
         boot, snapshot, getSettings, setSetting, setHostEnabled, open, refresh, hideTagsNow,
-        setSettingsHook, destroy,
+        setSettingsHook, destroy, reconcileChat,
         isBooted: () => booted,
-        _debug: () => ({ booted, hostEnabled, ui, bridge, engine, onAiMessage }),
+        _debug: () => ({ booted, hostEnabled: isProcessingEnabled(), ui, bridge, engine, onAiMessage, reconcileChat }),
     };
 }

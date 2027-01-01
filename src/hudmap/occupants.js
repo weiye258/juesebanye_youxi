@@ -31,11 +31,24 @@ export function findHudHomeRoom(settings, location, state) {
     return matchRoom(location, cfg.rooms);
 }
 
+// 玩家自己落在哪间房：以 hud.chars 里玩家档案的真实位置为准，避免 active.location 没跟上时玩家被钉在旧房间。
+export function resolveSelfRoom(state, rooms, fallbackRoom) {
+    const selfName = String((state && state.playerName) || '你').trim().toLowerCase();
+    const selfChar = ((state && state.hud && state.hud.chars) || [])
+        .find(c => c && c.name && String(c.name).trim().toLowerCase() === selfName);
+    if (selfChar && selfChar.location) {
+        const room = matchRoom(selfChar.location, rooms);
+        if (room) return room;
+    }
+    return fallbackRoom || null;
+}
+
 export function roomOccupants(state, rooms, currentRoom) {
     const map = new Map(rooms.map(r => [r.id, []]));
     map.unknown = [];
     const selfName = String((state && state.playerName) || '你').trim() || '你';
-    if (currentRoom) map.get(currentRoom.id).push({ name: selfName, self: true, main: true, speech: (state && state.playerSpeech) || '', action: (state && state.playerAction) || '' });
+    const playRoom = resolveSelfRoom(state, rooms, currentRoom);
+    if (playRoom) map.get(playRoom.id).push({ name: selfName, self: true, main: true, speech: (state && state.playerSpeech) || '', action: (state && state.playerAction) || '' });
     const npcLocation = new Map();
     for (const n of ((state && state.world && state.world.npcs) || [])) {
         if (!n || !n.name) continue;
@@ -47,7 +60,7 @@ export function roomOccupants(state, rooms, currentRoom) {
         if (!c || !c.name || c.present === false) continue;
         const key = String(c.name).trim().toLowerCase();
         // 玩家自己在 hud.chars 里可能也有一份角色档案（如峰儿），不能和「你」重复画成两个人
-        if ((key === '你' || key === selfName.toLowerCase()) && currentRoom) { seen.add(key); continue; }
+        if (key === '你' || key === selfName.toLowerCase()) { seen.add(key); continue; }
         const rawLoc = c.location || npcLocation.get(key) || '';
         const locRoom = matchRoom(rawLoc, rooms);
         // 位置没记录的角色不能默认塞进玩家房间（否则爸爸在客厅也会被画到主卧）；放进「未标位置」提示

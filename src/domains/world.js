@@ -17,7 +17,7 @@ export function createWorld(deps = {}) {
     const polish = createWorldPolish({ getContext, presetTpl, llm, currentChatId, showToast });
     const gen = createWorldGen({ getContext, llm, currentChatId, presetTpl, refresh, refreshPresetCache, showToast });
     const presetImport = createWorldPresetImport({ notifyPresetWidgetsChanged, settings, saveSettings });
-    const session = createWorldSession({ getContext, doNewChat, currentChatId, refresh });
+    const session = createWorldSession({ getContext, doNewChat, currentChatId, refresh, settings, addOneMessage: deps.addOneMessage, deleteLastMessage: deps.deleteLastMessage, generateContinueMessage: deps.generateContinueMessage });
 
     return {
         HEAT_GUIDE, HEAT_EXTRA,

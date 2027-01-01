@@ -167,9 +167,10 @@ test('rulesText：可自定义档案协议提示词，setSetting 保持字符串
     assert.equal(engine.rulesText(chatKey), '自定义协议：玩家当前正在互动的角色是「林晚」。角色=林晚');
 });
 
-test('rulesText：同步开启且有当前档案才输出协议说明', () => {
+test('rulesText：同步开启时无档案也输出协议（防冷启动死循环）；关闭 syncToAI 才不输出', () => {
     const { engine } = setup();
-    assert.equal(engine.rulesText('c'), '');
+    const txt0 = engine.rulesText('c');
+    assert.ok(txt0.includes('秘语 Hub'));
     engine.setActiveChar('c', '林晚');
     engine.ensureChar('c', '林晚');
     const txt = engine.rulesText('c');
@@ -177,6 +178,35 @@ test('rulesText：同步开启且有当前档案才输出协议说明', () => {
     assert.ok(txt.includes('[秘语｜角色：X｜阶段：阶段名'));
     engine.setSetting('syncToAI', false);
     assert.equal(engine.rulesText('c'), '');
+    assert.equal(engine.activeStateLine('c'), '');
+});
+
+test('activeStateLine 与 mergeChatBucket：无档案自动建档并给状态标签；旧桶迁移合并且不重复', () => {
+    const { engine } = setup();
+    const line = engine.activeStateLine('new-chat', '王秀兰');
+    assert.ok(line.includes('[秘语｜角色：王秀兰｜'));
+    assert.equal(engine.snapshot('new-chat').activeChar, '王秀兰');
+
+    engine.setStat('old-key', '王秀兰', 'heart', 88);
+    engine.ensureChar('old-key', '王建国');
+    engine.setActiveChar('old-key', '王建国');
+    assert.ok(engine.mergeChatBucket('old-key', 'new-chat'));
+    assert.equal(engine.mergeChatBucket('old-key', 'new-chat'), false, '旧桶删除后第二次迁移不再触发');
+    const s = engine.snapshot('new-chat');
+    assert.equal(s.activeChar, '王秀兰', '目标桶已有 activeChar 不被旧桶覆盖');
+    assert.equal(s.profiles.find(p => p.name === '王秀兰').stats.heart, 88, '旧桶角色档案保留');
+    assert.ok(s.profiles.some(p => p.name === '王建国'), '旧桶独有角色合并进来');
+});
+
+test('多实例并发写同一 localStorage 不互相覆盖对方新增角色', () => {
+    const mem = new Map();
+    const storage = { getItem: k => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) };
+    const store = createStore(storage);
+    const e1 = createEngine({ store });
+    const e2 = createEngine({ store });
+    e1.ensureChar('c', '角色甲');
+    e2.ensureChar('c', '角色乙');
+    assert.ok(e1.snapshot('c').profiles.some(p => p.name === '角色甲') && e1.snapshot('c').profiles.some(p => p.name === '角色乙'));
 });
 
 test('情景卡：内置 + 自定义增改删；激活 / 取消 / 删除激活项自动清空', () => {

@@ -14,6 +14,7 @@
 //   deps.runQuiet(opts)      → 酒馆 generateQuietPrompt
 import { api } from '../api.js';
 import { rt } from '../state/store.js';
+import { hostDirectorIsSupport } from './host-director.js';
 
 export function createLlmLog(deps = {}) {
     const getChatId = typeof deps.getChatId === 'function' ? deps.getChatId : () => '';
@@ -51,10 +52,7 @@ export function createLlmLog(deps = {}) {
         if (cfg.hostControl === false) return null;
         const next = String((st.active && st.active.nextSpeaker) || '').trim();
         const support = String(cfg.supportHostName || '配角主持').trim();
-        const scope = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
-        const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
-        const campSupport = next && (camps[next] === 'support' || camps[next] === '配角阵营');
-        const isSupport = !!next && (next === support || scope.includes(next) || campSupport);
+        const isSupport = !!next && hostDirectorIsSupport(cfg, next, st);
         const name = String((isSupport ? support : (cfg.mainHostName || '主主持')) || (isSupport ? '配角主持' : '主主持')).trim();
         return { role: isSupport ? 'support' : 'main', roleLabel: isSupport ? '配角主持' : '主主持', name, next };
     }

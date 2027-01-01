@@ -5,11 +5,20 @@ import { esc } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
 import { exprZh } from '../segments.js';
 import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from '../hudmap.js';
+import { mountHudHomeMap3d, unmountHudHomeMap3d } from '../hudmap/hudmap3d.js';
 import { ruleWidgetStatus } from '../rules.js';
 import { scheduleSnapshot } from '../schedule.js';
 import { makeDraggable } from '../draggable.js';
 import { clamp100, fmtTimer, periodLabel } from './util.js';
 import { widgetKindOf } from '../widgets/definitions.js';
+import { isWidgetHidden } from '../domains/widget-tree.js';
+
+// 角落入口是否显示：事件规则是可选控件，会话里没有添加（或已隐藏/禁用）时不能显示空入口
+export function shouldShowCornerButton(kind, widgets) {
+    const n = Array.isArray(widgets) ? widgets.length : 0;
+    if (kind === 'rules') return n > 0;
+    return true;
+}
 
 export function groupCornerWidgets(widgets) {
     const groups = { bond: [], foot: [], heat: [], timer: [], schedule: [], rules: [], plugins: [] };
@@ -94,11 +103,14 @@ export function createHudView(gs) {
 
     function renderMapBox(state) {
         if (!gs.els.map) return;
+        gs.ensureWidgetTypes(state);
         const st = getSettings();
         const cid = (state && state.chatId) || 'global';
         // 节点地图控件（type=nodemap）
         const nodeW = nodemapWidget(state);
-        const showNodes = nodeW ? !hiddenSet(state).has(String(nodeW.id)) : st.hudNodeMap !== false;
+        const hidden = hiddenSet(state);
+        const allWidgets = (state && state.hud && state.hud.widgets) || [];
+        const showNodes = nodeW ? !isWidgetHidden(allWidgets, nodeW, hidden) : st.hudNodeMap !== false;
         const map = state && state.active && state.active.map;
         if (gs.els.nodemap) gs.els.nodemap.style.display = showNodes ? '' : 'none';
         gs.els.map.style.display = showNodes ? '' : 'none';
@@ -115,7 +127,7 @@ export function createHudView(gs) {
         }
         if (gs.els.homemap) {
             const homeW = homemapWidget(state);
-            const showHome = homeW ? !hiddenSet(state).has(String(homeW.id)) : st.hudHomeMap !== false;
+            const showHome = homeW ? !isWidgetHidden(allWidgets, homeW, hidden) : st.hudHomeMap !== false;
             gs.els.homemap.style.display = showHome ? '' : 'none';
             gs.els.homemap.innerHTML = showHome ? renderHudHomeMap(state, st, homeW) : '';
             if (showHome) {
@@ -125,6 +137,10 @@ export function createHudView(gs) {
                     const api = makeDraggable(hmHandle, gs.els.homemap, `mari.wgtpos.${cid}.homemap`, { fixWidth: true, restoreWidth: true });
                     api.restore();
                 }
+                // 3D 地图台：2D SVG 已生成，若 map3d.enabled !== false 则原地换成 Three.js 场景 + 小人
+                mountHudHomeMap3d(gs.els.homemap, state, st, homeW);
+            } else {
+                unmountHudHomeMap3d(gs.els.homemap);
             }
         }
         if (gs.els.pairstage) {
@@ -169,7 +185,7 @@ export function createHudView(gs) {
                 summary: () => w.label || w.type,
             })),
         ];
-        gs.els.corners.innerHTML = defined.map(d => {
+        gs.els.corners.innerHTML = defined.filter(d => shouldShowCornerButton(d.kind, d.widgets)).map(d => {
             const summary = typeof d.summary === 'function' ? d.summary(d.widgets, state) : (d.widgets.length ? widgetSummary(d.widgets[0], state) : d.fallback);
             const extra = d.widgets.length > 1 ? `<i>+${d.widgets.length - 1}</i>` : '';
             const triggered = d.kind === 'rules' && d.widgets.some(w => ruleWidgetStatus(state, w).active);
@@ -295,6 +311,7 @@ export function createHudView(gs) {
             const w0 = widgets[0];
             headTitle = w0 ? `${esc(w0.icon || '✨')} ${esc(w0.label || w0.type || '插件')}` : '插件';
         }
+        if (gs.popKind === 'rules' && !widgets.length) { gs.els.pop.hidden = true; return; }
         if (gs.popKind === 'schedule' && !widgets.length) {
             gs.els.pop.innerHTML = `<div class="mari-game-pop-head"><span>${titles.schedule}</span><button data-g="closepop">${icon('x')}</button></div><div class="mari-game-pop-empty">当前会话还没有作息调度台。</div>`;
             gs.els.pop.hidden = false;

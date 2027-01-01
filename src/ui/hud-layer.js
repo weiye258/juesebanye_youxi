@@ -5,6 +5,7 @@ import { esc } from '../core/dom.js';
 import { icon } from './icons.js';
 import { zhWeather } from '../zh.js';
 import { renderHudHomeMap, homemapWidget, nodemapWidget, applyHudHomeMapSize } from '../hudmap.js';
+import { mountHudHomeMap3d, unmountHudHomeMap3d } from '../hudmap/hudmap3d.js';
 import { rulesWidget } from '../rules.js';
 import { makeDraggable } from '../draggable.js';
 import { pairPoseName, mountPairStage, DEFAULT_PAIR_CFG } from '../pairstage.js';
@@ -14,6 +15,8 @@ import { fmtTimer } from '../widgets/render-body.js';
 import { pairPoseOptionsHtml } from '../widgets/editor-fields.js';
 import { renderWidget, renderMap, renderCharCards, renderQuestCard, renderClocks } from './widgets-view.js';
 import { syncFeatureWidgets } from '../widgets/feature-widgets.js';
+import { isWidgetHidden } from '../domains/widget-tree.js';
+import { shouldHidePageHud } from '../core/mode.js';
 
 export function createHudLayer(deps) {
     const { settings, handlers, hudRoot, hudEls, hiddenWidgets, blankWidget, newWidgetId, loadCollapsed, loadHiddenWidgets, showToast, getLastState } = deps;
@@ -254,11 +257,20 @@ export function createHudLayer(deps) {
     }
 
     function applyHud(state) {
-        const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation';
-        hudRoot.style.display = show ? 'block' : 'none';
+        const dismissed = typeof handlers.getGameScreenDismissed === 'function' && !!handlers.getGameScreenDismissed();
+        const fullscreen = shouldHidePageHud(settings, state, dismissed);
+        // 主持模式 / 开启全屏的扮演模式：HUD 控件只属于全屏游戏界面。
+        // 全屏打开时由 body.mari-game-open 隐藏，退出全屏后普通酒馆页面同样不显示（只留右下角「游戏界面」入口可重开）。
+        // 未启用全屏（关闭 gameScreen 或扮演模式未开 roleplayGameScreen）时才在普通页面显示 HUD。
+        const show = settings.enabled && settings.showHud !== false && state && state.mode && state.mode !== 'conversation' && !fullscreen;
+        // 显示时不写 inline display（桌面默认 block，手机窄屏样式表里把它改成 flex 竖排）；隐藏时写 none
+        hudRoot.style.display = show ? '' : 'none';
         syncFeatureWidgets(settings.enabled, state);
         if (!show) return;
         loadHiddenWidgets(state.chatId);
+        const allWidgets = (state.hud && state.hud.widgets) || [];
+        // 隐藏按父子归属联动：父控件被隐藏 / 禁用时，子控件一起隐藏（子控件自己的勾选状态不变）
+        const hiddenOf = w => isWidgetHidden(allWidgets, w, hiddenWidgets);
         const cid = state.chatId || 'global';
         const a = state.active || {};
         const t = a.gameTime || {};
@@ -276,12 +288,11 @@ export function createHudLayer(deps) {
             const enemies = (a.combat.enemies || []).slice(0, 3).join('、');
             hudEls.pills.innerHTML += `<span class="mari-hud-pill mari-hud-combat">${icon('swords')} 战斗中 · 第 ${esc(a.combat.round || 1)} 回合${enemies ? ` · ${esc(enemies)}` : ''}</span>`;
         }
-        // 主持模式 + 开了全屏游戏界面时，地图类控件只归属全屏游戏界面，退出后普通页面不残留；
-        // 扮演模式没有全屏游戏界面，地图由普通 HUD 直接显示。
-        const mapsInGameOnly = settings.gameScreen !== false && (state.mode === 'game' || state.mode === 'roleplay');
+        // 能走到这里说明当前不在全屏游戏界面承载模式，普通页面 HUD 的地图类控件按控件显隐正常显示
+        const mapsInGameOnly = false;
         // 节点地图控件（type=nodemap）
         const nodeW = nodemapWidget(state);
-        const showMap = !mapsInGameOnly && (nodeW ? !hiddenWidgets.has(String(nodeW.id)) : settings.hudNodeMap !== false);
+        const showMap = !mapsInGameOnly && (nodeW ? !hiddenOf(nodeW) : settings.hudNodeMap !== false);
         hudEls.map.style.display = showMap ? '' : 'none';
         hudEls.map.innerHTML = showMap ? renderMap(a.map) : '';
         if (showMap) {
@@ -294,7 +305,7 @@ export function createHudLayer(deps) {
         // 家庭户型图控件（type=homemap）
         if (hudEls.homemap) {
             const homeW = homemapWidget(state);
-            const showHome = !mapsInGameOnly && (homeW ? !hiddenWidgets.has(String(homeW.id)) : settings.hudHomeMap !== false);
+            const showHome = !mapsInGameOnly && (homeW ? !hiddenOf(homeW) : settings.hudHomeMap !== false);
             hudEls.homemap.style.display = showHome ? '' : 'none';
             hudEls.homemap.innerHTML = showHome ? renderHudHomeMap(state, settings, homeW) : '';
             if (showHome) {
@@ -304,18 +315,20 @@ export function createHudLayer(deps) {
                     const api = makeDraggable(hmHandle, hudEls.homemap, `mari.wgtpos.${cid}.homemap`, { fixWidth: true, restoreWidth: true });
                     api.restore();
                 }
+                mountHudHomeMap3d(hudEls.homemap, state, settings, homeW);
+            } else {
+                unmountHudHomeMap3d(hudEls.homemap);
             }
         }
         // 简易双人姿势舞台（type=pairstage；「双人物理模拟」即使还没有写入控件也自动显示；全屏游戏界面打开时归全屏地图区）
         if (hudEls.pairstage) {
             const pairBase = pairstageWidget(state);
-            const showPair = !!(pairBase && !hiddenWidgets.has(String(pairBase.id)));
+            const showPair = !!(pairBase && !hiddenOf(pairBase));
             if (showPair) renderHudPairStage(state, pairBase);
             else { hudEls.pairstage.style.display = 'none'; }
         }
-        const allWidgets = (state.hud && state.hud.widgets) || [];
         loadCollapsed(state.chatId);
-        const widgets = allWidgets.filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hiddenWidgets.has(String(w.id)));
+        const widgets = allWidgets.filter(w => w && w.type !== 'homemap' && w.type !== 'nodemap' && w.type !== 'pairstage' && !hiddenOf(w));
         const left = widgets.filter(w => w.position !== 'hud_right');
         const right = widgets.filter(w => w.position === 'hud_right');
         hudEls.bl.innerHTML = left.map(w => renderWidget(w, state)).join('') + renderClocks(state);

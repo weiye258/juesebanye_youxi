@@ -650,6 +650,68 @@
 .mari-hm-fullbtn:hover { border-color: #ff8ab5; color: #fff; }
 .mari-hm-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; }
 .mari-hm-svg { display: block; width: 100%; height: auto; aspect-ratio: 300 / 196; border-radius: 8px; }
+/* ── 3D 地图台（Three.js 程序化户型 + 简易/VRM 小人） ── */
+.mari-hm-stage3d { align-items: stretch; justify-content: flex-start; }
+.mari-hm3d-wrap { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; border-radius: 8px; overflow: hidden; background: #101019; }
+.mari-hm3d-narr { flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 6px 9px; min-height: 42px; box-sizing: border-box; background: rgba(9, 9, 16, .94); border-bottom: 1px solid rgba(255, 255, 255, .1); font-size: 12.5px; line-height: 1.45; color: #fff3f7; }
+.mari-hm3d-narr b { flex: none; color: #ff9ec4; font-size: 10.5px; white-space: nowrap; padding-top: 2px; }
+.mari-hm3d-narr span { min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mari-hm3d-view { position: relative; width: 100%; aspect-ratio: 4 / 3; min-height: 168px; flex: 1 1 auto; overflow: hidden; background: #101019; }
+[data-hm-resized="1"] .mari-hm3d-view, [data-hm-fullscreen="1"] .mari-hm3d-view { aspect-ratio: auto; height: auto; }
+.mari-hm3d-view canvas.mari-hm3d-canvas { position: absolute !important; inset: 0 !important; display: block !important; width: 100% !important; height: 100% !important; cursor: grab; outline: none; }
+.mari-hm3d-view canvas.mari-hm3d-canvas:active { cursor: grabbing; }
+.mari-hud-homemap.resize-ns, .mari-game-homemap.resize-ns { cursor: ns-resize; }
+.mari-hm3d-overlay { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+/* 第一人称模式：旁白做成气泡放在角色台词上方，角色台词再往下让位 */
+.mari-hm3d-narrbubble { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 4; display: none; align-items: flex-start; gap: 8px; max-width: min(520px, 88%); padding: 7px 12px; border-radius: 14px; background: rgba(26, 18, 34, .92); border: 1px solid rgba(255, 154, 196, .6); color: #fff3f7; font-size: 14px; line-height: 1.5; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); pointer-events: none; box-sizing: border-box; }
+.mari-hm3d-narrbubble b { flex: none; color: #ff9ec4; font-size: 12px; padding-top: 1px; white-space: nowrap; }
+.mari-hm3d-narrbubble span { min-width: 0; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.mari-hm3d-view.is-fp .mari-hm3d-narrbubble { display: flex; }
+.mari-hm3d-wrap.is-fp .mari-hm3d-narr { display: none; }
+.mari-hm3d-wrap.is-fp .mari-hm3d-topline { display: none; }
+.mari-hm3d-view.is-compact.is-fp .mari-hm3d-narrbubble { top: 8px; max-width: 90%; font-size: 13px; padding: 6px 10px; }
+[data-hm-fullscreen="1"] .mari-hm3d-narrbubble { top: 14px; max-width: min(640px, 84%); font-size: 16px; padding: 9px 14px; border-radius: 16px; }
+.mari-hm3d-tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; will-change: transform; pointer-events: none; }
+.mari-hm3d-tag b { display: inline-block; padding: 1px 5px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, .24); background: rgba(20, 14, 26, .88); color: #fff4ef; font-size: 8px; font-weight: 700; line-height: 1.25; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.mari-hm3d-bubble { position: relative; max-width: 180px; padding: 4px 8px; border-radius: 9px; background: rgba(255, 248, 252, .96); color: #2a1c24; font-size: 11px; line-height: 1.38; white-space: normal; word-break: break-word; text-align: center; box-shadow: 0 3px 9px rgba(0, 0, 0, .45); margin-bottom: 3px; }
+.mari-hm3d-bubble::after { content: ''; position: absolute; left: 50%; bottom: -6px; margin-left: -4px; border: 5px solid transparent; border-top-color: rgba(255, 248, 252, .96); border-bottom: 0; }
+.mari-hm3d-roomtag { position: absolute; left: 0; top: 0; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(12, 11, 20, .8); color: rgba(255, 255, 255, .9); font-size: 8px; font-weight: 700; line-height: 1.25; white-space: nowrap; will-change: transform; pointer-events: none; }
+.mari-hm3d-roomtag.current { border-color: #ff8ab5; color: #ffd0e2; background: rgba(40, 12, 26, .86); }
+.mari-hm3d-topline { position: absolute; left: 6px; right: 6px; top: 5px; z-index: 3; display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 8px; color: rgba(255, 235, 245, .82); text-shadow: 0 1px 2px #000; pointer-events: none; }
+.mari-hm3d-badge { flex: none; padding: 1px 4px; border-radius: 4px; border: 1px solid rgba(255, 138, 181, .45); background: rgba(255, 138, 181, .2); color: #ffd6e6; font-size: 7.5px; font-weight: 700; }
+.mari-hm3d-topline > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mari-hm3d-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 12px 6px 4px; background: linear-gradient(transparent, rgba(7, 7, 12, .86)); font-size: 8px; }
+.mari-hm3d-status { flex: 1 1 auto; min-width: 0; color: #ffd0a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
+.mari-hm3d-stage { position: absolute; left: 6px; top: 24px; z-index: 2; max-width: 44%; max-height: 42%; overflow: hidden; padding: 4px 6px; border-radius: 5px; border: 1px solid rgba(255, 180, 215, .16); background: rgba(10, 9, 16, .58); color: rgba(245, 232, 240, .82); font-size: 7.5px; line-height: 1.45; white-space: pre-line; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-stage { display: none; }
+[data-hm-fullscreen="1"] .mari-hm3d-stage { font-size: 11px; max-width: 38%; max-height: 46%; top: 34px; left: 14px; padding: 7px 10px; }
+.mari-hm3d-bar button { flex: none; padding: 2px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(12, 12, 18, .72); color: rgba(255, 255, 255, .88); font-size: 8px; line-height: 1.3; cursor: pointer; }
+.mari-hm3d-bar select { flex: none; max-width: 86px; padding: 1px 3px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(12, 12, 18, .72); color: rgba(255, 255, 255, .88); font-size: 8px; line-height: 1.3; }
+.mari-hm3d-bar select:disabled { opacity: .55; }
+.mari-hm3d-bar button:hover { border-color: #ff8ab5; color: #fff; }
+.mari-hm3d-bar button.is-on { border-color: #ff8ab5; color: #fff; background: rgba(128, 36, 70, .86); }
+/* 小尺寸半景（普通 HUD 232px 宽）：只留紧凑名牌与房间标签，气泡/状态栏按钮留到最大化再看 */
+.mari-hm3d-view.is-compact:not(.is-fp) .mari-hm3d-bubble { display: none !important; }
+.mari-hm3d-view.is-compact.is-fp .mari-hm3d-bubble { max-width: min(72vw, 240px); font-size: 13px; line-height: 1.4; padding: 5px 9px; border-radius: 10px; }
+.mari-hm3d-view.is-compact .mari-hm3d-tag b { font-size: 7px; padding: 0 3px; border-radius: 3px; }
+.mari-hm3d-view.is-compact .mari-hm3d-roomtag { font-size: 7px; padding: 0 3px; border-radius: 3px; }
+.mari-hm3d-view.is-compact .mari-hm3d-topline { display: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-bar { padding-top: 6px; font-size: 7px; }
+.mari-hm3d-view.is-compact .mari-hm3d-bar button { display: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-bar select { display: none; }
+.mari-hm3d-view.is-compact .mari-hm3d-narr { padding: 4px 7px; font-size: 11px; }
+[data-hm-fullscreen="1"] .mari-hm3d-narr { font-size: 17px; line-height: 1.5; padding: 8px 14px; gap: 10px; min-height: 60px; }
+[data-hm-fullscreen="1"] .mari-hm3d-narr b { font-size: 14px; }
+[data-hm-fullscreen="1"] .mari-hm3d-view { min-height: 0; }
+[data-hm-fullscreen="1"] .mari-hm3d-tag { gap: 4px; }
+[data-hm-fullscreen="1"] .mari-hm3d-tag b { font-size: 13px; padding: 2px 8px; border-radius: 7px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bubble { max-width: 380px; font-size: 16px; line-height: 1.42; padding: 7px 12px; border-radius: 12px; margin-bottom: 4px; }
+[data-hm-fullscreen="1"] .mari-hm3d-roomtag { font-size: 13px; padding: 2px 8px; border-radius: 6px; }
+[data-hm-fullscreen="1"] .mari-hm3d-topline { font-size: 12px; left: 14px; right: 14px; top: 10px; gap: 8px; }
+[data-hm-fullscreen="1"] .mari-hm3d-badge { font-size: 11px; padding: 2px 7px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bar { padding: 20px 14px 10px; gap: 8px; font-size: 12px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bar button { font-size: 12px; padding: 4px 10px; border-radius: 6px; }
+[data-hm-fullscreen="1"] .mari-hm3d-bar select { font-size: 12px; padding: 3px 6px; border-radius: 6px; max-width: 120px; }
 .mari-hm-peep { cursor: help; }
 .mari-hm-peep circle { filter: drop-shadow(0 0 2px rgba(255,138,181,.45)); }
 [data-hm-resized="1"] .mari-hm-svg { height: 100%; }
@@ -1113,7 +1175,7 @@ body.mari-game-open #mari-panel{z-index:var(--yy-z-game-panel)}
 .mari-game-progress{opacity:.75;font-variant-numeric:tabular-nums}
 .mari-game-gen{margin-left:auto;color:#ffd166;animation:mariGamePulse 1.2s ease-in-out infinite}
 @keyframes mariGamePulse{0%,100%{opacity:.45}50%{opacity:1}}
-.mari-game-narr-body{padding:12px 16px 10px;overflow:auto;font-size:16px;line-height:1.9;min-height:72px;user-select:text}
+.mari-game-narr-body{padding:14px 18px 12px;overflow:auto;font-size:19px;line-height:1.95;min-height:80px;user-select:text}
 .mari-game-stream{margin:0 12px 10px;padding:10px 12px;max-height:24vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:15px;line-height:1.8;color:#f6edf4;background:rgba(255,138,181,.08);border:1px solid rgba(255,138,181,.28);border-radius:10px;user-select:text}
 .mari-game-stream[hidden]{display:none}
 .mari-game-narr.collapsed .mari-game-narr-body,.mari-game-narr.collapsed .mari-game-stream,.mari-game-narr.collapsed .mari-game-choices{display:none}
@@ -1144,11 +1206,25 @@ body.mari-game-open.mari-game-narr-collapsed .mari-game-narr{max-height:none}
 .mari-seg.dlg.side .line{opacity:.9}
 .mari-seg.dlg.action{border-left-style:dashed}
 .mari-seg.dice{font-size:13px;line-height:1.7;color:#fde68a;background:rgba(253,230,138,.08);border:1px solid rgba(253,230,138,.25);border-radius:8px;padding:6px 10px;margin-top:8px}
-.mari-game-choices{display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px 12px;border-top:1px solid rgba(255,255,255,.07)}
+.mari-game-choices{display:none !important}
+.mari-game-choices[hidden],.mari-game-choices-float[hidden]{display:none !important}
+/* 正文结尾选项固定浮在全屏最上层右下角（3D 地图占满屏幕/收起叙述时也能点到） */
+.mari-game-choices-float{position:absolute;right:14px;bottom:120px;z-index:100002;display:none;flex-direction:column;flex-wrap:nowrap;align-items:flex-end;justify-content:flex-end;gap:6px;max-width:min(460px,92vw);max-height:36vh;overflow-y:auto;pointer-events:auto}
+.mari-game-choices-float:not([hidden]){display:flex}
+.mari-game-choices-float .mari-gchoice{max-width:100%;text-align:left;box-shadow:0 6px 18px rgba(0,0,0,.45)}
 .mari-gchoice{padding:8px 14px;border-radius:10px;border:1px solid rgba(255,138,181,.45);background:rgba(224,90,138,.16);color:#fff;font-size:14px;cursor:pointer;text-align:left;line-height:1.4;transition:background .12s ease}
 .mari-gchoice:hover{background:rgba(224,90,138,.34)}
 .mari-gchoice.continue{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.07);color:rgba(255,255,255,.82)}
 .mari-gchoice.continue:hover{background:rgba(255,255,255,.16)}
+.mari-gchoice.mine{cursor:default;display:flex;align-items:center;gap:8px;border-color:rgba(126,211,255,.4);background:rgba(54,132,190,.2);color:rgba(235,247,255,.95)}
+.mari-gchoice.mine:hover{background:rgba(54,132,190,.2)}
+.mari-gchoice.mine .mine-label{flex:none;font-size:11px;font-weight:600;letter-spacing:.04em;color:#9fd8ff;opacity:.9}
+.mari-gchoice.mine .mine-text{white-space:pre-wrap;word-break:break-word}
+.mari-gchoice.mine .myreply-input{flex:1;min-width:120px;padding:4px 8px;border-radius:7px;border:1px solid rgba(126,211,255,.35);background:rgba(0,0,0,.24);color:#fff;font-size:13px;line-height:1.4;outline:none}
+.mari-gchoice.mine .myreply-input::placeholder{color:rgba(210,235,255,.52)}
+.mari-gchoice.mine .myreply-input:focus{border-color:rgba(158,226,255,.85);background:rgba(0,0,0,.34)}
+.mari-gchoice.mine .myreply-send{flex:none;padding:4px 10px;border-radius:7px;border:1px solid rgba(126,211,255,.5);background:rgba(78,164,224,.35);color:#fff;font-size:12px;cursor:pointer}
+.mari-gchoice.mine .myreply-send:hover{background:rgba(78,164,224,.55)}
 
 .mari-game-actions{position:absolute;left:50%;transform:translateX(-50%);bottom:62px;width:min(900px,94vw);display:flex;justify-content:space-between;align-items:center;gap:8px;z-index:4;flex-wrap:wrap}
 .mari-game-act-left,.mari-game-act-right{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -1181,13 +1257,40 @@ body.mari-game-open.mari-game-narr-collapsed .mari-game-narr{max-height:none}
 #mari-game-toggle:hover{border-color:#ff8ab5}
 body.mari-game-open #mari-game-toggle{display:none}
 @media (max-width:760px){
-  .mari-game-mapbox{width:min(248px,64vw)}
-  .mari-game-corners{top:56px;gap:6px}
-  .mari-gcorner{padding:5px 9px;font-size:13px}
-  .mari-game-narr{bottom:126px;max-height:38vh}
-  .mari-game-narr-body{font-size:15px;line-height:1.8}
-  .mari-game-actions{bottom:64px}
+  /* 顶栏：状态 pills 固定左上、单行可横滑；右上「角色 / 退出」缩小，避免互相压住 */
+  .mari-game-pills{position:fixed;left:10px;right:148px;top:9px;width:auto;flex-wrap:nowrap;overflow-x:auto;gap:4px;z-index:5;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mari-game-pills::-webkit-scrollbar{display:none}
+  .mari-game-pill{font-size:11px;padding:2px 8px;flex:0 0 auto}
+  .mari-game-topright{top:7px;right:8px;gap:4px}
+  .mari-game-bubble,.mari-game-exit{padding:4px 7px;font-size:11px}
+  .mari-game-bubble svg,.mari-game-exit svg{display:none}
+  /* 地图列：窄列 + 限高（可上下滑），底边停在叙述框上方，不再压住叙述/操作区 */
+  .mari-game-mapbox{top:44px;left:10px;width:calc(100vw - 132px);max-height:calc(100vh - 44px - 128px - 40vh - 8px);overflow-y:auto;overflow-x:hidden;padding-right:2px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none}
+  .mari-game-mapbox::-webkit-scrollbar{display:none}
+  .mari-game-map{max-height:180px}
+  .mari-game-mapctl button{font-size:10.5px;padding:3px 7px}
+  /* 右侧四角按钮列 / 弹层 */
+  .mari-game-corners{top:46px;right:8px;gap:5px}
+  .mari-gcorner{padding:4px 8px;font-size:12px;min-width:40px}
+  .mari-game-pop{right:8px;top:46px;width:min(330px,92vw);max-height:64vh}
+  /* 叙述框：内部纵向分区滚动；选项区在框内滚动，不再溢出到操作栏下面（防止点选项被按钮抢走） */
+  .mari-game-narr{bottom:128px;max-height:40vh;overflow:hidden}
+  .mari-game-narr-body{font-size:18px;line-height:1.9;flex:1 1 auto;min-height:64px}
+  .mari-game-stream{max-height:20vh}
+  .mari-game-choices-float{right:10px;bottom:136px;max-width:min(360px,92vw);max-height:34vh}
+  /* 操作区：第 1 行右对齐（自动播放/下一步），第 2 行次要按钮可横滑 */
+  .mari-game-actions{bottom:54px;left:10px;right:10px;width:auto;transform:none;flex-wrap:wrap;gap:6px;align-items:center}
+  .mari-game-act-right{order:1;width:100%;flex-wrap:nowrap;justify-content:flex-end}
+  .mari-game-act-left{order:2;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mari-game-act-left::-webkit-scrollbar{display:none}
+  .mari-game-actions button{padding:5px 10px;font-size:12px;white-space:nowrap;flex:0 0 auto}
+  .mari-game-next{padding:6px 18px !important}
+  .mari-game-inputbar{bottom:8px}
+  .mari-game-inputbar input{padding:7px 10px;font-size:13px}
+  .mari-game-inputbar button{padding:7px 14px;font-size:13px}
   .mari-game-sprite{display:none}
+  /* 收起叙述：地图铺满上方（越过上面的限高与滑动） */
+  body.mari-game-open.mari-game-narr-collapsed .mari-game-mapbox{top:42px;bottom:128px;left:8px;right:8px;width:auto;max-height:none;overflow:hidden;padding-right:0}
 }
 
 /* 全屏游戏界面打开时：左下角 Marinara 面板默认隐藏，由游戏界面「⋯ 更多」切换显示 */
@@ -1521,6 +1624,61 @@ body.mari-game-open.mari-game-panel-open #mari-panel{display:flex !important;z-i
 .mari-hm-peep-grid label.wide{grid-column:1 / -1}
 .mari-hm-peep-grid input,.mari-hm-peep-grid select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11px;font-family:inherit}
 .mari-hm-peep-editor > button{margin-top:7px}
+
+/* ── 家庭户型图：地图台 3D / 小人设置 ── */
+.mari-hm3d-editor{margin-top:10px;padding:9px;border:1px solid rgba(140,190,255,.24);border-radius:10px;background:rgba(120,160,255,.035)}
+.mari-hm3d-editor .mari-hm-peep-title b{color:#cfe2ff}
+.mari-hm3d-editor > label{display:flex;flex-direction:column;gap:3px;margin-top:6px;font-size:11px;color:rgba(255,255,255,.75)}
+.mari-hm3d-editor > label.mari-wg-ed-check{flex-direction:row;align-items:center;gap:6px}
+.mari-hm3d-editor input[type="text"],.mari-hm3d-editor input[type="number"],.mari-hm3d-editor select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11.5px;font-family:inherit}
+.mari-hm3d-model-list{display:flex;flex-direction:column;gap:5px;margin-top:8px;max-height:240px;overflow:auto;padding-right:2px}
+.mari-hm3d-model-title{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+.mari-hm3d-model-title b{font-size:11.5px;color:#e6efff}
+.mari-hm3d-model-title span{font-size:10px;opacity:.55}
+.mari-hm3d-model-row{display:grid;grid-template-columns:minmax(70px,.8fr) minmax(0,1.6fr) auto;gap:5px;align-items:center}
+.mari-hm3d-model-row button{font-size:10px;padding:3px 6px;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#ffb3c7;cursor:pointer}
+.mari-hm3d-editor [data-hm3d-model-add]{margin-top:7px;font-size:11px;padding:4px 8px;border-radius:6px;background:rgba(140,190,255,.12);border:1px solid rgba(140,190,255,.35);color:#dbe9ff;cursor:pointer}
+.mari-hm3d-adv{margin-top:8px;padding:6px 8px;border:1px dashed rgba(140,190,255,.25);border-radius:8px}
+.mari-hm3d-adv > summary{cursor:pointer;font-size:11px;color:#bcd4f5;user-select:none}
+
+/* ── 家庭户型图：模块化拼装（房间配件 + 多套房子） ── */
+.mari-hm-modular{margin-top:8px;padding:9px;border:1px solid rgba(255,205,140,.25);border-radius:10px;background:rgba(255,190,110,.035)}
+.mari-hm-sec-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.mari-hm-sec-head b{font-size:12px;color:#ffe2bd}
+.mari-hm-sec-head span{font-size:10px;opacity:.55;line-height:1.5}
+.mari-hm-house-list{display:flex;flex-direction:column;gap:6px}
+.mari-hm-house-row{display:grid;grid-template-columns:auto minmax(90px,1fr) minmax(120px,1.4fr) auto auto;gap:5px;align-items:center;padding:5px;border:1px solid rgba(255,255,255,.1);border-radius:8px;background:rgba(12,12,18,.45)}
+.mari-hm-house-row.is-active{border-color:rgba(255,190,110,.55);background:rgba(255,190,110,.08)}
+.mari-hm-house-row input[type="text"],.mari-hm-house-row select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11px;font-family:inherit}
+.mari-hm-house-row .mari-wg-ed-check{font-size:10px;white-space:nowrap;display:flex;align-items:center;gap:3px;margin:0}
+.mari-hm-house-row button,.mari-hm-house-actions button,.mari-hm-place-row button,.mari-hm-part-row button,.mari-hm-reset-row button{font-size:10.5px;padding:3px 7px;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#f0e6ff;cursor:pointer;white-space:nowrap}
+.mari-hm-house-row button.primary{background:rgba(255,190,110,.24);border-color:rgba(255,190,110,.6);color:#fff0dc}
+.mari-hm-house-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.mari-hm-house-actions .mari-hint{font-size:10px}
+.mari-hm-place-list{display:flex;flex-direction:column;gap:5px;max-height:280px;overflow:auto;padding-right:2px;margin-bottom:6px}
+.mari-hm-place-row{display:grid;grid-template-columns:18px minmax(95px,1.1fr) minmax(85px,1fr) repeat(4,46px) 58px auto;gap:4px;align-items:center;padding:4px 5px;border:1px solid rgba(255,255,255,.09);border-radius:7px;background:rgba(12,12,18,.42)}
+.mari-hm-place-no{font-size:10px;opacity:.5;text-align:center}
+.mari-hm-place-row input,.mari-hm-place-row select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:3px 5px;font-size:11px;font-family:inherit;min-width:0}
+.mari-hm-part-pool{margin-top:8px;padding:6px 8px;border:1px dashed rgba(255,205,140,.28);border-radius:8px;background:rgba(12,12,18,.28)}
+.mari-hm-part-pool > summary{cursor:pointer;font-size:11px;color:#ffe2bd;user-select:none;margin-bottom:5px}
+.mari-hm-part-row{border:1px solid rgba(255,255,255,.09);border-radius:8px;padding:6px;margin-bottom:6px;background:rgba(12,12,18,.42)}
+.mari-hm-part-head{display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:11.5px;color:#ffe8cc}
+.mari-hm-part-head .mari-hint{font-size:10px;flex:1;opacity:.5}
+.mari-hm-part-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 7px}
+.mari-hm-part-grid label{display:flex;flex-direction:column;gap:2px;font-size:10px;color:rgba(255,255,255,.68);min-width:0}
+.mari-hm-part-grid input,.mari-hm-part-grid select{width:100%;box-sizing:border-box;background:#11141a;color:#f4eef7;border:1px solid #3c4250;border-radius:5px;padding:4px 6px;font-size:11px;font-family:inherit}
+.mari-hm-raw-adv{margin-top:8px;padding:6px 8px;border:1px dashed rgba(255,255,255,.18);border-radius:8px}
+.mari-hm-raw-adv > summary{cursor:pointer;font-size:10.5px;opacity:.7;user-select:none}
+.mari-hm-raw-adv textarea{width:100%;box-sizing:border-box;margin-top:5px;background:#11141a;color:#e9e2f5;border:1px solid #3c4250;border-radius:6px;padding:6px;font-size:11px}
+.mari-hm-reset-row{margin-top:8px}
+@media (max-width:640px){
+  .mari-hm-part-grid{grid-template-columns:1fr}
+  .mari-hm-place-row{grid-template-columns:16px minmax(72px,1fr) minmax(64px,1fr) repeat(4,36px) 50px auto;gap:3px}
+  .mari-hm-place-row input,.mari-hm-place-row select{font-size:10px;padding:3px 3px}
+  .mari-hm-house-row{grid-template-columns:auto 1fr 1fr auto}
+  .mari-hm-house-row .mari-wg-ed-check{grid-column:1 / -1;justify-self:start}
+  .mari-hm-house-row > button[data-hm-house-del]{grid-column:2 / -1;justify-self:start}
+}
 
 /* ═══════════════════════════════════════════════════════════
    多角色作息 · 动静调度台（HUD 卡片 + 全屏时间轴面板）
@@ -2109,19 +2267,33 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
   body.mari-sheet-open #mari-game-toggle,
   body.mari-sheet-open #mari-next-bar { display: none !important; }
 
-  /* HUD 左 / 右两栏在窄屏收成两条可横向滑动的胶囊条，顶栏胶囊保持原位 */
-  .mari-hud-tl { top: 8px; left: 8px; max-width: calc(100vw - 16px); }
+  /* 游戏界面开关：窄屏和 Marinara 按钮并排放在左上角——原来 fixed 在右下角正好压在酒馆发送按钮上，手机点不到发送 */
+  #mari-game-toggle {
+    left: 148px; right: auto;
+    top: calc(68px + env(safe-area-inset-top, 0px)); bottom: auto;
+    padding: 6px 12px;
+  }
+  /* 折叠态面板条：窄屏不再悬浮在底部（会压住「下一步」栏和输入栏）；面板仍可从 Marinara 菜单「展开 / 收起面板」打开 */
+  #mari-panel.collapsed { display: none !important; }
+
+  /* HUD：顶部胶囊让开酒馆顶栏（y8 会被顶栏盖住）；左右两栏改成贴在输入栏上方的两条横向滑动条，竖排堆叠、互不重叠 */
+  #mari-hud {
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 6px;
+    padding: 0 8px calc(102px + env(safe-area-inset-bottom, 0px));
+  }
+  .mari-hud-tl { position: absolute; top: calc(40px + env(safe-area-inset-top, 0px)); left: 8px; right: 8px; max-width: none; }
   .mari-hud-bl, .mari-hud-r {
-    left: 8px; right: 8px; width: auto; max-width: none;
-    flex-direction: row; align-items: stretch; gap: 8px;
+    position: static; left: auto; right: auto; bottom: auto; top: auto;
+    width: auto; max-width: none; max-height: none;
+    flex: 0 0 auto; flex-direction: row; align-items: stretch; gap: 8px;
     overflow-x: auto; overflow-y: hidden;
-    padding: 2px 0 4px;
+    padding: 0 0 2px;
     -webkit-overflow-scrolling: touch; scrollbar-width: none;
   }
+  .mari-hud-bl:empty, .mari-hud-r:empty { display: none; }
   .mari-hud-bl::-webkit-scrollbar, .mari-hud-r::-webkit-scrollbar { display: none; }
-  .mari-hud-bl { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
-  .mari-hud-r { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); max-height: none; justify-content: flex-start; }
-  .mari-hud-bl > *, .mari-hud-r > * { flex: 0 0 auto; width: 172px; max-width: 72vw; }
+  .mari-hud-bl > *, .mari-hud-r > * { flex: 0 0 auto; width: 168px; max-width: 72vw; }
+  .mari-hud-bl .mari-wg, .mari-hud-r .mari-wg { padding: 6px 8px; }
 }
 @keyframes yySheetIn { from { opacity: .4; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -2216,6 +2388,8 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
     height: 100dvh;
     z-index: 2147483400;
     pointer-events: none;
+    /* 关闭状态的抽屉 translateX(104%) 仍在视口右侧占位，手机上会把整页撑出横向滚动条；在根容器裁掉 */
+    overflow: hidden;
     color: var(--yyhub-ink);
     font-size: 14px;
     line-height: 1.45;
@@ -2537,7 +2711,10 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
 
 /* ── 窄屏 ── */
 @media (max-width: 768px) {
-    #yyhub-fab { right: 10px; bottom: 138px; width: 42px; height: 42px; font-size: 16px; }
+    /* 窄屏：悬浮球贴右上（原来 bottom:138 正好浮在 HUD 卡片 / 全屏游戏界面选项上）；
+       全屏游戏界面右侧已有「秘语 Hub」入口，这里直接隐藏，别挡选项和发送 */
+    #yyhub-fab { right: 8px; top: calc(112px + env(safe-area-inset-top, 0px)); bottom: auto; width: 42px; height: 42px; font-size: 16px; }
+    body.mari-game-open #yyhub-fab { display: none !important; }
 }
 @media (max-width: 560px) {
     #yyhub-drawer { width: 100vw; border-left: 0; }
@@ -2617,17 +2794,20 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
     box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45);
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
-    transform: translateX(104%);
+    /* 关闭时不再用 translateX(104%) 停在视口外——手机 Chrome 会把它算进页面滚动宽度，整页被撑出横向滚动条。
+       改为原地透明隐藏，打开时用入场动画滑入（见 #yy-ntr-drawer.open） */
+    transform: none;
     opacity: 0;
     visibility: hidden;
-    transition: transform 0.22s ease, opacity 0.18s ease, visibility 0s linear 0.22s;
+    transition: opacity 0.18s ease, visibility 0s linear 0.22s;
     pointer-events: none;
     font-size: 13px;
     line-height: 1.5;
     text-align: left;
     box-sizing: border-box;
 }
-#yy-ntr-drawer.open { transform: none; opacity: 1; visibility: visible; transition: transform 0.22s ease, opacity 0.18s ease, visibility 0s; pointer-events: auto; }
+@keyframes yyNtrDrawerIn { from { transform: translateX(36px); opacity: 0; } to { transform: none; opacity: 1; } }
+#yy-ntr-drawer.open { transform: none; opacity: 1; visibility: visible; transition: none; pointer-events: auto; animation: yyNtrDrawerIn 0.22s ease; }
 #yy-ntr-drawer *, #yy-ntr-stage *, #yy-ntr-toast { box-sizing: border-box; }
 #yy-ntr-drawer button, #yy-ntr-stage button, #yy-ntr-drawer select, #yy-ntr-stage select {
     font: inherit;
@@ -2868,7 +3048,9 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
 #yy-ntr-drawer code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #ffd6ea; }
 
 @media (max-width: 720px) {
-    #yy-ntr-fab { bottom: 168px; }
+    /* 窄屏：NTR 悬浮球跟秘语球一起竖排在右上；全屏游戏界面里右侧已有「NTR 模拟」入口，不再悬浮挡选项 */
+    #yy-ntr-fab { top: calc(162px + env(safe-area-inset-top, 0px)); bottom: auto; }
+    body.mari-game-open #yy-ntr-fab { display: none !important; }
     #yy-ntr-stage { left: 8px; bottom: 70px; width: calc(100vw - 16px); max-height: 46vh; overflow-y: auto; }
     .yy-ntr-leak-bubble { max-width: 56%; }
     .yy-ntr-role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

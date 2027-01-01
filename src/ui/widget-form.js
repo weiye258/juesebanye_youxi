@@ -2,7 +2,8 @@
 import { esc } from '../core/dom.js';
 import { icon } from './icons.js';
 import { isThresholdWidgetType } from '../rules.js';
-import { getWidgetType, widgetTypeOptions, customWidgetView } from '../widgets/registry.js';
+import { getWidgetType, widgetTypeOptions, widgetTypeShortName, customWidgetView } from '../widgets/registry.js';
+import { descendantsOf, widgetParentId } from '../domains/widget-tree.js';
 
 export function createWidgetForm({ getLastState, settings }) {
     const THR_OP_OPTIONS = [['>=', '≥ 大于等于'], ['>', '> 大于'], ['<=', '≤ 小于等于'], ['<', '< 小于'], ['==', '= 等于'], ['!=', '≠ 不等于']];
@@ -195,6 +196,20 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
         const boundCharField = (scope !== 'preset' && !isRule && !isHost)
             ? `<label>绑定角色（可选；发送触发器的 who.mode="bound" 会读它）<input type="text" data-wg-field="boundChar" list="mari-wg-bound-chars" value="${esc(w.boundChar || '')}" placeholder="例如：王秀兰"><datalist id="mari-wg-bound-chars">${charNames.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>`
             : '';
+        // 所属父控件：只表示归属（树形展示 / 父隐藏子跟随 / 提示词汇总 / 业务沿父链找宿主），子控件仍独立渲染、独立定位
+        const stateWidgets = scope === 'preset' ? [] : (((getLastState() && getLastState().hud && getLastState().hud.widgets) || []).filter(x => x && x.id));
+        const blockedParentIds = new Set([String(w.id || '')].concat(descendantsOf(stateWidgets, w.id).map(x => String(x.id))));
+        const parentCandidates = stateWidgets.filter(x => !blockedParentIds.has(String(x.id)));
+        const curParentId = widgetParentId(w);
+        const parentField = scope === 'preset'
+            ? ''
+            : `<label>所属父控件（可选；子控件仍独立显示、独立拖动和定位，只是挂在父控件名下管理）
+                    <select data-wg-field="parentId">
+                        <option value="" ${!curParentId ? 'selected' : ''}>无（独立控件）</option>
+                        ${parentCandidates.map(p => `<option value="${esc(p.id)}" ${curParentId === String(p.id) ? 'selected' : ''}>${esc((p.icon || '') + ' ' + (p.label || p.id))}（${esc(widgetTypeShortName(p.type))}${p.id !== p.label ? ' · ' + esc(p.id) : ''}）</option>`).join('')}
+                    </select></label>
+                <label title="作为父控件时生效：提示词里把子控件的提示词缩进汇总在自己的说明下面；关闭后子控件按独立控件输出">提示词并入子控件
+                    <span style="display:flex;align-items:center;gap:6px;min-height:30px"><input type="checkbox" data-wg-field="aggregateChildren" ${w.aggregateChildren === false ? '' : 'checked'} style="width:auto"> <span style="font-weight:400;opacity:.8">开 = 子控件提示词缩进汇总在本控件下面</span></span></label>`;
         const promptPlaceholder = isHome
             ? '留空 = 仅用内置说明：用 [char: who="角色名", location="房间名"] 更新角色所在房间、[time: location="房间名"] 切换玩家位置'
             : isPair
@@ -211,6 +226,7 @@ function widgetEditorHtml(w, isNew = false, scope = 'chat') {
                 ${isPinnedMap ? '' : `<label>位置<select data-wg-field="position">${posOpts}</select></label>`}
                 <label>主题色（#hex，可留空）<input type="text" data-wg-field="accent" value="${esc(w.accent || '')}" placeholder="#e05a8a"></label>
                 ${ownerField}
+                ${parentField}
                 ${boundCharField}
             </div>
             <div class="mari-wg-ed-grid">${extra}</div>

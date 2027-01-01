@@ -5,6 +5,7 @@ import { makeDraggable } from '../draggable.js';
 import { wes } from './widget-editor-state.js';
 import { trapDialog } from './a11y.js';
 import { widgetTypeShortName } from '../widgets/registry.js';
+import { orderWidgetsTree } from '../domains/widget-tree.js';
 
 export function createWidgetListModal({ getLastState, settings, handlers, showToast, openWidgetEditor }) {
 
@@ -13,23 +14,25 @@ export function createWidgetListModal({ getLastState, settings, handlers, showTo
     function widgetListRowsHtml() {
         const widgets = (getLastState() && getLastState().hud && getLastState().hud.widgets) || [];
         if (!widgets.length) return '<div class="mari-hint">当前世界还没有 HUD 控件。点右下角「＋ 新增控件」或在向导里让 AI 生成。</div>';
-        return widgets.map(w => {
+        return orderWidgetsTree(widgets).map(({ widget: w, depth, parent }) => {
             const prompt = String(w.prompt || '').trim();
+            const indent = depth > 0 ? ` style="margin-left:${Math.min(depth, 4) * 16}px;border-left:2px solid rgba(255,255,255,.18);padding-left:6px"` : '';
+            const parentTag = parent ? ` · 属于「${esc(parent.label || parent.id)}」` : '';
             if (w.type === 'rules') {
-                return `<div class="mari-hud-prompt-item" data-wl-id="${esc(w.id || '')}">
+                return `<div class="mari-hud-prompt-item" data-wl-id="${esc(w.id || '')}"${indent}>
                     <div class="mari-hud-prompt-head">
-                        <b>${esc((w.icon || '⚡') + ' ' + (w.label || w.id))}</b>
-                        <em>事件规则 · 阈值触发器（HUD 显示触发状态与进度，后台执行）</em>
+                        <b>${depth > 0 ? '<span style="opacity:.55">↳ </span>' : ''}${esc((w.icon || '⚡') + ' ' + (w.label || w.id))}</b>
+                        <em>事件规则 · 阈值触发器（HUD 显示触发状态与进度，后台执行）${parentTag}</em>
                         <span style="flex:1"></span>
                         <button type="button" data-wl-edit="${esc(w.id || '')}" title="打开完整控件编辑框修改事件规则 JSON">${icon('pencil')} 完整编辑</button>
                     </div>
                     <div class="mari-hint">触发条件（when）→ 目标（who）→ 动作（actions）全部在「完整编辑」的事件规则 JSON 里；这里不再重复一份提示词。</div>
                 </div>`;
             }
-            return `<div class="mari-hud-prompt-item" data-wl-id="${esc(w.id)}">
+            return `<div class="mari-hud-prompt-item" data-wl-id="${esc(w.id)}"${indent}>
                 <div class="mari-hud-prompt-head">
-                    <b>${esc((w.icon || '') + ' ' + (w.label || w.id))}</b>
-                    <em>${esc(widgetTypeShortName(w.type))}${prompt ? '' : ' · 还没有提示词（当前只用内置更新规则）'}</em>
+                    <b>${depth > 0 ? '<span style="opacity:.55">↳ </span>' : ''}${esc((w.icon || '') + ' ' + (w.label || w.id))}</b>
+                    <em>${esc(widgetTypeShortName(w.type))}${prompt ? '' : ' · 还没有提示词（当前只用内置更新规则）'}${parentTag}</em>
                     <span style="flex:1"></span>
                     <button type="button" data-wl-edit="${esc(w.id)}" title="打开完整控件编辑框（标题 / 数值 / 提示词等）">${icon('pencil')} 完整编辑</button>
                 </div>

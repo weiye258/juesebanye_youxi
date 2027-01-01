@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { themeOptionsHtml } from './theme.js';
 import { DEFAULT_PLUGIN_INTEGRATION_PROMPT } from '../core/plugin-prompt.js';
 import { widgetTypeShortName } from '../widgets/registry.js';
+import { orderWidgetsTree, effectiveWidgetOwner } from '../domains/widget-tree.js';
 export const openSettingsGroups = new Set(['basic']);
 
 // 「控件」标签页：原设置页里的 HUD 控件设置单独摘出来，放在「舞台」右边
@@ -21,29 +22,33 @@ export function renderWidgetControls(s, state) {
             const o = String(owner || '').trim();
             return o === supportHostName || o === '配角主持' || o === '副主持' || o.startsWith('配角');
         };
-        const rowHtml = w => {
+        const rowHtml = (w, depth = 0, parent = null) => {
             const posText = w.type === 'homemap' ? '左上地图区·可拖' : w.type === 'nodemap' ? '左上地图区·可拖' : w.type === 'rules' ? '右侧·可拖（显示触发状态）' : (w.position === 'hud_right' ? '右侧·可拖' : '左下·可拖');
             const promptHint = String(w.prompt || '').trim();
+            const parentText = parent ? ` · 属于「${parent.label || parent.id}」` : '';
+            const indent = depth > 0 ? `margin-left:${Math.min(depth, 4) * 16}px;border-left:2px solid rgba(255,255,255,.18);padding-left:6px;` : '';
             return `
-            <div class="mari-hud-item" draggable="true" data-hud-drag="${esc(w.id)}" title="按住拖到上方主持人分组，可改由该主持人携带这个控件">
+            <div class="mari-hud-item" draggable="true" data-hud-drag="${esc(w.id)}" data-parent-id="${esc(parent ? parent.id : '')}" style="${indent}" title="${parent ? `子控件：归属于「${esc(parent.label || parent.id)}」（仍独立显示和拖动）；按住拖到上方主持人分组可改归属主持人` : '按住拖到上方主持人分组，可改由该主持人携带这个控件'}">
                 <label class="mari-hud-item-main">
                     <input type="checkbox" data-hud-widget="${esc(w.id)}" ${hiddenSet.has(String(w.id)) ? '' : 'checked'}>
-                    <span>${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
-                    <em>${esc(widgetTypeShortName(w.type))} · ${esc(posText)}${promptHint ? ' · 有提示词' : ''}</em>
+                    <span>${depth > 0 ? '<span style="opacity:.55">↳ </span>' : ''}${esc((w.icon || '') + ' ' + (w.label || w.id))}</span>
+                    <em>${esc(widgetTypeShortName(w.type))} · ${esc(posText)}${promptHint ? ' · 有提示词' : ''}${esc(parentText)}</em>
                 </label>
                 <button type="button" class="mari-hud-edit-btn" data-hud-edit="${esc(w.id)}" title="编辑这个控件（含提示词${w.type === 'homemap' ? '和户型 JSON' : w.type === 'rules' ? '和事件规则 JSON' : ''}）">${icon('pencil')}</button>
             </div>`;
         };
-        const mainWidgets = allWidgets.filter(w => w && !isSupportOwner(w.owner));
-        mainWidgets.sort((a, b) => (b.type === 'host_director' ? 1 : 0) - (a.type === 'host_director' ? 1 : 0));
-        const supportWidgets = allWidgets.filter(w => w && isSupportOwner(w.owner));
+        const ordered = orderWidgetsTree(allWidgets);
+        const mainWidgets = ordered.filter(e => e.widget && !isSupportOwner(effectiveWidgetOwner(allWidgets, e.widget)));
+        // 主持人分组里把 host_director 放最前（原逻辑），子控件紧跟父控件
+        mainWidgets.sort((a, b) => (b.widget.type === 'host_director' ? 1 : 0) - (a.widget.type === 'host_director' ? 1 : 0));
+        const supportWidgets = ordered.filter(e => e.widget && isSupportOwner(effectiveWidgetOwner(allWidgets, e.widget)));
         const hostCfgBtn = (key) => (key === 'main' && hw)
             ? `<button type="button" class="mari-host-cfg-btn" data-hud-edit="${esc(hw.id)}" title="打开「🎬 下一拍调度」控件，填写主主持 / 配角主持名称、负责角色、阵营和提示词">${icon('settings')} 配置主持人</button>`
             : '';
         const hostGroupHtml = (key, title, name, list, hint) => `
             <div class="mari-host-group" data-host-group="${key}" data-host-name="${esc(name)}">
                 <div class="mari-host-group-head"><b>${title} · ${esc(name)}</b><span class="mari-host-group-tools">${hostCfgBtn(key)}<em>${list.length} 个控件</em></span></div>
-                <div class="mari-hud-list">${list.length ? list.map(rowHtml).join('') : `<div class="mari-hint">${hint}</div>`}</div>
+                <div class="mari-hud-list">${list.length ? list.map(e => rowHtml(e.widget, e.depth, e.parent)).join('') : `<div class="mari-hint">${hint}</div>`}</div>
                 <div class="mari-host-resize" data-host-resize="1" title="按住拖动调整这个分组的大小" aria-label="拖动调整分组大小"></div>
             </div>`;
         const widgetRows = [mainWidgets, supportWidgets].some(x => x.length);
@@ -55,7 +60,7 @@ export function renderWidgetControls(s, state) {
                     <b>当前会话的 HUD 控件（拖动归属主持人 / 选显示哪些 / 新增 / 编辑 / 删除）</b>
                     <button type="button" data-mari-action="add-widget">＋ 新增控件</button>
                 </div>
-                <div class="mari-hint">主持人名称、负责角色和提示词在「${icon('settings')} 配置主持人」按钮里改（就是 🎬 下一拍调度控件）。把控件卡片拖到对应主持人分组：主持人发消息生成时只带上自己名下的控件（没分组的默认归主主持）。每个控件都能点 ${icon('pencil')} 编辑自己的标题、配置和「提示词」；勾选 = 显示，取消勾选 = 只是隐藏（数据和存档保留）。全部控件都能按住标题栏拖到任意位置（位置按当前会话记住）。秘语 Hub / NTR 模拟也可以在这里快捷添加和编辑。</div>
+                <div class="mari-hint">主持人名称、负责角色和提示词在「${icon('settings')} 配置主持人」按钮里改（就是 🎬 下一拍调度控件）。把控件卡片拖到对应主持人分组：主持人发消息生成时只带上自己名下的控件（没分组的默认归主主持，子控件未填归属时跟随父控件）。每个控件都能点 ${icon('pencil')} 编辑自己的标题、配置和「提示词」；「所属父控件」只表示归属（子控件仍独立显示、独立拖动和定位），父控件隐藏时子控件一起隐藏，删除父控件只把子控件变回独立控件；勾选 = 显示，取消勾选 = 只是隐藏（数据和存档保留）。全部控件都能按住标题栏拖到任意位置（位置按当前会话记住）。秘语 Hub / NTR 模拟也可以在这里快捷添加和编辑。</div>
                 <div class="mari-host-groups">
                     ${hostGroupHtml('main', '🎭 主主持', mainHostName, mainWidgets, '把主主持要带的控件拖到这里。')}
                     ${hostGroupHtml('support', '🎭 配角主持', supportHostName, supportWidgets, '把配角主持要带的控件拖到这里。')}
@@ -113,8 +118,8 @@ export function renderSettings(s, rulesets, state) {
     const gmBody = `
         ${gameOnly ? `
         <label><input type="checkbox" data-setting="gameAutoNarrate" ${s.gameAutoNarrate !== false ? 'checked' : ''}> 主持模式由主持人统一叙事（点选项 / 输入发送后只生成一条「旁白」回合，不走酒馆群聊的群发回复）</label>
-        <label>主持回合回复长度（tokens，默认 4096；酒馆全局「回复长度」默认 300 会让推理模型答成空消息，这里会兜底提升）
-            <input type="number" min="256" max="32768" step="256" data-setting="gameReplyTokens" value="${Number(s.gameReplyTokens) || 4096}"></label>
+        <label>主持回合回复长度（tokens，0 = 跟随酒馆全局「回复长度」，程序不改 max_tokens；填正数才按此值生成）
+            <input type="number" min="0" max="32768" step="256" data-setting="gameReplyTokens" value="${Number(s.gameReplyTokens) || 0}"></label>
         <label><input type="checkbox" data-chat-flag="autoChoices" ${state.autoChoices !== false ? 'checked' : ''}> 每回合结尾要求主持人给「下一步」选项（关 = 不要求、没有选项按钮）</label>
         <label><input type="checkbox" data-chat-flag="lightDice" ${state.lightDice !== false ? 'checked' : ''}> 轻量主持也主动掷骰（无属性表，d20 对 DC，骰面直接显示在消息末尾）</label>
         <label><input type="checkbox" data-chat-flag="diceEnabled" ${diceOn ? 'checked' : ''}> 启用完整骰子检定与属性面板（进阶：属性 / 技能 / 背包 / 规则集）</label>
@@ -173,9 +178,26 @@ export function renderSettings(s, rulesets, state) {
             <button data-mari-action="reset">清空当前聊天状态</button>
         </div>`;
 
+    const presetLib = Array.isArray(s.presetWidgets) ? s.presetWidgets : [];
+    const presetPickerHtml = (key, label) => {
+        const selIds = new Set(Array.isArray(s[key]) ? s[key].map(String) : []);
+        const boxes = presetLib.length
+            ? presetLib.map(w => `<label class="mari-launch-preset-item" style="display:inline-flex;align-items:center;gap:4px;margin:2px 10px 2px 0"><input type="checkbox" data-launch-preset-key="${key}" value="${esc(w.id)}" ${selIds.has(String(w.id)) ? 'checked' : ''}> ${esc((w.icon || '') + ' ' + (w.label || w.id))}</label>`).join('')
+            : '<div class="mari-hint">预置控件库尚未加载，稍后重开设置页即可勾选。</div>';
+        return `<div class="mari-launch-preset-group"><div style="margin:4px 0 2px;font-weight:600">${label}</div>${boxes}</div>`;
+    };
+    const launchBody = `
+        <label><input type="checkbox" data-setting="roleplaySpeakerLock" ${s.roleplaySpeakerLock !== false ? 'checked' : ''}> 扮演模式发言锁定（程序指定唯一回应角色；玩家说「王建国睡着了」后王建国不再接话或乱入）</label>
+        <label><input type="checkbox" data-setting="roleplayGameScreen" ${s.roleplayGameScreen === true ? 'checked' : ''}> 扮演模式开启原版全屏游戏界面（默认关闭，保持角色卡原生聊天界面）</label>
+        <label><input type="checkbox" data-setting="conversationParseTags" ${s.conversationParseTags === true ? 'checked' : ''}> 对话模式也解析游戏标签（默认关闭：纯角色聊天，不跑数值 / 标签）</label>
+        ${presetPickerHtml('gameDefaultPresetIds', '主持（Game）模式默认加入的预置控件包：')}
+        ${presetPickerHtml('roleplayDefaultPresetIds', '扮演（Roleplay）模式默认加入的预置控件包：')}
+        <div class="mari-hint">所有静默生成（开场、蓝图、作息、扮演推进）默认 responseLength = null：回复长度完全由你在酒馆里设置的「回复长度」决定，插件不预留也不强改。大段提示词（开场指令、发言锁定块、对话规则等）在上方「提示词预设 → 开局与扮演」里可改并落盘。</div>`;
+
     return `
         <div class="mari-settings">
             <div class="mari-hint">设置已按功能收起：点下面任意一栏展开；每栏只显示相关选项，不用再翻长页面找功能。</div>
+            ${group('launch', '🎬 开局与三模式默认', launchBody)}
             ${group('basic', `${icon('plug')} 基础开关`, basicBody)}
             ${group('ui', `${icon('monitor')} 界面与显示`, uiBody)}
             ${group('gm', `${icon('gamepad-2')} 主持、回合与提示词`, gmBody)}

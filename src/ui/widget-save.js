@@ -2,14 +2,16 @@
 import { isThresholdWidgetType } from '../rules.js';
 import { pairPoseName, DEFAULT_PAIR_CFG } from '../pairstage.js';
 import { SCHEDULE_DEFAULT_CONFIG, resolveScheduleCharactersForState } from '../schedule.js';
-import { hmApplyPeepRows } from '../widgets/editor-fields.js';
+import { hmApplyPeepRows, hmApplyMap3dFields, hmSyncModularTextarea } from '../widgets/editor-fields.js';
 import { widgetKindOf } from '../widgets/definitions.js';
 import { getWidgetType } from '../widgets/registry.js';
+import { normalizeWidgetParents, resolveHostWidget } from '../domains/widget-tree.js';
 import { wes } from './widget-editor-state.js';
 
 // 自定义控件自动收集字段时跳过的宿主字段（这些由保存流程统一处理）
 const HOST_WIDGET_FIELDS = new Set([
     'label', 'icon', 'position', 'accent', 'owner', 'prompt', 'boundChar',
+    'parentId', 'aggregateChildren',
     'value', 'max', 'dangerBelow', 'milestones', 'count', 'seconds', 'running',
     'items', 'stats', 'valueHints', 'slots', 'categories', 'contents',
     'homeMapConfig', 'ruleConfig', 'scheduleConfig', 'mapWidgetId', 'actorA', 'actorB', 'pose', 'poseLabel',
@@ -82,6 +84,15 @@ export function createWidgetSave(deps) {
         next.position = val('position') === 'hud_right' ? 'hud_right' : 'hud_left';
         next.accent = val('accent');
         next.owner = val('owner').slice(0, 40);
+        if (scope === 'preset') {
+            delete next.parentId;
+            delete next.aggregateChildren;
+        } else {
+            const parentEl = body.querySelector('[data-wg-field="parentId"]');
+            next.parentId = parentEl ? String(parentEl.value || '').trim() : String(next.parentId || '');
+            const aggEl = body.querySelector('[data-wg-field="aggregateChildren"]');
+            next.aggregateChildren = aggEl ? !!aggEl.checked : next.aggregateChildren !== false;
+        }
         next.prompt = body.querySelector('[data-wg-field="prompt"]') ? val('prompt').slice(0, 2000) : String(next.prompt || '');
         next.config = Object.assign({}, next.config || {});
         if (isThresholdWidgetType(next.type)) {
@@ -147,16 +158,28 @@ export function createWidgetSave(deps) {
                 const isGameMode = !!(getLastState() && getLastState().mode === 'game');
                 if (!maps.length && !isGameMode) { showToast('扮演模式的事件规则依赖家庭户型图：请先添加 HUD 家庭户型图控件再保存（主持模式可不用地图）'); return; }
                 const chosenMapId = val('mapWidgetId');
+                const hostList = widgets.some(w => w && w.id === next.id) ? widgets.map(w => (w && w.id === next.id ? next : w)) : widgets.concat(next);
+                const parentMap = resolveHostWidget(hostList, next, ['homemap']);
                 if (isGameMode) {
-                    // 主持模式：地图可选；没选或会话里没有地图就留空
+                    // 主持模式：地图可选；没选或会话里没有地图就留空（留空时后台沿所属父控件找最近的地图）
                     const chosenMap = chosenMapId ? maps.find(m => String(m.id) === chosenMapId) : null;
                     next.mapWidgetId = chosenMap ? String(chosenMap.id) : '';
                     if (next.mapWidgetId) next.config.mapWidgetId = next.mapWidgetId; else delete next.config.mapWidgetId;
                 } else {
-                    const chosenMap = chosenMapId ? maps.find(m => String(m.id) === chosenMapId) : maps[0];
-                    if (!chosenMap) { showToast('所选作用地图不存在，请重新选择当前会话里的家庭户型图'); return; }
-                    next.mapWidgetId = String(chosenMap.id);
-                    next.config.mapWidgetId = next.mapWidgetId;
+                    const chosenMap = chosenMapId ? maps.find(m => String(m.id) === chosenMapId) : null;
+                    if (chosenMapId && !chosenMap) { showToast('所选作用地图不存在，请重新选择当前会话里的家庭户型图'); return; }
+                    if (chosenMap) {
+                        next.mapWidgetId = String(chosenMap.id);
+                        next.config.mapWidgetId = next.mapWidgetId;
+                    } else if (parentMap) {
+                        // 没有显式选地图但所属父控件是地图：留空 mapWidgetId，由父链解析（换父控件时自动跟着换）
+                        next.mapWidgetId = '';
+                        delete next.config.mapWidgetId;
+                    } else {
+                        if (!maps[0]) { showToast('扮演模式的事件规则依赖家庭户型图：请先添加 HUD 家庭户型图控件再保存（主持模式可不用地图）'); return; }
+                        next.mapWidgetId = String(maps[0].id);
+                        next.config.mapWidgetId = next.mapWidgetId;
+                    }
                 }
             } else {
                 next.mapWidgetId = '';
@@ -179,15 +202,25 @@ export function createWidgetSave(deps) {
             next.config.ruleConfig = next.ruleConfig;
             next.position = 'hud_right';
         } else if (next.type === 'homemap') {
+            if (body.querySelector('[data-hm-modular]')) hmSyncModularTextarea(body);
             let hmText = val('homeMapConfig');
             if (body.querySelector('[data-hm-peep-list]')) hmText = hmApplyPeepRows(hmText, body);
+            if (body.querySelector('[data-hm3d-editor]')) hmText = hmApplyMap3dFields(hmText, body);
             next.homeMapConfig = hmText;
             if (next.homeMapConfig) {
                 try {
                     const obj = JSON.parse(next.homeMapConfig);
-                    if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) throw new Error('缺少 rooms 数组');
+                    if (obj && Array.isArray(obj.houses)) {
+                        if (!obj.houses.length) throw new Error('至少需要一套房子');
+                        const hasRoom = obj.houses.some(h => h && Array.isArray(h.rooms) && h.rooms.length);
+                        if (!hasRoom) throw new Error('至少需要一套房子里摆上一间房');
+                    } else if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) {
+                        throw new Error('需要包含 rooms 数组（或 houses 房子列表）');
+                    }
+                    // 落盘用紧凑 JSON（编辑框下次打开仍会格式化显示），避免多套房子后状态文件过大
+                    next.homeMapConfig = JSON.stringify(obj);
                 } catch (err) {
-                    showToast('户型配置 JSON 格式不对（需要包含 rooms 数组）：' + err.message);
+                    showToast('户型配置格式不对：' + err.message);
                     return;
                 }
             }
@@ -279,7 +312,8 @@ export function createWidgetSave(deps) {
             if (isNew) next.enabled = true;
             else next.enabled = orig.enabled !== false;
         }
-        const nextWidgets = idx < 0 ? widgets.concat(next) : widgets.map((x, i) => i === idx ? next : x);
+        let nextWidgets = idx < 0 ? widgets.concat(next) : widgets.map((x, i) => i === idx ? next : x);
+        if (scope !== 'preset') nextWidgets = normalizeWidgetParents(nextWidgets);
         closeWidgetEditor();
         if (scope === 'preset') {
             try {

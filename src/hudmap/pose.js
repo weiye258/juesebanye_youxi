@@ -63,7 +63,7 @@ export function inferPairPoseId(text, poses) {
     const find = id => list.find(p => p.id === id);
     const pick = id => (find(id) ? id : list[0].id);
     if (/依偎|蜷在怀里|贴着睡| spoon/i.test(s) && find('spoon')) return 'spoon';
-    if (/躺|床上|床里|被窝|枕边|趴在床|卧/.test(s) && find('lie_close')) return 'lie_close';
+    if (/躺|床上|床里|床边|床沿|被窝|枕边|趴在床|卧(?![室])/.test(s) && find('lie_close')) return 'lie_close';
     if (/跪|膝/.test(s) && find('kneel_close')) return 'kneel_close';
     if (/壁咚|贴墙|压在墙|墙角|墙上/.test(s) && find('wall_pin')) return 'wall_pin';
     if (/沙发|坐着|坐下|并坐|椅|床边坐|床沿/.test(s) && find('sit_close')) return 'sit_close';

@@ -34,6 +34,18 @@ test('splitHostReply: 没有台词行时整段归主持人，不拆身份', () =
     assert.equal(parts[0].mes, '纯叙述的一段。');
 });
 
+test('splitHostReply: 本拍锁定角色时丢弃其他角色的台词段', () => {
+    const stageText = [
+        '卧室里静了一瞬。',
+        '[王秀兰] [main]: 她压低声音：“别过来。”',
+        '[王建国] [main]: 他端着碗推门进来。',
+    ].join('\n');
+    const parts = splitHostReply({ stageText, text: 'clean', hostName: '主主持', lockedSpeaker: '王秀兰', members });
+    assert.deepEqual(parts.map(p => p.name), ['主主持', '王秀兰']);
+    assert.equal(parts[0].mes, '卧室里静了一瞬。');
+    assert.equal(parts[1].mes, '她压低声音：“别过来。”');
+});
+
 test('splitHostReply: 非群聊成员角色仍归自己名下，但没有头像', () => {
     const parts = splitHostReply({
         stageText: '[邻居] [main]: 探头看了一眼。',

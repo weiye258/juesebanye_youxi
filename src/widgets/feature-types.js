@@ -6,6 +6,8 @@ import { getFeatureController } from '../core/features.js';
 import { hubSettingsHtml } from '../hub/settings-html.js';
 import { ntrSettingsHtml } from '../ntr/controller.js';
 import { summaryLine, normalizeConfig } from '../ntr/model.js';
+import { HOST_LOCK_PROMPT_DEFAULT } from './definitions.js';
+import { hostDirectorIsSupport, hostDirectorDetectedActors } from '../domains/host-director.js';
 
 function hubBody() {
     const ctrl = getFeatureController('hub');
@@ -104,8 +106,9 @@ function hostDirectorNextInfo(widget, state) {
     const main = String(cfg.mainHostName || '主主持').trim() || '主主持';
     const support = String(cfg.supportHostName || '配角主持').trim() || '配角主持';
     const nextSpeaker = String((state && state.active && state.active.nextSpeaker) || '').trim();
-    const isSupport = !!nextSpeaker && hostDirectorIsSupport(cfg, nextSpeaker);
-    return { cfg, main, support, nextSpeaker, isSupport, hostName: isSupport ? support : main, on: cfg.hostControl !== false };
+    const isSupport = !!nextSpeaker && hostDirectorIsSupport(cfg, nextSpeaker, state);
+    const detected = hostDirectorDetectedActors(state, cfg);
+    return { cfg, main, support, nextSpeaker, isSupport, hostName: isSupport ? support : main, on: cfg.hostControl !== false, detected };
 }
 
 function hostDirectorKnownNames(widget, state) {
@@ -129,8 +132,8 @@ function hostDirectorNextControl(widget, state) {
     if (!info.on) return '';
     const names = hostDirectorKnownNames(widget, state);
     if (info.nextSpeaker && !names.includes(info.nextSpeaker)) names.push(info.nextSpeaker);
-    const mainNames = names.filter(n => !hostDirectorIsSupport(info.cfg, n));
-    const supportNames = names.filter(n => hostDirectorIsSupport(info.cfg, n));
+    const mainNames = names.filter(n => !hostDirectorIsSupport(info.cfg, n, state));
+    const supportNames = names.filter(n => hostDirectorIsSupport(info.cfg, n, state));
     const opts = [
         `<option value=""${info.nextSpeaker ? '' : ' selected'}>${esc(info.main)} · 不锁定角色</option>`,
         ...mainNames.map(n => `<option value="${esc(n)}"${info.nextSpeaker === n ? ' selected' : ''}>${esc(info.main)} · ${esc(n)}</option>`),
@@ -143,20 +146,15 @@ function hostDirectorNextControl(widget, state) {
 function hostDirectorBody({ widget, state }) {
     const info = hostDirectorNextInfo(widget, state);
     const control = hostDirectorNextControl(widget, state);
+    const detected = Array.isArray(info.detected) ? info.detected : [];
+    const dynamicOn = info.cfg.supportDynamic !== false;
+    const detectedText = detected.length
+        ? ` ｜ 地图检测到的配角：${detected.map(a => `${a.name}${a.room ? `（${a.room}）` : ''}`).join('、')}`
+        : '';
     return `<div class="mari-widget-feature-body">
         ${control || `<div class="mari-hint">${info.on ? '' : '主持控制：关 · 由酒馆原生发言逻辑接管'}</div>`}
-        <div class="mari-hint">主持控制：${info.on ? '开' : '关'} ｜ 主主持：${esc(info.main)} ｜ 配角主持：${esc(info.support)}${info.cfg.supportScope ? `（范围：${esc(info.cfg.supportScope)}）` : ''}</div>
+        <div class="mari-hint">主持控制：${info.on ? '开' : '关'} ｜ 主主持：${esc(info.main)} ｜ 配角主持：${esc(info.support)}${info.cfg.supportScope ? `（范围：${esc(info.cfg.supportScope)}）` : ''} ｜ 动态配角：${dynamicOn ? '开' : '关'}${esc(detectedText)}</div>
     </div>`;
-}
-
-function hostDirectorIsSupport(cfg, name) {
-    const n = String(name || '').trim();
-    if (!n) return false;
-    if (n === String(cfg.supportHostName || '配角主持').trim()) return true;
-    const list = String(cfg.supportScope || '').split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
-    if (list.includes(n)) return true;
-    const camps = (cfg.charCamps && typeof cfg.charCamps === 'object') ? cfg.charCamps : {};
-    return camps[n] === 'support' || camps[n] === '配角阵营';
 }
 
 function hostDirectorEditorFields(w, ctx = {}) {
@@ -172,7 +170,13 @@ function hostDirectorEditorFields(w, ctx = {}) {
             <label>主主持人名称<input type="text" data-wg-field="mainHostName" value="${val('mainHostName', '主主持')}" placeholder="主主持"></label>
             <label>配角主持人名称<input type="text" data-wg-field="supportHostName" value="${val('supportHostName', '配角主持')}" placeholder="配角主持"></label>
         </div>
-        <label>配角主持范围（角色名，用逗号 / 顿号分隔）<input type="text" data-wg-field="supportScope" value="${val('supportScope', '')}" placeholder="例如：苏晴、王秀兰（留空则只认配角主持人名）"></label>
+        <label>配角主持范围（角色名，用逗号 / 顿号分隔）<input type="text" data-wg-field="supportScope" value="${val('supportScope', '')}" placeholder="例如：苏晴、王秀兰（可留空：打开动态配角后，地图检测到的临时配角会自动交给配角主持）"></label>
+        <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-wg-field="supportDynamic"${c.supportDynamic === false ? '' : ' checked'}> <span>动态识别配角（副主持不必先绑名单：地图/在场里不属于主阵营的临时配角，轮到他们时自动由配角主持接手）</span></label>
+        <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-wg-field="supportChatContext"${c.supportChatContext === false ? '' : ' checked'}> <span>把检测到的配角聊天记录与状态注入配角主持上下文（保持口吻和记忆连贯）</span></label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label>每个配角聊天节选上限（字）<input type="number" min="200" max="4000" step="100" data-wg-field="supportChatMaxChars" value="${val('supportChatMaxChars', 1200)}"></label>
+            <label>每次最多注入几个配角<input type="number" min="1" max="6" step="1" data-wg-field="supportChatActors" value="${val('supportChatActors', 4)}"></label>
+        </div>
         <label>主主持提示词（留空 = 用通用主持提示词）<textarea data-wg-field="mainHostPrompt" rows="3" placeholder="主主持的性格、职责、发言口吻……">${val('mainHostPrompt', '')}</textarea></label>
         <label>配角主持提示词（仅轮到配角范围时本次生效）<textarea data-wg-field="supportHostPrompt" rows="3" placeholder="配角主持负责的角色范围、性格、怎么接话……">${val('supportHostPrompt', '')}</textarea></label>
         <div class="mari-section"><b>下一拍当前安排</b></div>
@@ -180,6 +184,7 @@ function hostDirectorEditorFields(w, ctx = {}) {
         <div class="mari-hint">下拉改的是下一拍实际由谁主持（会立刻生效）；上面的主持控制开关决定这一整套主持调度是否启用。</div>
         <div class="mari-section"><b>下一拍调度</b></div>
         <div class="mari-hint">让模型结合当前剧情、在场角色、控件状态与事件触发信息，自行判断下一拍谁接话，并在回复末尾写 [next: 角色名]。删掉本控件或关掉上面的主持控制，就按酒馆本来逻辑处理。</div>
+        <label>本拍锁定 / 玩家事实优先提示词（留空 = 用默认；{{next}} 会替换为本拍锁定角色）<textarea data-wg-field="lockPrompt" rows="4" placeholder="${esc(HOST_LOCK_PROMPT_DEFAULT)}">${val('lockPrompt', '')}</textarea></label>
         <label>下一拍调度提示词<textarea data-wg-field="nextPrompt" rows="3">${val('nextPrompt', '结合当前剧情、在场角色、控件状态与事件触发信息，判断下一拍由谁接话 / 谁行动。回合结尾单独写一个 [next: 角色名] 标签（只写一个名字）；轮到配角范围就写该配角名，由配角主持接话；否则写主要角色或留空，由主主持接话。')}</textarea></label>
     </div>`;
 }

@@ -9,12 +9,12 @@ export function roomPointsSvg(room) {
     for (const p of (room.ntrPoints || [])) {
         const cx = x + Number(p.rx) * w;
         const cy = y + Number(p.ry) * h;
-        out.push(`<g class="hm-ntr-point" data-hm-ntr-point="${esc(p.id || '')}"><title>NTR 点：${esc(p.label || '暗角')}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.3" fill="rgba(255,90,150,.12)" stroke="rgba(255,130,175,.55)" stroke-width=".65"/><path d="M${cx.toFixed(1)} ${(cy + 1.6).toFixed(1)} C${(cx - 2.6).toFixed(1)} ${cy.toFixed(1)} ${(cx - 1.8).toFixed(1)} ${(cy - 2.4).toFixed(1)} ${cx.toFixed(1)} ${(cy - 0.7).toFixed(1)} C${(cx + 1.8).toFixed(1)} ${(cy - 2.4).toFixed(1)} ${(cx + 2.6).toFixed(1)} ${cy.toFixed(1)} ${cx.toFixed(1)} ${(cy + 1.6).toFixed(1)} Z" fill="rgba(255,120,170,.78)"/></g>`);
+        out.push(`<g class="hm-ntr-point" data-hm-ntr-point="${esc(p.id || '')}"><title>NTR 点：${esc(p.label || '暗角')}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.6" fill="rgba(255,45,65,.18)" stroke="rgba(255,70,85,.85)" stroke-width=".8"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.1" fill="rgba(255,64,82,.9)"/></g>`);
     }
     for (const p of (room.bystanderPoints || [])) {
         const cx = x + Number(p.rx) * w;
         const cy = y + Number(p.ry) * h;
-        out.push(`<g class="hm-bystander-point" data-hm-bystander-point="${esc(p.id || '')}"><title>第三者站位点：${esc(p.label || '门口')}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.7" fill="rgba(12,14,22,.55)" stroke="rgba(180,205,235,.55)" stroke-width=".6" stroke-dasharray="1.4 1.1"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r=".9" fill="rgba(190,215,240,.72)"/></g>`);
+        out.push(`<g class="hm-bystander-point" data-hm-bystander-point="${esc(p.id || '')}"><title>第三者站位点：${esc(p.label || '门口')}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.3" fill="rgba(30,115,255,.15)" stroke="rgba(65,150,255,.9)" stroke-width=".75" stroke-dasharray="1.4 1.1"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="1.25" fill="rgba(80,165,255,.95)"/></g>`);
     }
     return out.join('');
 }
@@ -38,7 +38,9 @@ function doorAnchor(a, b) {
         // 标准门位：走廊一侧的房间统一把门开在离左墙 7 格（房间宽 22 格）处，宽 2 格
         const room = isCorridorRoom(a) ? b : isCorridorRoom(b) ? a : null;
         if (room) {
-            const x = room.x + room.w * (8 / 22);
+            const corr = isCorridorRoom(a) ? a : b;
+            const ov1 = Math.max(room.x, corr.x), ov2 = Math.min(room.x + room.w, corr.x + corr.w);
+            const x = (ov1 + ov2) / 2;
             const y = a.y < b.y ? (a.y + a.h + b.y) / 2 : (b.y + b.h + a.y) / 2;
             return { x, y, horiz: true, w: Math.min(24, Math.max(12, room.w * (2 / 22))) };
         }
@@ -59,8 +61,9 @@ function doorAnchorOnRoom(room, other) {
     if (isCorridorRoom(other)) {
         const overlapX = Math.min(room.x + room.w, other.x + other.w) - Math.max(room.x, other.x);
         if (overlapX > 2) {
+            const ov1 = Math.max(room.x, other.x), ov2 = Math.min(room.x + room.w, other.x + other.w);
             const y = room.y >= other.y ? room.y : room.y + room.h;
-            return { x: room.x + room.w * (8 / 22), y, horiz: true, w: Math.min(24, Math.max(12, room.w * (2 / 22))) };
+            return { x: (ov1 + ov2) / 2, y, horiz: true, w: Math.min(24, Math.max(12, room.w * (2 / 22))) };
         }
     }
     const cx = other.x + other.w / 2, cy = other.y + other.h / 2;

@@ -125,15 +125,38 @@ export function createPlayback(gs, deps = {}) {
     }
 
     function renderChoices() {
-        if (!gs.els.choices) return;
-        if (!gs.showChoices || gs.generating) { gs.els.choices.innerHTML = ''; gs.els.choices.hidden = true; return; }
+        const targets = [gs.els.choices, gs.els.choicesFloat].filter(Boolean);
+        if (!targets.length) return;
+        if (!gs.showChoices || gs.generating) {
+            for (const el of targets) { el.innerHTML = ''; el.hidden = true; }
+            return;
+        }
         const chat = getChat();
         const msg = gs.chatIdx >= 0 ? chat[gs.chatIdx] : null;
         const choices = (msg && msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
-        let html = choices.map(c => `<button class="mari-gchoice" data-choice="${esc(c)}">${esc(c)}</button>`).join('');
+        // 玩家本轮自己的回复（点选项或手打）也挂在选项区顶部，全屏模式下也能一眼看到刚说了什么
+        let myReply = '';
+        for (let i = gs.chatIdx - 1; i >= 0; i--) {
+            const m = chat[i];
+            if (!m || m.is_system) continue;
+            if (!m.is_user) continue;
+            const raw = String(m.mes || '').trim();
+            const ch = /^\[choice\s*[:：]\s*([\s\S]*?)\]\s*$/i.exec(raw);
+            myReply = (ch ? ch[1] : raw).trim();
+            if (myReply) break;
+        }
+        // 「我的回复」输入框固定在选项区顶部：可直接在这里打字发送自己的回复，不用再找底部输入栏
+        let html = `<div class="mari-gchoice mine">
+            <span class="mine-label">我的回复</span>
+            <input type="text" class="myreply-input" data-myreply-input placeholder="${myReply ? `上一条：${esc(myReply)}` : '输入你的回复…'}" autocomplete="off" spellcheck="false">
+            <button type="button" class="myreply-send" data-g="send-myreply">发送</button>
+        </div>`;
+        html += choices.map(c => `<button class="mari-gchoice" data-choice="${esc(c)}">${esc(c)}</button>`).join('');
         html += `<button class="mari-gchoice continue" data-g="continue">${choices.length ? (isRoleplayMode() ? `${icon('refresh-cw')} 不选，让角色继续` : `${icon('refresh-cw')} 不选，让主持人继续`) : (isRoleplayMode() ? `${icon('play')} 让角色继续` : `${icon('play')} 让主持人继续`)}</button>`;
-        gs.els.choices.innerHTML = html;
-        gs.els.choices.hidden = false;
+        for (const el of targets) {
+            el.innerHTML = html;
+            el.hidden = false;
+        }
     }
 
     function stopTyping() {
@@ -282,8 +305,13 @@ export function createPlayback(gs, deps = {}) {
     function onMessageProcessed(chatId) {
         const st = getState();
         if (!st || (st.mode !== 'game' && st.mode !== 'roleplay') || !st.chatId || st.chatId !== chatId) return;
-        const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
-        if (wantOpen && !gs.opened) setOpen(true);
+        // 自动打开全屏统一交给 index.syncGameScreen 判定：遵守 roleplayGameScreen（扮演模式默认走普通页面）、
+        // gameScreen 开关、开始游戏画面以及玩家「退出全屏」后的 dismissed 状态，避免新回复把刚退出的全屏又强行弹回来。
+        if (typeof handlers.syncGameScreen === 'function') handlers.syncGameScreen();
+        else {
+            const wantOpen = getSettings().gameScreen !== false && !(handlers.isStartScreenOpen && handlers.isStartScreenOpen());
+            if (wantOpen && !gs.opened) setOpen(true);
+        }
         if (gs.opened) syncFromChat({ playLatest: true });
     }
 
@@ -339,9 +367,19 @@ export function createPlayback(gs, deps = {}) {
         if (handlers.onPlayerText) handlers.onPlayerText(t);
     }
 
+    function submitMyReply() {
+        const host = (gs.els.choicesFloat && gs.els.choicesFloat.offsetParent !== null) ? gs.els.choicesFloat : gs.els.choices;
+        const box = host && host.querySelector('[data-myreply-input]') || gs.root && gs.root.querySelector('[data-myreply-input]');
+        if (!box) return;
+        const t = String(box.value || '').trim();
+        if (!t || gs.generating || (handlers.isBusy && handlers.isBusy())) return;
+        for (const el of gs.root.querySelectorAll('[data-myreply-input]')) el.value = '';
+        if (handlers.onPlayerText) handlers.onPlayerText(t);
+    }
+
     return {
         lastAiIndex, segContentLen, segHtml, renderNarr, renderProgress, renderChoices, stopTyping, startTyping,
         finishTyping, nextSegment, setAutoPlay, toggleAutoPlay, scheduleAutoNext, syncFromChat, onMessageProcessed,
-        isRoleplayMode, setGenerating, submitInput, showStreamPreview, clearStreamPreview,
+        isRoleplayMode, setGenerating, submitInput, submitMyReply, showStreamPreview, clearStreamPreview,
     };
 }

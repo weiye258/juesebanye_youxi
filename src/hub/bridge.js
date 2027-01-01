@@ -27,15 +27,51 @@ export function createBridge() {
 
     function getContext() { return ctx; }
 
+    // 统一档案桶 key：群聊按 groupId 绑定（群换聊天文件/重命名不丢档案）；单聊按聊天 id（与言渊台 currentChatId 一致）。
+    // 所有读写（beforePrompt 注入、UI 展示、标签写回）只认这一个函数，杜绝「协议读 A 桶、标签写 B 桶」。
     function chatKey() {
         try {
-            const id = ctx && typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : (ctx && ctx.chatId);
+            if (!ctx) return 'default';
+            if (ctx.groupId) return 'group:' + String(ctx.groupId);
+            let id = '';
+            try { if (typeof ctx.getCurrentChatId === 'function') id = ctx.getCurrentChatId(); } catch (_) { id = ''; }
+            id = id || ctx.chatId;
             if (id) return String(id);
-        } catch (_) { /* ignore */ }
-        try {
-            if (ctx && ctx.name2) return 'char:' + String(ctx.name2);
+            if (ctx.name2) return 'char:' + String(ctx.name2);
         } catch (_) { /* ignore */ }
         return 'default';
+    }
+
+    // 旧版本可能用过的桶 key，用于一次性把旧档案迁移到统一 key 下
+    function legacyChatKeys() {
+        const out = [];
+        const add = (v) => { const s = String(v || '').trim(); if (s && s !== chatKey() && !out.includes(s)) out.push(s); };
+        try {
+            if (ctx) {
+                if (typeof ctx.getCurrentChatId === 'function') add(ctx.getCurrentChatId());
+                add(ctx.chatId);
+                if (ctx.groupId) {
+                    add(ctx.groupId);
+                    add('group-' + ctx.groupId);
+                    const g = Array.isArray(ctx.groups) ? ctx.groups.find(x => String(x.id) === String(ctx.groupId)) : null;
+                    if (g && g.chat_id) add(g.chat_id);
+                }
+                if (ctx.name2) add('char:' + ctx.name2);
+            }
+        } catch (_) { /* ignore */ }
+        return out;
+    }
+
+    function rawChat() {
+        try { return ctx && Array.isArray(ctx.chat) ? ctx.chat : []; } catch (_) { return []; }
+    }
+
+    function saveChat() {
+        try {
+            if (ctx && typeof ctx.saveChatDebounced === 'function') { ctx.saveChatDebounced(); return true; }
+            if (ctx && typeof ctx.saveChat === 'function') { Promise.resolve(ctx.saveChat()).catch(() => {}); return true; }
+        } catch (_) { /* ignore */ }
+        return false;
     }
 
     function chatMessages() {
@@ -232,7 +268,7 @@ export function createBridge() {
     }
 
     return {
-        init, getContext, chatKey, chatMessages, chatCharNames, getMessageById, lastAiMessage,
+        init, getContext, chatKey, legacyChatKeys, rawChat, saveChat, chatMessages, chatCharNames, getMessageById, lastAiMessage,
         remoteState, fillInput, sendNow, setPromptRules, hideSecretTags, scrollToMessage, on,
     };
 }

@@ -413,19 +413,33 @@ button .yy-ic, summary .yy-ic, label .yy-ic { vertical-align: -0.16em; }
   body.mari-sheet-open #mari-game-toggle,
   body.mari-sheet-open #mari-next-bar { display: none !important; }
 
-  /* HUD 左 / 右两栏在窄屏收成两条可横向滑动的胶囊条，顶栏胶囊保持原位 */
-  .mari-hud-tl { top: 8px; left: 8px; max-width: calc(100vw - 16px); }
+  /* 游戏界面开关：窄屏和 Marinara 按钮并排放在左上角——原来 fixed 在右下角正好压在酒馆发送按钮上，手机点不到发送 */
+  #mari-game-toggle {
+    left: 148px; right: auto;
+    top: calc(68px + env(safe-area-inset-top, 0px)); bottom: auto;
+    padding: 6px 12px;
+  }
+  /* 折叠态面板条：窄屏不再悬浮在底部（会压住「下一步」栏和输入栏）；面板仍可从 Marinara 菜单「展开 / 收起面板」打开 */
+  #mari-panel.collapsed { display: none !important; }
+
+  /* HUD：顶部胶囊让开酒馆顶栏（y8 会被顶栏盖住）；左右两栏改成贴在输入栏上方的两条横向滑动条，竖排堆叠、互不重叠 */
+  #mari-hud {
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 6px;
+    padding: 0 8px calc(102px + env(safe-area-inset-bottom, 0px));
+  }
+  .mari-hud-tl { position: absolute; top: calc(40px + env(safe-area-inset-top, 0px)); left: 8px; right: 8px; max-width: none; }
   .mari-hud-bl, .mari-hud-r {
-    left: 8px; right: 8px; width: auto; max-width: none;
-    flex-direction: row; align-items: stretch; gap: 8px;
+    position: static; left: auto; right: auto; bottom: auto; top: auto;
+    width: auto; max-width: none; max-height: none;
+    flex: 0 0 auto; flex-direction: row; align-items: stretch; gap: 8px;
     overflow-x: auto; overflow-y: hidden;
-    padding: 2px 0 4px;
+    padding: 0 0 2px;
     -webkit-overflow-scrolling: touch; scrollbar-width: none;
   }
+  .mari-hud-bl:empty, .mari-hud-r:empty { display: none; }
   .mari-hud-bl::-webkit-scrollbar, .mari-hud-r::-webkit-scrollbar { display: none; }
-  .mari-hud-bl { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
-  .mari-hud-r { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); max-height: none; justify-content: flex-start; }
-  .mari-hud-bl > *, .mari-hud-r > * { flex: 0 0 auto; width: 172px; max-width: 72vw; }
+  .mari-hud-bl > *, .mari-hud-r > * { flex: 0 0 auto; width: 168px; max-width: 72vw; }
+  .mari-hud-bl .mari-wg, .mari-hud-r .mari-wg { padding: 6px 8px; }
 }
 @keyframes yySheetIn { from { opacity: .4; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {

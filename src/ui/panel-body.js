@@ -150,6 +150,23 @@ export function createPanelBody(deps) {
                     settings[key] = el.type === 'checkbox' ? !!el.checked : (el.type === 'number' ? Number(el.value) : el.value);
                 }
                 await handlers.saveSettings();
+                if (key === 'roleplaySpeakerLock') {
+                    try {
+                        const lockOn = settings.roleplaySpeakerLock !== false;
+                        const { api } = await import('../api.js');
+                        const { applyGroupPolicy } = await import('../session-launcher.js');
+                        const stMod = await import('/scripts/st-context.js');
+                        const live = stMod.getContext();
+                        const cid = (live && live.chatId) || (getLastState() && getLastState().chatId);
+                        if (getLastState()) getLastState().roleplaySpeakerLock = lockOn;
+                        if (cid) { try { await api.setRoleplayLock(cid, lockOn); } catch (_) {} }
+                        if (live && live.groupId && getLastState() && getLastState().mode === 'roleplay') {
+                            await applyGroupPolicy(live.groupId, { activation_strategy: lockOn ? 2 : 0 });
+                            showToast(lockOn ? '已开启发言锁定（群策略已设为手动，由程序指定每拍回应角色）' : '已关闭发言锁定（群策略已恢复自然回复）');
+                        }
+                        try { window.dispatchEvent(new CustomEvent('mari-refresh-nextbar')); } catch (_) {}
+                    } catch (err) { showToast('同步发言锁定状态失败：' + (err && err.message ? err.message : err)); }
+                }
                 if (key === 'showStage') applyStage(getLastState());
                 if (key === 'stageOpacity') applyStage(getLastState());
                 if (key === 'showHud' || key === 'hudNodeMap' || key === 'hudHomeMap' || key === 'hudHomeMapConfig') {
@@ -162,6 +179,16 @@ export function createPanelBody(deps) {
                 if (key === 'pluginIntegrationPrompt') {
                     try { document.dispatchEvent(new CustomEvent('yanyuantai:plugin-prompt-changed')); } catch (_) { /* ignore */ }
                 }
+            });
+        });
+        // 「开局与三模式默认」预置控件包多选框（数组字段）
+        body.querySelectorAll('[data-launch-preset-key]').forEach(el => {
+            el.addEventListener('change', async () => {
+                const key = el.dataset.launchPresetKey;
+                if (!key) return;
+                const checked = Array.from(body.querySelectorAll(`input[data-launch-preset-key="${CSS.escape(key)}"]:checked`)).map(i => String(i.value || '')).filter(Boolean);
+                settings[key] = checked;
+                await handlers.saveSettings();
             });
         });
         // 功能控件设置已收进各自控件编辑框（不再有独立设置分组），这里无需额外绑定

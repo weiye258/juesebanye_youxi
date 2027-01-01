@@ -14,6 +14,71 @@ export function createTurnsFlow(deps) {
         ctx, currentChatId, getContext, settings, showToast, stopGeneration, sendMessageAsUser, generateContinueMessage,
     } = deps;
 
+    // 判断当前是否真的有生成在跑：若本插件没有正在执行的生成回合，则自动清理残留的 stGenerating / nextBusy，
+    // 杜绝一次报错或手机切后台后「下一步」按钮永久 disabled、点选项永远没反应。
+    function isTrulyBusy() {
+        let stDomBusy = false;
+        try { const stop = document.getElementById('mes_stop'); stDomBusy = !!(stop && stop.offsetParent !== null); } catch (_) {}
+        if ((rt.turnRunning || 0) > 0) return true;
+        if (rt.stGenerating || rt.nextBusy) {
+            rt.stGenerating = false;
+            rt.nextBusy = false;
+            try { if (rt.gameUI) rt.gameUI.setGenerating(false); } catch (_) {}
+        }
+        return stDomBusy;
+    }
+
+    const OPENING_FAIL_KEY = chatId => 'mari.rp.openingFail.' + chatId;
+    function readOpeningFail(chatId) { try { return sessionStorage.getItem(OPENING_FAIL_KEY(chatId)) === '1'; } catch (_) { return false; } }
+    function setOpeningFail(chatId, on) {
+        try { if (on) sessionStorage.setItem(OPENING_FAIL_KEY(chatId), '1'); else sessionStorage.removeItem(OPENING_FAIL_KEY(chatId)); } catch (_) {}
+    }
+    let retryEl = null;
+    try { window.addEventListener('mari-refresh-nextbar', () => { try { refreshNextBar(); } catch (_) {} }); } catch (_) {}
+    function renderOpeningRetryBanner() {
+        const chatId = currentChatId();
+        const st = rt.state;
+        const show = !!(chatId && st && st.mode === 'roleplay' && settings.enabled && readOpeningFail(chatId));
+        if (!retryEl) {
+            retryEl = document.createElement('div');
+            retryEl.id = 'mari-opening-retry';
+            retryEl.style.cssText = 'margin:8px 0;padding:10px 12px;border:1px solid rgba(245,158,11,.55);border-radius:10px;background:rgba(30,24,15,.95);color:#fde68a;font-size:13px;line-height:1.5';
+        }
+        if (!show) { if (retryEl.parentNode) retryEl.remove(); return; }
+        retryEl.innerHTML = '<div style="margin-bottom:8px"><b>上次 AI 开场没生成成功</b>（聊天目前还是空的，可以直接选一种方式继续，不会污染聊天记录）</div>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+            '<button type="button" data-rp-retry="ai" style="padding:6px 10px;border-radius:7px;border:1px solid #f59e0b;background:#78350f;color:#fff;cursor:pointer">↻ 重试 AI 开场</button>' +
+            '<button type="button" data-rp-retry="card" style="padding:6px 10px;border-radius:7px;border:1px solid #64748b;background:#1e293b;color:#e2e8f0;cursor:pointer">用角色卡开场白</button>' +
+            '<button type="button" data-rp-retry="ignore" style="padding:6px 10px;border-radius:7px;border:1px solid #475569;background:transparent;color:#cbd5e1;cursor:pointer">忽略，我自己先开口</button>' +
+            '</div>';
+        const host = document.getElementById('form_sheld');
+        if (host && retryEl.parentNode !== host) host.insertBefore(retryEl, host.firstChild);
+        else if (!host && !retryEl.parentNode) document.body.appendChild(retryEl);
+        retryEl.onclick = async (ev) => {
+            const btn = ev.target && ev.target.closest ? ev.target.closest('[data-rp-retry]') : null;
+            if (!btn) return;
+            const kind = btn.getAttribute('data-rp-retry');
+            if (kind === 'ignore') { setOpeningFail(chatId, false); renderOpeningRetryBanner(); return; }
+            if (kind === 'ai') {
+                if (isTrulyBusy()) { showToast('还在生成中，请稍等'); return; }
+                setOpeningFail(chatId, false); renderOpeningRetryBanner();
+                continueNextTurn();
+                return;
+            }
+            if (kind === 'card') {
+                const c = getContext();
+                const members = ((st.roster && st.roster.members) || []).map(m => m.name);
+                const card = (c.characters || []).find(ch => ch && members.includes(ch.name) && String(ch.first_mes || '').trim()) || (c.characters || []).find(ch => ch && String(ch.first_mes || '').trim());
+                if (!card) { showToast('没找到可用的角色卡开场白（first_mes 为空）'); return; }
+                const msg = { name: card.name, is_user: false, is_system: false, send_date: new Date().toLocaleString(), mes: card.first_mes, extra: { marinara_continue: true, mariProcessed: true } };
+                c.chat.push(msg);
+                try { const cAdd = c.addOneMessage; if (typeof cAdd === 'function') await cAdd(msg); } catch (_) {}
+                try { await c.saveChat(); } catch (_) {}
+                setOpeningFail(chatId, false); renderOpeningRetryBanner(); refreshNextBar();
+            }
+        };
+    }
+
 // 全屏游戏界面「■ 打断」：中止当前这一轮生成（退出生成后可以重新输入你的行动）
 function interruptGeneration() {
     if (!rt.stGenerating && !rt.nextBusy && !rt.openingBusy) return;
@@ -30,7 +95,8 @@ function interruptGeneration() {
 // 导演指令：全屏界面「🗺 再生成一张地图」「战斗」→ 让主持人用标签改地图 / 触发战斗遭遇
 async function runDirective(kind, payload = {}) {
     const chatId = currentChatId();
-    if (!chatId || !rt.state || !hasGameScreenMode(rt.state) || rt.nextBusy || rt.stGenerating || rt.openingBusy || rt.busy) return;
+    if (!chatId || !rt.state || !hasGameScreenMode(rt.state) || rt.busy) return;
+    if (isTrulyBusy() || rt.openingBusy) { showToast('还在生成中，请稍等或先点「打断」'); return; }
     if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
     if (kind === 'story' && (!payload || !String(payload.prompt || '').trim())) return;
     rt.nextBusy = true;
@@ -78,9 +144,9 @@ async function runDirective(kind, payload = {}) {
 
 async function continueNextTurn() {
     const chatId = currentChatId();
-    if (!chatId || !rt.state || !hasGameScreenMode(rt.state) || rt.nextBusy) return;
+    if (!chatId || !rt.state || !hasGameScreenMode(rt.state)) { showToast('当前聊天状态还没加载好，稍等一秒再点'); return; }
     if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
-    if (rt.stGenerating || rt.openingBusy) return;
+    if (isTrulyBusy() || rt.openingBusy) { showToast('正在生成中…可点「打断」中止后再继续'); return; }
     rt.nextBusy = true;
     rt.interruptedByPlayer = false;
     if (rt.gameUI) rt.gameUI.setGenerating(true);
@@ -175,9 +241,9 @@ async function playerTurn(text, chatId0, opts = {}) {
     const t = String(text || '').trim();
     if (!t) return;
     const chatId = chatId0 || currentChatId();
-    if (!chatId || !rt.state || !hasGameScreenMode(rt.state)) return;
+    if (!chatId || !rt.state || !hasGameScreenMode(rt.state)) { showToast('当前聊天状态还没加载好，稍等一秒再点'); return; }
     if (!settings.enabled) { showToast('Marinara 已关闭'); return; }
-    if (rt.nextBusy || rt.stGenerating || rt.openingBusy) return;
+    if (isTrulyBusy() || rt.openingBusy) { showToast('正在生成中…可点「打断」中止后再试'); return; }
     rt.nextBusy = true;
     rt.interruptedByPlayer = false;
     hideNextBar();
@@ -215,7 +281,13 @@ async function playerTurn(text, chatId0, opts = {}) {
 function chooseNextTurn(text) {
     const t = String(text || '').trim();
     if (!t) return;
-    if (rt.stGenerating || rt.nextBusy) return;
+    if (isTrulyBusy() || rt.openingBusy) { showToast('正在生成中…可点「打断」中止后再选'); return; }
+    if (!rt.state || !hasGameScreenMode(rt.state)) { showToast('当前不在扮演/主持会话中'); return; }
+    // 扮演模式（无论锁定与否）点选项一律作为玩家行动交给角色回应，绝不退回酒馆原生群推（MANUAL 群策略下原生群推不会自动接话）
+    if (rt.state.mode === 'roleplay' || settings.gameAutoNarrate !== false) {
+        playerTurn(t, undefined, { choice: true });
+        return;
+    }
     if (!hasGameScreenMode(rt.state) || settings.gameAutoNarrate === false) {
         // 回退：像玩家自己打字一样发出去，走酒馆自带发送流程
         const box = document.getElementById('send_textarea');
@@ -246,6 +318,7 @@ function latestAiMessageIndex() {
 
 function refreshNextBar() {
     try {
+        renderOpeningRetryBanner();
         const chatId = currentChatId();
         if (!chatId || !rt.state || rt.state.mode === 'conversation' || !settings.enabled || settings.showNextBar === false) { hideNextBar(); return; }
         if (isStartScreenOpen() || rt.openingBusy) { hideNextBar(); return; }
@@ -254,10 +327,25 @@ function refreshNextBar() {
         const msg = ctx.chat[idx];
         const choices = (msg.extra && Array.isArray(msg.extra.mariChoices)) ? msg.extra.mariChoices : [];
         const canRollback = !!findLastRound(ctx.chat || []);
+        const rpLockOn = rt.state.mode === 'roleplay' && settings.roleplaySpeakerLock !== false && rt.state.roleplaySpeakerLock !== false;
+        const pf = (rt.state.presenceFacts && typeof rt.state.presenceFacts === 'object') ? rt.state.presenceFacts : {};
+        const playerN = String(rt.state.playerName || (ctx.name1 || '')).trim();
+        const rosterMembers = (rt.state.roster && Array.isArray(rt.state.roster.members)) ? rt.state.roster.members : [];
+        const speakers = rpLockOn ? rosterMembers
+            .map(m => m && m.name).filter(n => n && n !== playerN).map(n => {
+                const f = pf[n];
+                const reason = f && f.asleep === true ? '睡着' : (f && f.present === false ? '不在场' : '');
+                return { name: n, blockedReason: reason };
+            }) : [];
         showNextBar({
             choices,
             mode: rt.state.mode,
-            busy: rt.nextBusy,
+            canContinue: rpLockOn ? true : undefined,
+            showSpeakerPicker: rpLockOn,
+            speakers,
+            selectedSpeaker: rt.rpSpeakerManualOnce || '',
+            onSpeakerChange: (name) => { rt.rpSpeakerManualOnce = name || null; refreshNextBar(); },
+            busy: isTrulyBusy(),
             generating: rt.stGenerating,
             canRollback,
             onChoose: chooseNextTurn,
@@ -302,6 +390,6 @@ async function rollbackLastTurn() {
 
     return {
         interruptGeneration, runDirective, continueNextTurn, roleplayCharAliases, inferRoleplayActionLocations,
-        playerTurn, chooseNextTurn, latestAiMessageIndex, refreshNextBar, rollbackLastTurn,
+        playerTurn, chooseNextTurn, latestAiMessageIndex, refreshNextBar, rollbackLastTurn, isTrulyBusy,
     };
 }
