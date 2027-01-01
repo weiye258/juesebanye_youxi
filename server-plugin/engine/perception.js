@@ -9,6 +9,7 @@
 
 const path = require('path');
 const stageModel = require('./stage.js');
+const hudmapConfig = require('./hudmap-config.js');
 let promptPresets = null;
 try { promptPresets = require('./prompt-presets'); } catch (_) { /* 单测时允许没有预设文件 */ }
 
@@ -50,7 +51,7 @@ function normClarity(v, d) { return Number.isFinite(Number(v)) ? clamp(Number(v)
 function parseConfig(raw) {
     if (!raw) return null;
     try {
-        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const obj = hudmapConfig.resolveMapConfig(raw);
         if (!obj || !Array.isArray(obj.rooms) || !obj.rooms.length) return null;
         const rooms = obj.rooms.filter(r => r && r.name).map((r, i) => ({
             id: String(r.id || `room_${i + 1}`),

@@ -19,7 +19,7 @@ function label(map, value, fallback) {
 }
 
 function modeLabel(mode) {
-    return mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）';
+    return mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话';
 }
 
 function gmModeLabel(gmMode) {

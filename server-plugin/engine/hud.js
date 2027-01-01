@@ -6,6 +6,8 @@
 
 const scheduleEngine = require('./schedule');
 const ntr = require('./ntr');
+const widgetTree = require('./widget-tree');
+const hudmapConfig = require('./hudmap-config.js');
 
 const { WIDGET_TYPES, widgetKind, isMeterType } = require('./widgetRegistry');
 
@@ -25,6 +27,7 @@ const CUSTOM_RESERVED_KEYS = new Set([
     'value', 'max', 'startingValue', 'dangerBelow', 'milestones', 'count', 'stats',
     'items', 'seconds', 'running', 'slots', 'categories', 'contents', 'valueHints',
     'prompt', 'boundChar', 'thresholds', 'sendTriggers', 'mapTriggers', 'owner',
+    'parentId', 'aggregateChildren',
     'homeMapConfig', 'ruleConfig', 'mapWidgetId', 'scheduleConfig', 'scheduleRuntime',
     'actorA', 'actorB', 'pose', 'poseLabel',
 ]);
@@ -67,6 +70,46 @@ function sanitizeCustomConfig(rawCfg) {
     return cfg;
 }
 
+function inferLegacyWidgetType(raw, label, type) {
+    const t = String(type || '').toLowerCase();
+    if (t && t !== 'counter') return t;
+    const lab = String(label || '').trim();
+    if (!lab) return t;
+    // 旧版服务端不认识 rules / homemap 等新类型时会把它们退化成 counter；
+    // 存档里只剩标题能证明原类型，读档 / 保存时按标题纠正回来，并把重复的空壳规则合并成一条。
+    if (/家庭户型图/i.test(lab)) return 'homemap';
+    if (/事件规则/.test(lab)) return 'rules';
+    if (/多角色作息/.test(lab) || /动静调度台/.test(lab)) return 'schedule';
+    if (/节点地图/.test(lab)) return 'nodemap';
+    return t;
+}
+
+function normalizeLegacyWidgetTypes(widgets) {
+    const list = Array.isArray(widgets) ? widgets : [];
+    const out = [];
+    const seenLegacy = new Set();
+    let changed = false;
+    for (const raw of list) {
+        if (!raw || typeof raw !== 'object') { out.push(raw); continue; }
+        const rawType = String(raw.type || '').toLowerCase();
+        const legacy = !rawType || rawType === 'counter' || !WIDGET_TYPES.has(rawType);
+        if (!legacy) { out.push(raw); continue; }
+        const label = String(raw.label || raw.name || '').trim();
+        const inferred = inferLegacyWidgetType(raw, label, rawType);
+        if (!inferred || inferred === rawType || !WIDGET_TYPES.has(inferred)) { out.push(raw); continue; }
+        const cfg = (raw.config && typeof raw.config === 'object') ? raw.config : {};
+        const hasRule = !!(String(raw.ruleConfig || cfg.ruleConfig || '').trim() || (Array.isArray(raw.sendTriggers) && raw.sendTriggers.length) || (Array.isArray(cfg.sendTriggers) && cfg.sendTriggers.length));
+        const hasMap = !!(String(raw.homeMapConfig || cfg.homeMapConfig || '').trim());
+        const key = `${inferred}|${label}`;
+        if (inferred === 'rules' && !hasRule && seenLegacy.has(key)) { changed = true; continue; }
+        if (inferred === 'homemap' && !hasMap && seenLegacy.has(key)) { changed = true; continue; }
+        seenLegacy.add(key);
+        out.push(Object.assign({}, raw, { type: inferred }));
+        changed = true;
+    }
+    return { widgets: out, changed };
+}
+
 function normalizeWidget(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
     const cfg = (raw.config && typeof raw.config === 'object' && !Array.isArray(raw.config)) ? raw.config : {};
@@ -74,17 +117,27 @@ function normalizeWidget(raw, idx = 0) {
     const label = String(raw.label || raw.name || raw.id || `控件${idx + 1}`).slice(0, 80);
     const id = String(raw.id || label).trim().replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || `widget_${idx + 1}`;
     const isCustom = raw.custom === true || raw.kind === 'custom' || cfg.custom === true || cfg.kind === 'custom';
+    let preserveCustom = false;
     let type = String(raw.type || '').toLowerCase();
     if (isCustom) {
         type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
-    } else if (!WIDGET_TYPES.has(type)) {
-        if (cfg.items || raw.items) type = 'list';
-        else if (cfg.stats || raw.stats) type = 'stat_block';
-        else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
-        else if (cfg.count != null || raw.count != null) type = 'counter';
-        else if (cfg.max != null || raw.max != null) type = 'progress_bar';
-        else type = 'counter';
+    } else {
+        const inferred = inferLegacyWidgetType(raw, label, type);
+        if (inferred && WIDGET_TYPES.has(inferred)) type = inferred;
+        if (!WIDGET_TYPES.has(type)) {
+            if (type) {
+                // 来自更新版本 / 第三方、当前服务端还不认识的类型：不要静默降级成 counter 写坏数据，按自定义控件原样保留
+                type = type.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'custom_widget';
+                preserveCustom = true;
+            } else if (cfg.items || raw.items) type = 'list';
+            else if (cfg.stats || raw.stats) type = 'stat_block';
+            else if (cfg.seconds != null || raw.seconds != null) type = 'timer';
+            else if (cfg.count != null || raw.count != null) type = 'counter';
+            else if (cfg.max != null || raw.max != null) type = 'progress_bar';
+            else type = 'counter';
+        }
     }
+    const customMode = isCustom || preserveCustom;
     const w = {
         id,
         type,
@@ -110,8 +163,12 @@ function normalizeWidget(raw, idx = 0) {
         prompt: String(raw.prompt != null ? raw.prompt : (cfg.prompt != null ? cfg.prompt : '')).slice(0, 2000),
         // 可选：这个控件的值绑定到哪个角色（发送触发器用 who.mode="bound" 读取）
         boundChar: String(raw.boundChar != null ? raw.boundChar : (cfg.boundChar != null ? cfg.boundChar : '')).slice(0, 60),
-        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持）
+        // 控件归属主持人：该主持人发消息生成时才会带上这个控件（留空 = 主主持，父控件有归属时子控件跟随父控件）
         owner: String(raw.owner != null ? raw.owner : (cfg.owner != null ? cfg.owner : '')).slice(0, 60),
+        // 所属父控件（子控件仍独立渲染/独立定位，只表示归属；父控件隐藏时子控件一起隐藏）
+        parentId: String(pick('parentId') != null ? pick('parentId') : '').trim().slice(0, 60),
+        // 作为父控件时：提示词是否把子控件提示词一起汇总到自己名下（可关）
+        aggregateChildren: (pick('aggregateChildren') !== undefined && pick('aggregateChildren') !== null ? pick('aggregateChildren') : true) !== false,
         // 数值控件自带的阈值触发：条件为 true 时把 prompt 作为事件提示发给大模型（和 rules 控件共用同一引擎）
         thresholds: [],
     };
@@ -156,7 +213,8 @@ function normalizeWidget(raw, idx = 0) {
         if (hm && typeof hm === 'object') {
             try { hm = JSON.stringify(hm); } catch (_) { hm = ''; }
         }
-        w.homeMapConfig = String(hm || '').slice(0, 30000);
+        // 模块化后每套房子都带房间配件/门/窥视点/遮挡/声源，多套房子可能上百 KB；上限放宽到 1.5MB 避免截断成非法 JSON
+        w.homeMapConfig = String(hm || '').slice(0, 1500000);
     }
     if (type === 'rules') {
         let rc = pick('ruleConfig');
@@ -220,7 +278,7 @@ function normalizeWidget(raw, idx = 0) {
     if (type === 'timer') {
         if (w.seconds == null) w.seconds = 0;
     }
-    if (isCustom) {
+    if (customMode) {
         const cfgObj = sanitizeCustomConfig(cfg);
         const extra = {};
         for (const [k, v] of Object.entries(raw)) {
@@ -238,6 +296,9 @@ function normalizeWidget(raw, idx = 0) {
         w.config = cfgObj;
         if (cfgObj.promptLine != null) w.promptLine = String(cfgObj.promptLine).slice(0, 1000);
     }
+    // 会话里的控件一律为启用态：enabled=false 只属于预置库/向导的勾选状态，
+    // 不能被旧版前端缓存或未勾选预置克隆带进存档，否则会出现「服务端当它没启用、界面却显示它」。
+    w.enabled = true;
     return w;
 }
 
@@ -272,9 +333,10 @@ function widgetBrief(w) {
 }
 
 function widgetPromptLines(state) {
-    const widgets = (state.hud.widgets || []);
+    const widgets = (state.hud.widgets || []).filter(Boolean);
     if (!widgets.length) return [];
-    const lines = widgets.map(w => {
+    // 单个控件的提示词行（返回 null = 不发给模型，例如事件规则）
+    const lineOf = w => {
         if (!w) return null;
         const kind = widgetKind(w.type);
         if (kind === 'rules') return null; // 事件规则由程序自动执行，不发给模型当可更新控件
@@ -295,11 +357,7 @@ function widgetPromptLines(state) {
             return desc;
         }
         if (kind === 'homemap') {
-            let rooms = [];
-            try {
-                const cfg = JSON.parse(w.homeMapConfig || '{}');
-                rooms = (Array.isArray(cfg.rooms) ? cfg.rooms : []).map(r => r && r.name).filter(Boolean);
-            } catch (_) { /* 配置为空或格式不对时用通用说明 */ }
+            const rooms = hudmapConfig.mapRoomNames(w.homeMapConfig || '');
             let desc = `- [${w.id}] ${w.icon || '🏠'}${w.label} (homemap) = 半景家庭户型图${rooms.length ? `（房间：${rooms.join('、')}）` : ''}`;
             desc += ` | 用 [char: who="角色名", location="房间名"] 更新其他角色所在房间；用 [time: location="房间名"] 切换玩家当前所在地点`;
             if (customPrompt) desc += ` | 提示词：${customPrompt}`;
@@ -327,7 +385,47 @@ function widgetPromptLines(state) {
         if (customPrompt) desc += ` | 提示词：${customPrompt}`;
         if (w.custom && w.promptLine) desc += ` | 控件摘要：${String(w.promptLine).slice(0, 1000)}`;
         return desc;
-    }).filter(Boolean);
+    };
+
+    // 父子归属：父控件（aggregateChildren !== false）把子控件提示词缩进汇总在自己下面；
+    // 关掉汇总的子控件按顶级独立输出。子控件仍保留自己的 [id] 行，模型照常能更新它。
+    const byId = new Map();
+    for (const w of widgets) if (w && w.id != null && !byId.has(String(w.id))) byId.set(String(w.id), w);
+    const childrenMap = new Map();
+    const roots = [];
+    for (const w of widgets) {
+        if (!w || w.id == null) continue;
+        const p = widgetTree.widgetParentId(w);
+        if (p && p !== String(w.id) && byId.has(p)) {
+            if (!childrenMap.has(p)) childrenMap.set(p, []);
+            childrenMap.get(p).push(w);
+        } else roots.push(w);
+    }
+    const lines = [];
+    const emitted = new Set();
+    const emit = (w, depth, ownerRoot) => {
+        const id = String(w.id);
+        if (emitted.has(id)) return;
+        emitted.add(id);
+        const own = lineOf(w);
+        if (own) {
+            if (depth > 0 && ownerRoot) {
+                lines.push('  '.repeat(depth) + own + `（归属父控件：[${ownerRoot.id}] ${widgetTree.widgetLabel(ownerRoot)}）`);
+            } else {
+                lines.push(own);
+            }
+        }
+        const kids = (childrenMap.get(id) || []).filter(c => c && c.enabled !== false);
+        if (w.aggregateChildren === false) {
+            for (const c of kids) emit(c, 0, null);
+        } else {
+            const childDepth = own ? depth + 1 : depth;
+            const childOwner = own ? (ownerRoot || w) : ownerRoot;
+            for (const c of kids) emit(c, childDepth, childOwner);
+        }
+    };
+    for (const r of roots) emit(r, 0, null);
+    for (const w of widgets) if (w && w.id != null) emit(w, 0, null);
     return lines;
 }
 
@@ -448,6 +546,7 @@ function applyWidgetUpdate(state, p, raw) {
 module.exports = {
     WIDGET_TYPES,
     normalizeWidget,
+    normalizeLegacyWidgetTypes,
     findWidget,
     widgetBrief,
     widgetPromptLines,

@@ -82,5 +82,33 @@ for base in "$ST"/data/*/extensions; do
 done
 
 echo ""
-echo "安装完成！请手动刷新一次酒馆页面（若手机上有残留缓存或多账号，重启一次 SillyTavern 更稳妥）。"
+# 2.5) 服务端引擎插件 marinara-engine（扮演 / 主持后端）：只更新代码，保留 data/ 里的会话存档与规则集。
+#      以前这个插件不在脚本里，手机上一旦没同步新版后端，新路由 404，前端 api.js 会静默回落浏览器本地引擎 → 各种怪 bug。
+if [ -d "$SRC/server-plugin" ]; then
+  PE="$ST/plugins/marinara-engine"
+  mkdir -p "$PE"
+  cp -f "$SRC/server-plugin/index.js" "$PE/index.js"
+  cp -f "$SRC/server-plugin/package.json" "$PE/package.json"
+  rm -rf "$PE/engine" "$PE/routes"
+  cp -r "$SRC/server-plugin/engine" "$PE/engine"
+  cp -r "$SRC/server-plugin/routes" "$PE/routes"
+  echo "服务端引擎插件 -> $PE（保留 data/ 存档）"
+fi
+
+# 3) 安装言渊台自带的 3D 资源服务端插件（随酒馆自动拉起 asset-server.cjs，独立端口 8760，不依赖任何其它插件）
+if [ -d "$SRC/server-plugins/yanyuantai-3d-res" ]; then
+  PE3="$ST/plugins/yanyuantai-3d-res"
+  mkdir -p "$PE3"
+  cp -f "$SRC/server-plugins/yanyuantai-3d-res/index.js" "$PE3/index.js"
+  cp -f "$SRC/server-plugins/yanyuantai-3d-res/asset-server.cjs" "$PE3/asset-server.cjs"
+  echo "言渊台 3D 资源服务端插件 -> $PE3"
+fi
+
+if [ -f "$ST/config.yaml" ] && ! grep -Eq "^[[:space:]]*enableServerPlugins:[[:space:]]*true" "$ST/config.yaml"; then
+  echo "⚠️ 提示：酒馆 config.yaml 里 enableServerPlugins 未开启。开启为 true 并重启酒馆后，3D 资源服务才会随酒馆自动启动。"
+fi
+
+echo "安装完成！⚠️ 每次更新后都必须先彻底停掉并重新启动 SillyTavern 进程（Ctrl+C 后重新运行启动命令），再刷新浏览器；只刷新页面不会加载新的服务端插件。"
+echo "手机资源包位置：把 yanyuantai-3d 文件夹（里面有 models/ 等）放到手机根目录（/sdcard/yanyuantai-3d 或 Termux ~/yanyuantai-3d）即可自动识别（旧名 house-state-3d 目录也兼容）。"
+echo "若页面提示「前后端版本不一致」，说明酒馆进程还是旧版，请重启酒馆进程后再刷新页面。"
 echo "秘语 Hub 档案仍在浏览器 localStorage（yyhub_v1）里，不会因更新扩展而丢失。"

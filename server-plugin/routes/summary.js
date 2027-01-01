@@ -5,6 +5,16 @@ function publicSummary(state) {
     return {
         chatId: state.chatId,
         mode: state.mode,
+        // 旧存档（没有 phase 字段）一律按已进入会话处理：不能按 turn=0 猜成 ready，
+        // 否则刷新后打开该聊天会弹出标题为「未命名世界」的 Ready 开局画面（空世界名）。
+        phase: state.phase || 'active',
+        startClaimed: !!state.startClaimed,
+        presenceFacts: state.presenceFacts || {},
+        conversationPrompt: state.conversationPrompt || '',
+        conversationPromptEnabled: state.conversationPromptEnabled !== false,
+        roleplaySpeakerLock: state.roleplaySpeakerLock !== false,
+        gmCharacterName: state.gmCharacterName || '',
+        setupConfig: state.setupConfig || null,
         diceEnabled: state.diceEnabled === true,
         world: {
             name: state.world.name, genre: state.world.genre, setting: state.world.setting, tone: state.world.tone, difficulty: state.world.difficulty,

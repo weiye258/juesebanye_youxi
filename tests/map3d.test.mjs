@@ -125,13 +125,19 @@ test('3D 房间布局：相邻两间保留原有相对位置（门墙能接上�
     assert.equal(view.doors.some(d => [d.a, d.b].includes('living') && [d.a, d.b].includes('kitchen')), false);
 });
 
-test('3D 视角：默认最多紧凑展示两间房、同房双人位前后错开、有台词的角色带气泡文本', () => {
+test('3D 视角：跟随上下文只展示当前房/主要角色所在房（默认最多 2 间）、同房双人位前后错开、有台词的角色带气泡文本', () => {
     const state = makeState();
     const cfg = resolveHudHomeMapConfig(state, {}, state.hud.widgets[0]);
     const view = resolveMap3dView(state, cfg);
-    assert.ok(view.displayRooms.length >= 1 && view.displayRooms.length <= 2, '3D 地图默认最多展示两间房并紧凑铺满');
-    assert.equal(view.visibleIds.size, view.displayRooms.length);
-    assert.ok(view.scopeNote.includes(String(view.displayRooms.length)));
+    assert.equal(view.displayRooms.length, 2, '3D 地图默认最多展示 2 间相关房间');
+    assert.equal(view.visibleIds.size, 2);
+    assert.ok(view.visibleIds.has('living') && view.visibleIds.has('kitchen'), '当前客厅 + 主要角色陈婶所在厨房');
+    assert.equal(view.scopeNote, `上下文 2/${cfg.rooms.length} 间`);
+    // 切换成「全部房间」模式才整套展开
+    cfg.visibility = { ...(cfg.visibility || {}), mode: 'all' };
+    const allView = resolveMap3dView(state, cfg);
+    assert.equal(allView.displayRooms.length, cfg.rooms.length, 'visibility=all 时展开整套户型');
+    assert.equal(allView.scopeNote, `全部 ${cfg.rooms.length} 间`);
     const front = view.actors.find(a => a.name === '王秀兰');
     const back = view.actors.find(a => a.name === '我');
     assert.equal(front.pairRole, 'front');
@@ -139,6 +145,19 @@ test('3D 视角：默认最多紧凑展示两间房、同房双人位前后错�
     assert.ok(front.rx > back.rx, '前后位在 3D 里错开一点避免穿模');
     assert.ok(front.speech.includes('今天回来得早'));
     assert.ok(view.narration.length > 0);
+});
+
+test('3D 视角：未知地点且暂无登场角色时也只显示一间默认房，不摊开整套户型', () => {
+    const state = makeState();
+    state.active = { location: '未知地点', gameTime: { hour: 8, minute: 0 } };
+    state.hud = { chars: [], widgets: state.hud.widgets };
+    state.turnMoves = [];
+    const cfg = resolveHudHomeMapConfig(state, {}, state.hud.widgets[0]);
+    const view = resolveMap3dView(state, cfg);
+    assert.equal(view.displayRooms.length, 1, '空上下文只留一间房预览');
+    assert.equal(view.visibleIds.size, 1);
+    assert.ok(view.visibleIds.has('entry'), '默认取玄关作预览');
+    assert.equal(view.scopeNote, `上下文 1/${cfg.rooms.length} 间`);
 });
 
 test('3D 视角：玩家位置以角色档案为准，不因 active.location 陈旧被钉在旧房间', () => {

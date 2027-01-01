@@ -1,0 +1,63 @@
+{
+  "v": 2,
+  "chatId": "__legacy_fixture_chat__",
+  "world": {
+    "name": "旧版测试存档",
+    "heat": "adult",
+    "rating": "nsfw"
+  },
+  "active": {
+    "location": "客厅",
+    "gameTime": { "day": 1, "hour": 9, "minute": 0 }
+  },
+  "hud": {
+    "widgets": [
+      {
+        "id": "rules_legacy_1",
+        "type": "counter",
+        "label": "事件规则（阈值触发）",
+        "icon": "⚡",
+        "count": 0,
+        "prompt": "旧版事件规则提示词"
+      },
+      {
+        "id": "rules_legacy_2",
+        "type": "counter",
+        "label": "事件规则（阈值触发）",
+        "icon": "⚡",
+        "count": 0,
+        "prompt": "旧版事件规则提示词"
+      },
+      {
+        "id": "rules_legacy_3",
+        "type": "counter",
+        "label": "事件规则（阈值触发）",
+        "icon": "⚡",
+        "count": 0,
+        "prompt": "旧版事件规则提示词"
+      },
+      {
+        "id": "homemap_legacy_1",
+        "type": "counter",
+        "label": "HUD 家庭户型图",
+        "icon": "🏠",
+        "count": 0,
+        "homeMapConfig": "{\"title\":\"旧版户型\",\"rooms\":[{\"id\":\"living\",\"name\":\"客厅\",\"scene\":\"living\"}]}"
+      },
+      {
+        "id": "future_widget_1",
+        "type": "future_panel",
+        "label": "未来版本控件",
+        "icon": "🧩",
+        "custom": true,
+        "config": { "note": "不要被降级" }
+      },
+      {
+        "id": "schedule_legacy_1",
+        "type": "schedule",
+        "label": "多角色作息 · 动静调度台",
+        "scheduleConfig": "{}"
+      }
+    ]
+  }
+}

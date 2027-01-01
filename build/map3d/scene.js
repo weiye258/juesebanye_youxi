@@ -9,7 +9,7 @@ import { SOLO_STATE_CATALOG, SOLO_ACTION_CATALOG, soloStateUrl, soloActionUrl } 
 
 // 1 个户型像素 = 0.04 米（标准房 198×135 → 约 7.9×5.4m）
 const S = 0.04;
-const DEFAULT_RESOURCE_BASE = 'http://127.0.0.1:8752';
+const DEFAULT_RESOURCE_BASE = 'http://127.0.0.1:8760';
 
 export function createMap3dController(opts = {}) {
     const cfg = opts.cfg || {};
@@ -1669,7 +1669,7 @@ const RECIPES = {
         }
     }
 
-    /* ───────────────────────── VRM 资源加载（house-state-3d 服务） ───────────────────────── */
+    /* ───────────────────────── VRM 资源加载（言渊台 3D 资源服务 yanyuantai-3d-res） ───────────────────────── */
     let vrmLoader = null, vrmaLoader = null, idleVrma = null;
     const vrmaFileCache = new Map();
     let pairActive = null, pairToken = 0, pairPending = null;

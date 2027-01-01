@@ -514,9 +514,7 @@ export function applyStageCues(actors, state, cfg, roomById, sceneText) {
         if ((pmode === 'sit' || pmode === 'lie') && !onFurniture) {
             a.pairPose = '';
             a.pairAction = '';
-            if (a.soloState === 'sit') a.soloState = 'stand';
         }
-        if (a.soloState === 'sit' && !onFurniture) a.soloState = 'stand';
     }
     // 3D 双人静态站位轻微前后错开（有双人动作时由场景按动作 root 对齐）
     for (const a of actors) {

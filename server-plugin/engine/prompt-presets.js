@@ -22,6 +22,18 @@ const worldgenTypeLines = worldgenTypes.map(t => `  ${t.type}: ${t.worldgen}`).j
 const worldgenTypeEnum = worldgenTypes.map(t => t.type).join('|');
 
 const DEFAULTS = {
+    // ───────────── 三模式开局与扮演锁定（对齐 Marinara 骨架，可编辑落盘） ─────────────
+    conversationRules: `你正在「对话模式」中以角色本人的身份和「{{user}}」聊天（像当面闲聊或社交软件聊天一样，不是跑团主持人写小说）。
+- 只扮演回应你的角色本人，用自己的口吻、性格和与「{{user}}」的关系说话；绝不要替「{{user}}」写台词、做决定或行动。
+- 回复要自然、口语化、有活人感，像真人在聊天时会说的话；可以穿插一两句简短的动作或神态描写，但不要写大段旁白总结、不要罗列环境设定、不要写成剧本或章节。
+- 如果是群聊，只写当前轮到你回应的那一位角色的话，不要替群里其他人发言。
+- 不要使用 [choices]、[dice]、[widget]、[char] 等游戏指令标签，也不要出现「主持人」「回合」「选项」等字眼。`,
+    roleplaySpeakerLock: `<speaker_lock>本拍硬锁定（程序调度规则，优先于上一拍的剧情预告）：
+1. 本拍唯一可以回应、说话和行动的角色是「{{speaker}}」。只以 {{speaker}} 的身份、视角与口吻写这一拍，绝不替玩家「{{user}}」说话或做决定。
+2. 以下角色本拍绝对不能开口、接话、走过来、翻身上前或做任何动作：{{forbidden}}。即使上一拍末尾写了他们凑过来，也必须以玩家明确说出的事实（睡着/离开/不在场）为准，不得让他们出现。
+3. 除非玩家最新输入明确要求叫醒或叫回其中某人，否则他们全程保持原状态，最多被写一笔睡着的呼吸或空着的床位。本拍回复只写 {{speaker}} 的反应，到 {{speaker}} 的话音或动作停下为止，不要替其他角色接下一句话。</speaker_lock>`,
+    roleplaySpeakerTurnPrompt: `{{action_line}}本轮由程序指定由「{{speaker}}」单独回应：只写 {{speaker}} 本人的动作、神态、心理与台词（以 {{speaker}} 的角色卡设定与当前感知为准），不要写其他角色的回应台词，不要让睡着或不在场的角色出场行动，不要替玩家「{{user}}」说话或做决定。长度与文风按角色卡和场景自然发挥。`,
+    gameOpeningDirective: `Begin the game now with the first visible GM narration/dialogue segment. This is an invisible startup trigger, not a player action. Do not mention a start command.（现在直接开始本游戏的第一段主持人开场：依据当前世界设定、<opening_scene> 与在场角色状态写第一段可见的 GM 叙事与角色台词；这是不可见的系统启动信号，不是玩家的行动，正文中绝不提及「开始游戏」或这条指令，不替玩家行动或说话，照常输出本回合要求的标签并在结尾给 [choices] 选项。）`,
     // ───────────── 主持模式（GM） ─────────────
     gmStableRules: `请严格按照以下规则主持游戏：
 - 适时引入风险、危险、冲突、后果、发现、张力、关系变化、安静的时刻、世界细节和角色反应。保持连贯，延续既有的故事线、事件与伏笔；把握好剧情节奏，不要急于推进。
@@ -368,6 +380,10 @@ ${worldgenTypeLines}
 
 // 设置页里的展示顺序、分组和说明（中文标签）
 const META = [
+    { key: 'gameOpeningDirective', group: '开局与扮演', title: '主持（Game）开场启动指令', desc: '点「开始游戏」后作为不可见启动触发发给模型的开场要求；正文不提及开始指令' },
+    { key: 'roleplaySpeakerLock', group: '开局与扮演', title: '扮演（Roleplay）单角色发言锁定块', desc: '注入回合提示词最上方，硬锁本拍唯一说话角色；占位符 {{speaker}} {{user}} {{forbidden}}' },
+    { key: 'roleplaySpeakerTurnPrompt', group: '开局与扮演', title: '扮演（Roleplay）单角色生成指令', desc: '插件静默生成锁定角色回应时的指令；占位符 {{action_line}} {{speaker}} {{user}}' },
+    { key: 'conversationRules', group: '开局与扮演', title: '对话（Conversation）角色聊天规则', desc: '对话模式默认注入规则（Discord 式聊天，无游戏标签，不替玩家说话）；占位符 {{user}}' },
     { key: 'gmStableRules', group: '主持模式', title: '主持总规则（系统提示里最上面那一大段）', desc: '角色的世界观、公平性、有限视角、不替玩家说话等核心主持原则' },
     { key: 'gmMomentumRules', group: '主持模式', title: '剧情推进规则', desc: '每次回复至少推进一拍，结尾停在新的抉择点' },
     { key: 'speakerLines', group: '主持模式', title: '台词行输出格式（<output_format>）', desc: '叙述段 + [角色名] [main|side|whisper:目标|thought|action] [表情]: 内容的写法说明；全屏游戏界面按它分段' },

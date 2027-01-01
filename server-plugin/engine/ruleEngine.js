@@ -15,6 +15,7 @@ const perception = require('./perception');
 const hud = require('./hud');
 const scheduleEngine = require('./schedule');
 const { widgetKind } = require('./widgetRegistry');
+const widgetTree = require('./widget-tree');
 
 const norm = v => String(v == null ? '' : v).trim().toLowerCase();
 const finiteNum = v => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -33,14 +34,17 @@ function readStateRuleConfig(state) {
 }
 
 // 事件规则作用地图：只认当前会话里真实存在的 HUD 家庭户型图控件；
-// rules 控件上的 mapWidgetId 指定用哪一张，留空时自动用第一张。没有户型图控件就返回空字符串（绝不偷偷用内置默认户型）。
+// 优先级：rules 控件上显式 mapWidgetId → 所属父控件链上最近的家庭户型图（parentId）→ 当前会话第一张。
+// 没有户型图控件就返回 null（绝不偷偷用内置默认户型）。
 function readRulesMapConfig(state, fallbackRaw) {
     const list = (state && state.hud && Array.isArray(state.hud.widgets)) ? state.hud.widgets : [];
     const rulesW = readRulesWidget(state);
     if (!rulesW) return null;
     const maps = list.filter(x => x && String(x.type || '').toLowerCase() === 'homemap');
     if (!maps.length) return null;
-    const pickId = String(rulesW.mapWidgetId != null ? rulesW.mapWidgetId : ((rulesW.config && rulesW.config.mapWidgetId) || '')).trim();
+    const parentMap = widgetTree.resolveHostWidget(list, rulesW, ['homemap']);
+    const pickId = String(rulesW.mapWidgetId != null ? rulesW.mapWidgetId : ((rulesW.config && rulesW.config.mapWidgetId) || '')).trim()
+        || String((parentMap && parentMap.id) || '').trim();
     const mapW = pickId ? maps.find(x => String(x.id) === pickId) : maps[0];
     if (!mapW) return null;
     let raw = mapW.homeMapConfig != null ? mapW.homeMapConfig : (mapW.config && mapW.config.homeMapConfig);

@@ -5,6 +5,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const storage = require('./storage');
 const migrations = require('./migrations');
+const widgetTree = require('./widget-tree');
+const hud = require('./hud');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const MAX_LOG = 300;
@@ -33,6 +35,16 @@ function defaultState(chatId) {
         v: migrations.CURRENT_VERSION,
         chatId,
         mode: 'conversation',
+        // 开局状态机（对齐 Marinara 原版 Game 创建流）：game 走 setup → ready → active；roleplay/conversation 直接 active
+        phase: 'active',
+        startClaimed: false,
+        // 玩家明确说出的角色状态事实（睡着 / 离开 / 醒来 / 回来），优先级高于上一拍模型预告
+        presenceFacts: {},
+        // 对话模式（Discord 式聊天）专用提示词与开关
+        conversationPrompt: '',
+        conversationPromptEnabled: true,
+        // 扮演模式发言锁定：每拍程序锁定唯一回应角色，睡觉/离场角色不进候选
+        roleplaySpeakerLock: true,
         createdAt: now,
         updatedAt: now,
         world: {
@@ -120,6 +132,54 @@ function stateExists(chatId) {
     return !!file && fs.existsSync(file);
 }
 
+function homeMapConfigValid(v) {
+    if (v == null || v === '') return true;
+    if (typeof v === 'object') return !Array.isArray(v);
+    try {
+        const o = JSON.parse(String(v));
+        return !!(o && typeof o === 'object' && !Array.isArray(o));
+    } catch (_) { return false; }
+}
+
+// 旧版服务端把 homeMapConfig 截断到 30000 字，存档里的户型字符串会变成半截 JSON；
+// 读取时发现损坏就尝试从同目录 .bak（上一次保存前的完整存档）里找回上一份可用户型配置。
+// 找回后用不覆盖 .bak 的方式写回主存档，避免把仅剩的可用备份冲掉。
+function repairBrokenHomeMapFromBackup(state, file) {
+    const widgets = state && state.hud && Array.isArray(state.hud.widgets) ? state.hud.widgets : [];
+    const broken = widgets.filter(w => w && w.type === 'homemap'
+        && !homeMapConfigValid(w.homeMapConfig != null ? w.homeMapConfig : (w.config && w.config.homeMapConfig)));
+    if (!broken.length) return false;
+    const bak = storage.backupPath(file);
+    if (!fs.existsSync(bak)) return false;
+    let bakState = null;
+    try { bakState = JSON.parse(fs.readFileSync(bak, 'utf8')); } catch (_) { return false; }
+    const bakWidgets = bakState && bakState.hud && Array.isArray(bakState.hud.widgets) ? bakState.hud.widgets : [];
+    let changed = false;
+    for (const w of broken) {
+        const byId = bakWidgets.find(x => x && x.type === 'homemap' && String(x.id) === String(w.id));
+        const candidates = [byId, ...bakWidgets.filter(x => x && x.type === 'homemap' && x !== byId)].filter(Boolean);
+        const good = candidates.find(x => homeMapConfigValid(x.homeMapConfig != null ? x.homeMapConfig : (x.config && x.config.homeMapConfig)));
+        if (!good) continue;
+        const raw = good.homeMapConfig != null ? good.homeMapConfig : (good.config && good.config.homeMapConfig);
+        w.homeMapConfig = raw;
+        if (!w.config || typeof w.config !== 'object' || Array.isArray(w.config)) w.config = {};
+        w.config.homeMapConfig = raw;
+        changed = true;
+    }
+    if (!changed) return false;
+    addLog(state, 'widget', '检测到户型配置 JSON 损坏（旧版保存截断），已从 .bak 备份恢复上一份可用户型配置');
+    try {
+        state.updatedAt = new Date().toISOString();
+        if (!state.v || state.v < migrations.CURRENT_VERSION) state.v = migrations.CURRENT_VERSION;
+        state.log = (state.log || []).slice(-MAX_LOG);
+        state.checkpoints = (state.checkpoints || []).slice(-MAX_CHECKPOINTS);
+        storage.writeFileAtomic(file, JSON.stringify(state, null, 2), { backup: false });
+    } catch (err) {
+        console.warn('[marinara-engine] 恢复户型配置后写回失败：', err.message);
+    }
+    return true;
+}
+
 function loadState(chatId) {
     const file = statePath(chatId);
     if (!file) return null;
@@ -137,19 +197,19 @@ function loadState(chatId) {
         const mig = migrations.migrateState(parsed.data);
         const raw = mig.state;
         const base = defaultState(chatId);
-        const merged = Object.assign(base, raw);
-        merged.world = Object.assign(base.world, raw.world || {});
-        merged.active = Object.assign(base.active, raw.active || {});
-        merged.active.map = Object.assign(base.active.map, (raw.active && raw.active.map) || {});
-        merged.active.gameTime = Object.assign(base.active.gameTime, (raw.active && raw.active.gameTime) || {});
-        merged.journal = Object.assign(base.journal, raw.journal || {});
+        const merged = Object.assign({}, base, raw);
+        merged.world = Object.assign({}, base.world, raw.world || {});
+        merged.active = Object.assign({}, base.active, raw.active || {});
+        merged.active.map = Object.assign({}, base.active.map || {}, (raw.active && raw.active.map) || {});
+        merged.active.gameTime = Object.assign({}, base.active.gameTime || {}, (raw.active && raw.active.gameTime) || {});
+        merged.journal = Object.assign({}, base.journal, raw.journal || {});
         if (!Array.isArray(merged.journal.quests)) merged.journal.quests = [];
         if (!Array.isArray(merged.journal.entries)) merged.journal.entries = [];
         if (!Array.isArray(merged.journal.playerNotes)) merged.journal.playerNotes = [];
         if (!Array.isArray(merged.journal.whispers)) merged.journal.whispers = [];
         merged.roster = Object.assign({}, base.roster, raw.roster || {});
         if (!Array.isArray(merged.roster.members)) merged.roster.members = [];
-        merged.hud = Object.assign(base.hud, raw.hud || {});
+        merged.hud = Object.assign({}, base.hud, raw.hud || {});
         merged.hud.trackers = Object.assign({}, (raw.hud && raw.hud.trackers) || {});
         if (!Array.isArray(merged.hud.chars)) merged.hud.chars = [];
         merged.hud.persona = Object.assign({}, base.hud.persona, (raw.hud && raw.hud.persona) || {});
@@ -160,23 +220,38 @@ function loadState(chatId) {
             if (!raw.world || raw.world.rating == null) merged.world.rating = 'nsfw';
         }
         merged.diceEnabled = raw.diceEnabled === true;
-        merged.director = Object.assign(base.director, raw.director || {});
-        merged.director.secretPlot = Object.assign(base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
-        merged.stage = Object.assign(base.stage, raw.stage || {});
+        merged.director = Object.assign({}, base.director, raw.director || {});
+        merged.director.secretPlot = Object.assign({}, base.director.secretPlot, (raw.director && raw.director.secretPlot) || {});
+        merged.stage = Object.assign({}, base.stage, raw.stage || {});
         // NTR 情景插件并入主持 + 地图系统：旧存档里的 NTR 控件自动升级到 v2 配置（不再使用 localStorage 独立状态）
         try {
             if (require('./ntr').migrateNtrWidgets(merged)) mig.changed = true;
         } catch (_) { /* ignore */ }
+        // 控件父子归属：清掉指向不存在 / 成环的 parentId；旧事件规则只有 mapWidgetId 时补上 parentId 便于树形展示
+        if (!Array.isArray(merged.hud.widgets)) merged.hud.widgets = [];
+        // 旧版服务端不识别 rules / homemap 等新控件类型时会把它们退化成 counter，读档时按标题修复并合并重复空壳
+        const legacyWidgets = hud.normalizeLegacyWidgetTypes(merged.hud.widgets);
+        if (legacyWidgets.changed) {
+            merged.hud.widgets = legacyWidgets.widgets;
+            mig.changed = true;
+        }
+        const fixedWidgets = widgetTree.normalizeWidgetParents(merged.hud.widgets);
+        if (fixedWidgets.some((w, i) => w !== merged.hud.widgets[i])) {
+            merged.hud.widgets = fixedWidgets;
+            mig.changed = true;
+        }
         merged.assets = Object.assign({ failed: {}, done: [] }, raw.assets || {});
         if (!merged.assets.failed || typeof merged.assets.failed !== 'object') merged.assets.failed = {};
         if (!Array.isArray(merged.assets.done)) merged.assets.done = [];
         merged.checkpoints = Array.isArray(raw.checkpoints) ? raw.checkpoints.slice(-MAX_CHECKPOINTS) : [];
         merged.log = Array.isArray(raw.log) ? raw.log.slice(-MAX_LOG) : [];
+        const repairedHomeMap = repairBrokenHomeMapFromBackup(merged, file);
         // 升级后的存档立刻写回（写入前自动把旧版本文件备份为 .bak），下次读取就是最新版本
-        if (mig.changed) saveState(merged);
+        // 户型配置刚从 .bak 恢复时 helper 已写过主存档，这里不能再 saveState 把 .bak 覆盖成损坏版本
+        if (mig.changed && !repairedHomeMap) saveState(merged);
         return merged;
     } catch (err) {
-        console.error('[marinara-engine] Failed to load state for', chatId, err.message);
+        console.error('[marinara-engine] Failed to load state for', chatId, err && err.stack ? err.stack : err.message);
         return defaultState(chatId);
     }
 }

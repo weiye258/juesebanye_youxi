@@ -239,3 +239,87 @@ test('buildTurnPrompt: 单角色视角只下发该角色知道的信息，隐藏
     assert.ok(full.includes('[当前]'));
     assert.ok(full.includes('秀兰隐秘内心'));
 });
+
+test('动态配角：副主持不绑名单，地图检测到的非主阵营配角自动交给配角主持', () => {
+    const st = makeState();
+    st.playerName = '峰儿';
+    st.roster = { isGroup: true, members: [{ name: '王建国' }] };
+    const cfg = st.hud.widgets[0].config;
+    cfg.supportScope = '';
+    cfg.charCamps = { 王建国: '主阵营' };
+    st.hud.chars = [
+        { name: '王建国', present: true, location: '客厅' },
+        { name: '刘婶', present: true, location: '厨房', mood: '热情', look: '提着菜篮' },
+    ];
+
+    // 下一拍是未绑定的临时配角 → 副主持接手，并把它列进本拍负责范围
+    assert.equal(prompts.hostDirectorIsSupport(cfg, '刘婶', st), true);
+    assert.equal(prompts.hostDirectorIsSupport(cfg, '王建国', st), false);
+    st.active.nextSpeaker = '刘婶';
+    let block = prompts.hostDirectorBlock(st);
+    assert.ok(block.includes('本拍主持人：配角主持'));
+    assert.ok(block.includes('地图/在场检测到的配角'));
+    assert.ok(block.includes('刘婶（厨房）'));
+    assert.ok(block.includes('只允许写负责范围内的角色：') && block.includes('刘婶'));
+    assert.ok(!block.includes('王建国、刘婶') || block.includes('严禁代写范围外角色'));
+
+    // 关掉动态识别后恢复旧行为：未绑定的配角不再交给副主持
+    cfg.supportDynamic = false;
+    assert.equal(prompts.hostDirectorIsSupport(cfg, '刘婶', st), false);
+    assert.ok(prompts.hostDirectorBlock(st).includes('本拍主持人：主主持'));
+    cfg.supportDynamic = true;
+
+    // 主主持回合：点名地图检测到的配角不归主主持代笔
+    st.active.nextSpeaker = '王建国';
+    block = prompts.hostDirectorBlock(st);
+    assert.ok(block.includes('本拍主持人：主主持'));
+    assert.ok(block.includes('动态配角'));
+    assert.ok(block.includes('刘婶') && block.includes('不归主主持代笔'));
+});
+
+test('配角聊天上下文：把地图检测到的配角自己的历史聊天与状态注入配角主持回合', () => {
+    const st = makeState();
+    st.playerName = '峰儿';
+    st.roster = { isGroup: true, members: [{ name: '王建国' }] };
+    const cfg = st.hud.widgets[0].config;
+    cfg.supportScope = '';
+    cfg.charCamps = { 王建国: '主阵营' };
+    st.hud.chars = [
+        { name: '王建国', present: true, location: '客厅' },
+        { name: '刘婶', present: true, location: '厨房', mood: '热情', look: '提着菜篮', thinks: '想撮合他们两个' },
+    ];
+    st.active.nextSpeaker = '刘婶';
+    const history = [
+        { is_user: true, name: '峰儿', content: '我回来了' },
+        { is_user: false, name: '王建国', content: '建国私下说的话' },
+        { is_user: false, name: '配角主持', content: '院子里很安静。\n[刘婶] [main]: 放下菜篮笑道：“峰儿回来啦，今晚想吃什么？”\n[王建国] [main]: “随便。”' },
+        { is_user: false, name: '刘婶', content: '“婶给你炖了汤。”' },
+    ];
+    const ctx = prompts.buildSupportContextBlock(st, { history });
+    assert.ok(ctx.includes('<support_context>'));
+    assert.ok(ctx.includes('配角主持'));
+    assert.ok(ctx.includes('刘婶（厨房）'));
+    assert.ok(ctx.includes('心情：热情'));
+    assert.ok(ctx.includes('内心：想撮合他们两个'));
+    assert.ok(ctx.includes('峰儿回来啦，今晚想吃什么'));
+    assert.ok(ctx.includes('婶给你炖了汤'));
+    assert.ok(!ctx.includes('建国私下说的话'));
+    assert.ok(!ctx.includes('“随便。”'));
+    assert.ok(!ctx.includes('我回来了'));
+
+    const turn = prompts.buildTurnPrompt(st, 'game', { supportContextBlock: ctx });
+    assert.ok(turn.includes('<support_context>'));
+    assert.ok(turn.includes('刘婶（厨房）'));
+
+    // 主主持回合不注入配角聊天上下文
+    st.active.nextSpeaker = '王建国';
+    assert.equal(prompts.buildSupportContextBlock(st, { history }), '');
+    // 关掉配角上下文开关就不注入
+    st.active.nextSpeaker = '刘婶';
+    cfg.supportChatContext = false;
+    assert.equal(prompts.buildSupportContextBlock(st, { history }), '');
+    cfg.supportChatContext = true;
+    // 不提供历史也给出状态卡兜底
+    const noHist = prompts.buildSupportContextBlock(st, {});
+    assert.ok(noHist.includes('暂无该配角的历史聊天'));
+});

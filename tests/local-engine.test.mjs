@@ -83,7 +83,7 @@ test('本地引擎（离线）状态读写跑通，写入自动生成 .bak 备�
     const main = JSON.parse(eng._fs.readFileSync(file, 'utf8'));
     const bak = JSON.parse(eng._fs.readFileSync(`${file}.bak`, 'utf8'));
     assert.equal(main.mode, 'game');
-    assert.equal(main.v, 2);
+    assert.equal(main.v, 3);
     assert.equal(bak.mode, 'roleplay');
     const leftovers = eng._fs.readdirSync('/marinara/data').filter(f => f.includes('.tmp-'));
     assert.equal(leftovers.length, 0, '不应残留临时文件');

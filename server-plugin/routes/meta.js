@@ -8,10 +8,18 @@ const { listRulesets } = require('./rulesets');
 const stateUtil = require('../engine/state');
 const prompts = require('../engine/prompts');
 const { modeLabel } = require('../engine/report');
+const buildInfo = require('../engine/buildInfo');
 
 function registerMetaRoutes(router) {
     router.get('/status', guard((_req, res) => {
-        res.json({ ok: true, id: 'marinara-engine', version: '1.0.0', rulesets: listRulesets() });
+        res.json({
+            ok: true,
+            id: 'marinara-engine',
+            version: '1.0.0',
+            build: buildInfo.BUILD_ID,
+            stateVersion: buildInfo.STATE_SCHEMA_VERSION,
+            rulesets: listRulesets(),
+        });
     }));
 
     router.get('/state', guard((req, res) => {
@@ -70,7 +78,11 @@ function registerMetaRoutes(router) {
         if (!['conversation', 'roleplay', 'game'].includes(mode)) { res.status(400).json({ ok: false, error: '模式无效' }); return; }
         if (state.mode !== mode) {
             state.mode = mode;
-            stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话（关闭）'}`);
+            if (mode !== 'game') state.phase = 'active';
+            else if (!state.phase || state.phase === 'active') {
+                state.phase = (Number(state.active && state.active.turnNumber) > 0 || state.startClaimed) ? 'active' : 'ready';
+            }
+            stateUtil.addLog(state, 'mode', `模式 → ${mode === 'game' ? '主持' : mode === 'roleplay' ? '扮演' : '对话'}`);
             stateUtil.saveState(state);
             logEvent(`模式切换 → ${modeLabel(mode)}（聊天 ${state.chatId}）`);
         }

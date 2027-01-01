@@ -8,6 +8,8 @@ const rulesets = require('../engine/rulesets');
 const tags = require('../engine/tags');
 const prompts = require('../engine/prompts');
 const perception = require('../engine/perception');
+const turnPolicy = require('../engine/turn-policy');
+const promptPresets = require('../engine/prompt-presets');
 const movement = require('../engine/movement');
 const ruleEngine = require('../engine/ruleEngine');
 const scheduleEngine = require('../engine/schedule');
@@ -111,7 +113,27 @@ function registerTurnRoutes(router) {
     router.post('/turn/prepare', guard((req, res) => {
         const state = getState(req, res);
         if (!state) return;
+        const b = req.body || {};
+        // 对话模式（Conversation）：只注入对话专用提示词，不改历史、不跑世界/感知/HUD、不注入游戏标签
+        if (state.mode === 'conversation') {
+            if (state.conversationPromptEnabled === false) {
+                res.json({ ok: true, mode: 'conversation', disabled: true, stable: '', turn: '', history: undefined, state: publicSummary(state) });
+                return;
+            }
+            const userName = String(state.playerName || '玩家');
+            const rawPrompt = String(state.conversationPrompt || '').trim() || promptPresets.get('conversationRules');
+            const stable = rawPrompt.replace(/\{\{\s*(user|player)\s*\}\}/g, userName);
+            res.json({ ok: true, mode: 'conversation', disabled: false, stable, turn: '', state: publicSummary(state) });
+            return;
+        }
         const mode = state.mode === 'game' ? 'game' : 'roleplay';
+        const speakerLockActive = mode === 'roleplay' && b.speakerLock === true;
+        const targetSpeaker = String(b.targetSpeaker || '').trim();
+        if (speakerLockActive && b.lastUserText && b.recordFacts !== false) {
+            const names = turnPolicy.collectCandidateNames(state, Array.isArray(b.history) ? b.history : []);
+            const applied = turnPolicy.applyPresenceFactsToState(state, turnPolicy.extractPresenceFacts(String(b.lastUserText), names, state.playerName));
+            if (applied.length) stateUtil.saveState(state);
+        }
         // 作息调度台：生成前把当前时间对应的角色位置同步好（首次补全位置；剧情造成的位置差异记为偏差，不瞬移）
         try {
             const sw = scheduleEngine.findWidget(state);
@@ -156,9 +178,20 @@ function registerTurnRoutes(router) {
         let viewer = '';
         // 扮演模式，或主持模式且地图声音感知开启（mapSound）：按「当前生成角色 / 在场角色能否听到」处理历史对话（听不清漏字、听不到留空）。
         const mapSound = !!(mode === 'game' && req.body && req.body.mapSound);
-        if ((mode === 'roleplay' || mapSound) && rawHistory) {
+        if ((mode === 'roleplay' || mapSound || speakerLockActive) && rawHistory) {
             try {
-                if (mapSound) {
+                if (speakerLockActive) {
+                    const filtered = perception.filterRoleplayHistory(state, rawHistory, mapCfg, {
+                        viewer: targetSpeaker || undefined,
+                        narratorMode: !targetSpeaker,
+                        ignoreGroupNudge: true,
+                    });
+                    ctxMeta = filtered.meta;
+                    viewer = (filtered.meta && filtered.meta.viewer) || targetSpeaker || filtered.viewer || '';
+                    const effSpeaker = targetSpeaker || viewer || '';
+                    historyOut = turnPolicy.rewriteHistoryForSpeaker(filtered.history, effSpeaker, state.playerName);
+                    viewer = effSpeaker;
+                } else if (mapSound) {
                     // 主持模式 + 地图声音：本拍由 active.nextSpeaker 决定按谁的听觉裁剪历史；
                     // 若它不在角色名单里（例如纯旁白回合），则保留完整历史，只给在场角色算「没听清/没听到」例外。
                     const nextSpeaker = String((state.active && state.active.nextSpeaker) || '').trim();
@@ -188,14 +221,30 @@ function registerTurnRoutes(router) {
         const scenePresent = ctxMeta && Array.isArray(ctxMeta.present) ? ctxMeta.present : null;
         const hideQuests = !!(ctxMeta && (ctxMeta.viewer || (scenePresent && scenePresent.length)));
         const viewerRoom = (ctxMeta && ctxMeta.viewerRoom) || '';
-        const turnParts = [prompts.buildTurnPrompt(state, mode, {
+        // 配角主持回合：把地图/在场检测到的配角（不要求预先绑定名单）自己的历史聊天与状态存进本拍上下文。
+        let supportContext = '';
+        if (mode === 'game') {
+            try {
+                supportContext = prompts.buildSupportContextBlock(state, { history: rawHistory || [] });
+            } catch (err) {
+                logEvent(`配角聊天上下文注入失败：${err && err.message ? err.message : err}`);
+            }
+        }
+        const turnParts = [];
+        if (speakerLockActive && targetSpeaker) {
+            const spDecision = turnPolicy.resolveNextSpeaker(state, { history: rawHistory || [], preferredName: targetSpeaker });
+            turnParts.push(turnPolicy.buildSpeakerLockBlock(targetSpeaker, spDecision.blocked, state.playerName));
+            if (spDecision.blocked.length) logEvent(`扮演发言锁定 → 本拍锁「${targetSpeaker}」，屏蔽：${spDecision.blocked.map(x => x.name + '(' + x.reason + ')').join('、')}`);
+        }
+        turnParts.push(prompts.buildTurnPrompt(state, mode, {
             homeMapConfig: mapCfg,
             viewer,
             viewerRoom,
             sceneDetailNames: viewer ? null : scenePresent,
             hideQuests,
             includeRuleEvents,
-        })];
+            supportContextBlock: supportContext,
+        }));
         if ((mode === 'roleplay' || mapSound) && ctxMeta) {
             const iso = perception.buildContextIsolationBlock(state, mapCfg, ctxMeta);
             if (iso) turnParts.push(iso);
@@ -214,7 +263,7 @@ function registerTurnRoutes(router) {
                 logEvent(`听觉上下文隔离 → ${ctxMeta.viewer ? `视角 ${ctxMeta.viewer}` : `在场 ${(ctxMeta.audience || []).join('、')}`}｜改写 ${ctxMeta.changed || 0} 段（模糊 ${ctxMeta.masked || 0}，听不到 ${ctxMeta.hidden || 0}，漏字「${ctxMeta.missingChar || '□'}」）`);
             }
         }
-        logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」`);
+        logEvent(`注入内容开头 → 固定层「${brief(stable)}」｜回合层「${brief(turn)}」${supportContext ? '｜已注入配角聊天上下文' : ''}`);
         res.json({
             ok: true,
             mode,
@@ -232,6 +281,10 @@ function registerTurnRoutes(router) {
         if (!state) return;
         const text = String((req.body && req.body.text) || '');
         if (!text) { res.json({ ok: true, text: '', cards: [], effects: [] }); return; }
+        if (state.mode === 'conversation' && !(req.body && req.body.force)) {
+            res.json({ ok: true, text, cards: [], effects: [], state: publicSummary(state), skipped: true });
+            return;
+        }
         // 记录本回合开始前的站位，供「听觉上下文隔离」判断这一回合谁在场、谁隔着墙。
         const preScene = {
             mode: state.mode,

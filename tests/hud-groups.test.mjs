@@ -1,7 +1,7 @@
 // 全屏界面角落分组：功能型控件不能兜底塞进「热度 / 状态」
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupCornerWidgets } from '../src/gameui/hud-view.js';
+import { groupCornerWidgets, shouldShowCornerButton } from '../src/gameui/hud-view.js';
 
 test('groupCornerWidgets: 只有数值型 meter 进入热度/状态，功能控件不混入', () => {
     const widgets = [
@@ -29,4 +29,12 @@ test('groupCornerWidgets: 只有数值型 meter 进入热度/状态，功能控�
     assert.deepEqual(g.timer.map(w => w.id), ['timer']);
     assert.deepEqual(g.schedule.map(w => w.id), ['sched']);
     assert.ok(!g.foot.some(w => w.id === 'ntr' || w.id === 'home'));
+});
+
+test('shouldShowCornerButton: 会话未添加事件规则控件时不显示「事件规则」角落入口', () => {
+    assert.equal(shouldShowCornerButton('rules', []), false);
+    assert.equal(shouldShowCornerButton('rules', undefined), false);
+    assert.equal(shouldShowCornerButton('rules', [{ id: 'r', type: 'rules' }]), true);
+    assert.equal(shouldShowCornerButton('schedule', []), true, '作息入口保留一键添加能力');
+    assert.equal(shouldShowCornerButton('bond', []), true);
 });
